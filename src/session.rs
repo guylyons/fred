@@ -6675,4 +6675,21 @@ mod tests {
         assert!(inv.repo.run(&inv.args, inv.input.as_deref()).is_err());
         assert_eq!(t.s.ed.buf.line(0), "second draft");
     }
+
+    // Magit acceptance scenarios, one file per roadmap track.
+    mod magit_t02_menus;
+    mod magit_t03_status;
+    mod magit_t04_diff;
+    mod magit_t05_commit;
+    mod magit_t06_stash;
+    mod magit_t07_sequence;
+    mod magit_t08_log;
+    mod magit_t09_branch;
+    mod magit_t10_network;
+    mod magit_t11_tags_notes;
+    mod magit_t12_blame_bisect;
+    mod magit_t13_modules;
+    mod magit_t14_repo_files;
+    mod magit_t15_patch_bundle;
+    mod magit_t16_config;
 }
