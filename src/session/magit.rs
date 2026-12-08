@@ -129,6 +129,94 @@ impl Session {
             .or_else(|| self.ed.path.clone())
             .unwrap_or_else(|| PathBuf::from("."))
     }
+    fn is_refresh_verbose(&self) -> bool {
+        self.refresh_verbose
+            .unwrap_or_else(|| crate::magit::options::flag("magit-refresh-verbose", false))
+    }
+    /// Seed a freshly opened transient menu from a matching Magit buffer per
+    /// `magit-prefix-use-buffer-arguments` (`always` / `selected` / `current` / `never`).
+    pub(super) fn seed_magit_menu_args(&mut self, menu: char) {
+        if matches!(menu, 'd' | 'D' | 'l' | 'R' | 'y')
+            && let Ok(repo) = Repo::discover(&self.magit_from())
+            && let Some(args) =
+                self.session_buffer_args(&repo, menu, "magit-prefix-use-buffer-arguments")
+        {
+            let am = crate::magit::arg_menu(menu);
+            crate::magit::set_menu_arguments(&mut self.ed, am, &args);
+            crate::pick::magit_menu(&mut self.ed, menu);
+        }
+    }
+    /// Arguments for a direct (non-suffix) diff/log/refs command per
+    /// `magit-direct-use-buffer-arguments`, falling back to session-set/saved/default args.
+    fn direct_menu_args(&self, repo: &Repo, menu: char) -> Vec<String> {
+        self.session_buffer_args(repo, menu, "magit-direct-use-buffer-arguments")
+            .unwrap_or_else(|| crate::magit::saved_or_default_arguments(&self.ed, menu))
+    }
+    /// Arguments from a matching Magit mode buffer according to `opt`
+    /// (`magit-prefix-use-buffer-arguments` or `magit-direct-use-buffer-arguments`):
+    /// `"always"` (any open buffer), `"selected"` (shown in a window), `"current"`
+    /// (current buffer only), or `"never"`.
+    fn session_buffer_args(&self, repo: &Repo, menu: char, opt: &str) -> Option<Vec<String>> {
+        let mode = crate::magit::options::string(opt, Some("selected"))
+            .unwrap_or_else(|| "selected".into());
+        if mode == "never" {
+            return None;
+        }
+        let strip_diff_limits = |args: &[String]| -> Vec<String> {
+            args.iter()
+                .filter(|a| !a.starts_with("-- ") && a.as_str() != "--cached")
+                .cloned()
+                .collect()
+        };
+        let from_view = |v: &View| -> Option<Vec<String>> {
+            if v.repo != *repo {
+                return None;
+            }
+            match (menu, &v.kind) {
+                ('d' | 'D', Kind::Diff(_, args) | Kind::StashPatch(_, args)) => {
+                    Some(strip_diff_limits(args))
+                }
+                ('d' | 'D', Kind::Patch(_)) if !v.patch_args.is_empty() => {
+                    Some(strip_diff_limits(&v.patch_args))
+                }
+                ('l' | 'R', Kind::Log(_, args)) => Some(
+                    args.iter()
+                        .filter(|a| !a.starts_with("-- "))
+                        .cloned()
+                        .collect(),
+                ),
+                ('y', Kind::Refs(_, args, _)) => Some(args.clone()),
+                _ => None,
+            }
+        };
+        if let Some(args) = self.ed.magit.as_deref().and_then(from_view) {
+            return Some(args);
+        }
+        if mode == "current" {
+            return None;
+        }
+        let mut best: Option<(bool, u64, usize, Vec<String>)> = None;
+        for i in 0..self.bufs.len() {
+            if i == self.cur {
+                continue;
+            }
+            if mode == "selected" && !self.windows.iter().any(|w| w.buf == i) {
+                continue;
+            }
+            let Some(p) = self.bufs[i].as_ref() else {
+                continue;
+            };
+            if let Some(v) = p.ed.magit.as_deref()
+                && let Some(args) = from_view(v)
+            {
+                let key = (!v.locked, p.used, i);
+                if best.as_ref().is_none_or(|b| key > (b.0, b.1, b.2)) {
+                    best = Some((key.0, key.1, key.2, args));
+                }
+            }
+        }
+        best.map(|(_, _, _, args)| args)
+    }
     fn start_magit(&mut self, work: impl FnOnce() -> Result<Outcome, String> + Send + 'static) {
         self.ed.set_msg("Git: working…");
         self.magit_job = Some(Job {
@@ -190,7 +278,12 @@ impl Session {
                     | Action::Workflow(_)
             )
         {
-            let how = self.save_buffers;
+            let how = match crate::magit::options::value("magit-save-repository-buffers") {
+                Some(toml::Value::Boolean(false)) => None,
+                Some(toml::Value::String(s)) if s == "dontask" => Some(false),
+                Some(_) => Some(true),
+                None => self.save_buffers,
+            };
             let root = Repo::discover(&self.magit_from()).ok().map(|r| r.root);
             let modified: Vec<PathBuf> = match (how, &root) {
                 (Some(_), Some(root)) => (0..self.bufs.len())
@@ -350,7 +443,7 @@ impl Session {
             crate::magit::options::run_hook("magit-pre-refresh-hook", &view.repo.root);
         }
         // magit-refresh-verbose times every refresh.
-        if self.refresh_verbose && action == Action::Refresh && self.profile_once.is_none() {
+        if self.is_refresh_verbose() && action == Action::Refresh && self.profile_once.is_none() {
             let calls = crate::magit::repo::CALLS_COUNT.load(std::sync::atomic::Ordering::Relaxed);
             self.profile_once = Some((std::time::Instant::now(), calls));
         }
@@ -432,7 +525,9 @@ impl Session {
         if matches!(action, Action::DiffBufferFile | Action::DiffWhileCommitting) {
             use crate::magit::diff::Target;
             let origin = self.cur;
-            let mut args = crate::magit::menu_arguments(&self.ed, 'd');
+            let mut args = Repo::discover(&self.magit_from())
+                .map(|r| self.direct_menu_args(&r, 'd'))
+                .unwrap_or_else(|_| crate::magit::menu_arguments(&self.ed, 'd'));
             args.retain(|a| !a.starts_with("-- "));
             if action == Action::DiffWhileCommitting {
                 // Staged changes; while amending, everything since HEAD's parent.
@@ -512,6 +607,8 @@ impl Session {
         }
         if let Action::Menu(menu) = action {
             crate::magit::open_menu(&mut self.ed, menu);
+            self.ed.magit_menu_fresh = false;
+            self.seed_magit_menu_args(menu);
             return;
         }
         if let Action::GitRun(words) = action {
@@ -1127,8 +1224,9 @@ impl Session {
                 'r' => (&RECORD, "Subprocess recording"),
                 'p' => (&PROFILE, "Profiling"),
                 _ => {
-                    self.refresh_verbose = !self.refresh_verbose;
-                    let on = if self.refresh_verbose { "on" } else { "off" };
+                    let next = !self.is_refresh_verbose();
+                    self.refresh_verbose = Some(next);
+                    let on = if next { "on" } else { "off" };
                     return self.ed.set_msg(format!("Verbose refresh {on}"));
                 }
             };
@@ -1468,7 +1566,9 @@ impl Session {
         }
         if action == Action::DiffUnmerged {
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'd');
+            let args = Repo::discover(&from)
+                .map(|r| self.direct_menu_args(&r, 'd'))
+                .unwrap_or_else(|_| crate::magit::menu_arguments(&self.ed, 'd'));
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 if !repo.merge_in_progress() {
@@ -1649,13 +1749,236 @@ impl Session {
             self.magit_action(Action::Refresh);
             return;
         }
+        if action == Action::ToggleTextMode {
+            if let Some(view) = self.ed.magit.as_mut() {
+                view.text_mode = !view.text_mode;
+                let on = view.text_mode;
+                self.ed.set_msg(if on {
+                    "Magit text mode enabled (C-t or \\ to return)"
+                } else {
+                    "Magit mode restored"
+                });
+            }
+            return;
+        }
         if let Action::Fold(how) = action {
             use crate::magit::Fold;
             let Some(mut view) = self.ed.magit.as_deref().cloned() else {
                 return;
             };
+            // Diff, revision and stash buffers support file/hunk levels & cycles.
+            if matches!(
+                view.kind,
+                Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(..)
+            ) {
+                let raw_text = view.raw_text().into_owned();
+                let raw_lines: Vec<&str> = raw_text.lines().collect();
+                let sections = crate::magit::diff::file_sections(&raw_lines);
+                let all_hunks: Vec<usize> = sections
+                    .iter()
+                    .flat_map(|(_, _, _, _, hunks)| hunks.iter().copied())
+                    .collect();
+                let cur_raw = view.raw_at(self.ed.cur.line);
+                let on_file_heading = view.diff_files.contains_key(&self.ed.cur.line);
+                let cur_file_idx = cur_raw.and_then(|r| {
+                    sections
+                        .iter()
+                        .position(|(_, _, start, end, _)| r >= *start && r < *end)
+                });
+                let cur_hunk = (!on_file_heading)
+                    .then(|| {
+                        cur_raw.and_then(|r| {
+                            cur_file_idx
+                                .and_then(|fi| sections[fi].4.iter().copied().rfind(|&h| h <= r))
+                        })
+                    })
+                    .flatten();
+                let is_file_folded =
+                    |v: &View, file: &str, deleted: bool| deleted != v.diff_toggled.contains(file);
+                let set_file_folded = |v: &mut View, file: &str, deleted: bool, fold: bool| {
+                    if fold != deleted {
+                        v.diff_toggled.insert(file.to_owned());
+                    } else {
+                        v.diff_toggled.remove(file);
+                    }
+                };
+                let set_all_files_folded = |v: &mut View, fold: bool| {
+                    v.diff_toggled.clear();
+                    for (f, deleted, ..) in &sections {
+                        if fold != *deleted {
+                            v.diff_toggled.insert(f.clone());
+                        }
+                    }
+                };
+                let mut target_raw: Option<usize> = None;
+                let effective = match how {
+                    Fold::CycleGlobal => {
+                        let any_file_folded = sections
+                            .iter()
+                            .any(|(f, del, ..)| is_file_folded(&view, f, *del));
+                        if any_file_folded {
+                            if all_hunks.is_empty() {
+                                Fold::Level(4)
+                            } else {
+                                Fold::Level(3)
+                            }
+                        } else if !view.diff_closed_hunks.is_empty() {
+                            Fold::Level(4)
+                        } else {
+                            Fold::Level(1)
+                        }
+                    }
+                    other => other,
+                };
+                match effective {
+                    Fold::Cycle => {
+                        if on_file_heading && let Some(fi) = cur_file_idx {
+                            let (file, del, start, _, hunks) = &sections[fi];
+                            if is_file_folded(&view, file, *del) {
+                                set_file_folded(&mut view, file, *del, false);
+                                for &h in hunks {
+                                    view.diff_closed_hunks.insert(h);
+                                }
+                            } else if hunks.iter().any(|h| view.diff_closed_hunks.contains(h)) {
+                                for h in hunks {
+                                    view.diff_closed_hunks.remove(h);
+                                }
+                            } else {
+                                set_file_folded(&mut view, file, *del, true);
+                                for h in hunks {
+                                    view.diff_closed_hunks.remove(h);
+                                }
+                            }
+                            target_raw = Some(*start);
+                        } else if let Some(h) = cur_hunk {
+                            if !view.diff_closed_hunks.remove(&h) {
+                                view.diff_closed_hunks.insert(h);
+                            }
+                            target_raw = Some(h);
+                        } else if let Some(fi) = cur_file_idx {
+                            let (file, del, start, _, _) = &sections[fi];
+                            let folded = is_file_folded(&view, file, *del);
+                            set_file_folded(&mut view, file, *del, !folded);
+                            target_raw = Some(*start);
+                        }
+                    }
+                    Fold::ToggleChildren => {
+                        if let Some(fi) = cur_file_idx {
+                            let (file, del, start, _, hunks) = &sections[fi];
+                            let any_closed = is_file_folded(&view, file, *del)
+                                || hunks.iter().any(|h| view.diff_closed_hunks.contains(h));
+                            set_file_folded(&mut view, file, *del, false);
+                            if any_closed {
+                                for h in hunks {
+                                    view.diff_closed_hunks.remove(h);
+                                }
+                            } else if !hunks.is_empty() {
+                                for &h in hunks {
+                                    view.diff_closed_hunks.insert(h);
+                                }
+                                target_raw = Some(*start);
+                            }
+                        }
+                    }
+                    Fold::ShowHeadings => {
+                        if let Some(fi) = cur_file_idx {
+                            let (file, del, start, _, hunks) = &sections[fi];
+                            set_file_folded(&mut view, file, *del, false);
+                            for &h in hunks {
+                                view.diff_closed_hunks.insert(h);
+                            }
+                            target_raw = Some(*start);
+                        } else {
+                            set_all_files_folded(&mut view, false);
+                            view.diff_closed_hunks = all_hunks.into_iter().collect();
+                        }
+                    }
+                    Fold::Hide => {
+                        if let Some(h) = cur_hunk {
+                            view.diff_closed_hunks.insert(h);
+                            target_raw = Some(h);
+                        } else if let Some(fi) = cur_file_idx {
+                            let (file, del, start, _, _) = &sections[fi];
+                            set_file_folded(&mut view, file, *del, true);
+                            target_raw = Some(*start);
+                        }
+                    }
+                    Fold::Show => {
+                        if let Some(h) = cur_hunk {
+                            view.diff_closed_hunks.remove(&h);
+                        } else if let Some(fi) = cur_file_idx {
+                            let (file, del, ..) = &sections[fi];
+                            set_file_folded(&mut view, file, *del, false);
+                        }
+                    }
+                    Fold::HideChildren => {
+                        if let Some(fi) = cur_file_idx {
+                            let (_, _, start, _, hunks) = &sections[fi];
+                            for &h in hunks {
+                                view.diff_closed_hunks.insert(h);
+                            }
+                            target_raw = cur_hunk.or(Some(*start));
+                        }
+                    }
+                    Fold::ShowChildren => {
+                        if let Some(fi) = cur_file_idx {
+                            let (file, del, _, _, hunks) = &sections[fi];
+                            set_file_folded(&mut view, file, *del, false);
+                            for h in hunks {
+                                view.diff_closed_hunks.remove(h);
+                            }
+                        }
+                    }
+                    Fold::LevelHere(n) => {
+                        if let Some(fi) = cur_file_idx {
+                            let (file, del, start, _, hunks) = &sections[fi];
+                            match n {
+                                1 | 2 => {
+                                    set_file_folded(&mut view, file, *del, true);
+                                    for h in hunks {
+                                        view.diff_closed_hunks.remove(h);
+                                    }
+                                    target_raw = Some(*start);
+                                }
+                                3 => {
+                                    set_file_folded(&mut view, file, *del, false);
+                                    for &h in hunks {
+                                        view.diff_closed_hunks.insert(h);
+                                    }
+                                    target_raw = Some(*start);
+                                }
+                                _ => {
+                                    set_file_folded(&mut view, file, *del, false);
+                                    for h in hunks {
+                                        view.diff_closed_hunks.remove(h);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Fold::Level(1 | 2) => {
+                        set_all_files_folded(&mut view, true);
+                        view.diff_closed_hunks.clear();
+                    }
+                    Fold::Level(3) => {
+                        set_all_files_folded(&mut view, false);
+                        view.diff_closed_hunks = all_hunks.into_iter().collect();
+                    }
+                    Fold::Level(_) | Fold::CycleGlobal => {
+                        set_all_files_folded(&mut view, false);
+                        view.diff_closed_hunks.clear();
+                    }
+                }
+                let raw = std::mem::take(&mut view.raw);
+                view.set_diff(raw);
+                let target = target_raw
+                    .and_then(|r| view.row_of_raw(r))
+                    .unwrap_or(self.ed.cur.line);
+                self.install_magit(view, None, target);
+                return;
+            }
             if view.kind != Kind::Status {
-                return self.ed.set_err("Folding needs a status buffer");
+                return self.ed.set_err("Folding needs a status or diff buffer");
             }
             let selected = view.action_at(self.ed.cur.line);
             let fallback = self.ed.cur.line;
@@ -1672,11 +1995,44 @@ impl Session {
                     .collect()
             };
             let mut load = vec![];
+            let mut fold_loaded_hunks = false;
             let mut heading = None;
-            match (how, &selected) {
+            let mut hunk_header: Option<(PathBuf, bool, usize)> = None;
+            let effective = match how {
+                Fold::CycleGlobal => {
+                    // Three-state global cycle:
+                    // 1) any visible section closed -> Level(2) (all sections open, files collapsed)
+                    // 2) any unstaged/staged file not expanded, any hunk closed, or any bisect item
+                    //    collapsed -> Level(4)
+                    // 3) all expanded -> Level(1) (all sections collapsed)
+                    let any_section_closed = view.rows.iter().any(|r| {
+                        matches!(r.action, Some(RowAction::Section(s)) if view.closed.contains(&s))
+                    });
+                    let expandable: Vec<(PathBuf, bool)> = files_of(&view, Section::Unstaged)
+                        .into_iter()
+                        .chain(files_of(&view, Section::Staged))
+                        .collect();
+                    let any_bisect_closed =
+                        view.open_bisect_items.len() < view.snapshot.extra.bisect_log.len();
+                    if any_section_closed {
+                        Fold::Level(2)
+                    } else if expandable.iter().any(|k| !view.expanded.contains(k))
+                        || !view.closed_hunks.is_empty()
+                        || any_bisect_closed
+                    {
+                        Fold::Level(4)
+                    } else {
+                        Fold::Level(1)
+                    }
+                }
+                other => other,
+            };
+            match (effective, &selected) {
                 (Fold::Level(n), _) => {
                     view.expanded.clear();
                     view.closed.clear();
+                    view.closed_hunks.clear();
+                    view.open_bisect_items.clear();
                     if n == 1 {
                         for r in &view.rows {
                             if let Some(RowAction::Section(s)) = r.action {
@@ -1687,6 +2043,12 @@ impl Session {
                     if n >= 3 {
                         load.extend(files_of(&view, Section::Unstaged));
                         load.extend(files_of(&view, Section::Staged));
+                        fold_loaded_hunks = n == 3;
+                    }
+                    if n >= 4 {
+                        for i in 0..view.snapshot.extra.bisect_log.len() {
+                            view.open_bisect_items.insert(i);
+                        }
                     }
                 }
                 (Fold::LevelHere(n), Some(_)) => {
@@ -1704,14 +2066,149 @@ impl Session {
                         let staged = s == Section::Staged;
                         if n == 1 {
                             view.closed.insert(s);
+                            if s == Section::BisectLog {
+                                view.open_bisect_items.clear();
+                            }
                         } else {
                             view.closed.remove(&s);
                             if matches!(s, Section::Unstaged | Section::Staged) {
                                 view.expanded.retain(|(_, st)| *st != staged);
+                                view.closed_hunks.retain(|(_, st, _)| *st != staged);
+                            }
+                            if s == Section::BisectLog {
+                                view.open_bisect_items.clear();
+                                if n >= 3 {
+                                    for i in 0..view.snapshot.extra.bisect_log.len() {
+                                        view.open_bisect_items.insert(i);
+                                    }
+                                }
                             }
                         }
                         if n >= 3 {
                             load.extend(files_of(&view, s));
+                            fold_loaded_hunks = n == 3;
+                        }
+                    }
+                }
+                (Fold::ShowHeadings, Some(RowAction::Section(s))) => {
+                    view.closed.remove(s);
+                    if matches!(s, Section::Unstaged | Section::Staged) {
+                        load.extend(files_of(&view, *s));
+                        fold_loaded_hunks = true;
+                    } else if *s == Section::BisectLog {
+                        view.open_bisect_items.clear();
+                    }
+                }
+                (Fold::ShowHeadings, Some(RowAction::File(p, s)))
+                    if matches!(s, Section::Unstaged | Section::Staged) =>
+                {
+                    load.push((p.clone(), *s == Section::Staged));
+                    fold_loaded_hunks = true;
+                }
+                (Fold::Cycle, Some(RowAction::Section(s))) => {
+                    if view.closed.remove(s) {
+                        // State 1 -> 2: open section with children collapsed.
+                        if matches!(s, Section::Unstaged | Section::Staged) {
+                            let staged = *s == Section::Staged;
+                            view.expanded.retain(|(_, st)| *st != staged);
+                        }
+                        if *s == Section::BisectLog {
+                            view.open_bisect_items.clear();
+                        }
+                    } else if matches!(s, Section::Unstaged | Section::Staged) {
+                        let files = files_of(&view, *s);
+                        let staged = *s == Section::Staged;
+                        let all_open = files.iter().all(|k| view.expanded.contains(k))
+                            && !view.closed_hunks.iter().any(|(_, st, _)| *st == staged);
+                        if !files.is_empty() && !all_open {
+                            // State 2 -> 3: expand all files & hunks in this section.
+                            view.closed_hunks.retain(|(_, st, _)| *st != staged);
+                            load.extend(files);
+                        } else {
+                            // State 3 -> 1: hide section.
+                            view.closed.insert(*s);
+                        }
+                    } else if *s == Section::BisectLog
+                        && !view.snapshot.extra.bisect_log.is_empty()
+                        && view.open_bisect_items.len() < view.snapshot.extra.bisect_log.len()
+                    {
+                        for i in 0..view.snapshot.extra.bisect_log.len() {
+                            view.open_bisect_items.insert(i);
+                        }
+                    } else {
+                        view.closed.insert(*s);
+                    }
+                }
+                (Fold::Cycle, Some(RowAction::File(p, s)))
+                    if matches!(s, Section::Unstaged | Section::Staged) =>
+                {
+                    let key = (p.clone(), *s == Section::Staged);
+                    if !view.expanded.contains(&key) {
+                        // State 1 -> 2: expand file with hunks collapsed.
+                        load.push(key);
+                        fold_loaded_hunks = true;
+                    } else if view
+                        .closed_hunks
+                        .iter()
+                        .any(|(hp, hs, _)| hp == p && *hs == key.1)
+                    {
+                        // State 2 -> 3: open all hunks in this file.
+                        view.closed_hunks
+                            .retain(|(hp, hs, _)| !(hp == p && *hs == key.1));
+                    } else {
+                        // State 3 -> 1: collapse file.
+                        view.expanded.remove(&key);
+                    }
+                }
+                (Fold::Cycle, Some(RowAction::Hunk(p, staged, hunk, _))) => {
+                    let key = (p.clone(), *staged, *hunk);
+                    if !view.closed_hunks.remove(&key) {
+                        view.closed_hunks.insert(key);
+                        hunk_header = Some((p.clone(), *staged, *hunk));
+                    }
+                }
+                (Fold::Cycle, Some(RowAction::BisectItem(idx))) => {
+                    if !view.open_bisect_items.remove(idx) {
+                        view.open_bisect_items.insert(*idx);
+                    }
+                }
+                (Fold::ToggleChildren, Some(RowAction::Section(s))) => {
+                    if matches!(s, Section::Unstaged | Section::Staged) {
+                        let staged = *s == Section::Staged;
+                        let files = files_of(&view, *s);
+                        if files.iter().any(|k| view.expanded.contains(k)) {
+                            view.expanded.retain(|(_, st)| *st != staged);
+                        } else {
+                            view.closed.remove(s);
+                            load.extend(files);
+                        }
+                    } else if *s == Section::BisectLog {
+                        if view.open_bisect_items.is_empty() {
+                            view.closed.remove(s);
+                            for i in 0..view.snapshot.extra.bisect_log.len() {
+                                view.open_bisect_items.insert(i);
+                            }
+                        } else {
+                            view.open_bisect_items.clear();
+                        }
+                    }
+                }
+                (Fold::ToggleChildren, Some(RowAction::File(p, s)))
+                    if matches!(s, Section::Unstaged | Section::Staged) =>
+                {
+                    let key = (p.clone(), *s == Section::Staged);
+                    let any_closed = !view.expanded.contains(&key)
+                        || view
+                            .closed_hunks
+                            .iter()
+                            .any(|(hp, hs, _)| hp == p && *hs == key.1);
+                    if any_closed {
+                        view.closed_hunks
+                            .retain(|(hp, hs, _)| !(hp == p && *hs == key.1));
+                        load.push(key);
+                    } else if let Some(d) = view.diffs.get(&key) {
+                        for h in 0..d.hunks.len() {
+                            view.closed_hunks.insert((p.clone(), key.1, h));
                         }
                     }
                 }
@@ -1723,38 +2220,97 @@ impl Session {
                 }
                 (Fold::ShowChildren, Some(RowAction::Section(s))) => {
                     view.closed.remove(s);
-                    load.extend(files_of(&view, *s));
+                    if matches!(s, Section::Unstaged | Section::Staged) {
+                        let staged = *s == Section::Staged;
+                        view.closed_hunks.retain(|(_, st, _)| *st != staged);
+                        load.extend(files_of(&view, *s));
+                    } else if *s == Section::BisectLog {
+                        for i in 0..view.snapshot.extra.bisect_log.len() {
+                            view.open_bisect_items.insert(i);
+                        }
+                    }
                 }
-                (Fold::HideChildren, Some(RowAction::Section(s)))
-                    if matches!(s, Section::Unstaged | Section::Staged) =>
-                {
-                    let staged = *s == Section::Staged;
-                    view.expanded.retain(|(_, st)| *st != staged);
+                (Fold::HideChildren, Some(RowAction::Section(s))) => {
+                    if matches!(s, Section::Unstaged | Section::Staged) {
+                        let staged = *s == Section::Staged;
+                        view.expanded.retain(|(_, st)| *st != staged);
+                    } else if *s == Section::BisectLog {
+                        view.open_bisect_items.clear();
+                    }
                 }
                 (Fold::Show | Fold::ShowChildren, Some(RowAction::File(p, s)))
                     if matches!(s, Section::Unstaged | Section::Staged) =>
                 {
+                    view.closed_hunks
+                        .retain(|(hp, hs, _)| !(hp == p && *hs == (*s == Section::Staged)));
                     load.push((p.clone(), *s == Section::Staged));
                 }
-                (Fold::Hide | Fold::HideChildren, Some(RowAction::File(p, s))) => {
+                (Fold::Hide, Some(RowAction::File(p, s))) => {
                     view.expanded.remove(&(p.clone(), *s == Section::Staged));
                 }
-                (Fold::Hide | Fold::HideChildren, Some(RowAction::Hunk(p, staged, ..))) => {
+                (Fold::HideChildren, Some(RowAction::File(p, s)))
+                    if matches!(s, Section::Unstaged | Section::Staged) =>
+                {
+                    let key = (p.clone(), *s == Section::Staged);
+                    if let Some(d) = view.diffs.get(&key) {
+                        for h in 0..d.hunks.len() {
+                            view.closed_hunks.insert((p.clone(), key.1, h));
+                        }
+                    }
+                }
+                (Fold::Show, Some(RowAction::Hunk(p, staged, hunk, _))) => {
+                    view.closed_hunks.remove(&(p.clone(), *staged, *hunk));
+                }
+                (Fold::Hide, Some(RowAction::Hunk(p, staged, hunk, _))) => {
+                    view.closed_hunks.insert((p.clone(), *staged, *hunk));
+                    hunk_header = Some((p.clone(), *staged, *hunk));
+                }
+                (Fold::HideChildren, Some(RowAction::Hunk(p, staged, ..))) => {
                     view.expanded.remove(&(p.clone(), *staged));
+                }
+                (Fold::Show, Some(RowAction::BisectItem(idx))) => {
+                    view.open_bisect_items.insert(*idx);
+                }
+                (Fold::Hide, Some(RowAction::BisectItem(idx))) => {
+                    view.open_bisect_items.remove(idx);
                 }
                 _ => {}
             }
             let selected = heading.or(selected);
             if load.is_empty() {
                 view.rebuild();
-                self.install_magit(view, selected, fallback);
+                if let Some((hp, hs, hh)) = hunk_header {
+                    let target = view
+                        .rows
+                        .iter()
+                        .position(|r| {
+                            matches!(
+                                &r.action,
+                                Some(RowAction::Hunk(p, s, h, _))
+                                    if *p == hp && *s == hs && *h == hh
+                            )
+                        })
+                        .unwrap_or(fallback);
+                    self.install_magit(view, None, target);
+                } else {
+                    self.install_magit(view, selected, fallback);
+                }
                 return;
             }
             self.start_magit(move || {
                 for key in load {
                     let diff = view.repo.diff(&key.0, key.1)?;
+                    let hunk_count = diff.hunks.len();
                     view.diffs.insert(key.clone(), diff);
-                    view.expanded.insert(key);
+                    view.expanded.insert(key.clone());
+                    if fold_loaded_hunks {
+                        for h in 0..hunk_count {
+                            view.closed_hunks.insert((key.0.clone(), key.1, h));
+                        }
+                    } else {
+                        view.closed_hunks
+                            .retain(|(p, s, _)| !(p == &key.0 && *s == key.1));
+                    }
                 }
                 view.rebuild();
                 Ok(Outcome::View(Box::new(view), selected, fallback))
@@ -3364,7 +3920,7 @@ impl Session {
                     Some(RowAction::Stash(stash)) => {
                         view.return_to = self.cur;
                         let origin = view.return_to;
-                        let args = crate::magit::menu_arguments(&self.ed, 'd');
+                        let args = self.direct_menu_args(&view.repo, 'd');
                         self.start_magit(move || stash_view(view.repo, stash, args, origin));
                     }
                     // magit-repolist-status.
@@ -3414,9 +3970,12 @@ impl Session {
                     }
                     Some(RowAction::Commit(id)) => {
                         view.return_to = self.cur;
+                        let args = self.direct_menu_args(&view.repo, 'd');
                         self.start_magit(move || {
-                            let bytes = view.repo.commit_patch(&id)?;
+                            let bytes = view.repo.commit_patch_with_args(&id, &args)?;
                             view.kind = Kind::Patch(id);
+                            view.patch_args = args;
+                            view.diff_closed_hunks.clear();
                             view.set_diff(bytes);
                             Ok(Outcome::View(Box::new(view), None, 0))
                         });
@@ -3425,17 +3984,40 @@ impl Session {
                 }
                 return;
             }
-            // A file heading in a diff, commit or stash buffer folds it.
+            // A file heading or hunk in a diff, commit or stash buffer folds it.
             if action == Action::Toggle
-                && let Some(file) = view.diff_files.get(&self.ed.cur.line).cloned()
+                && matches!(
+                    view.kind,
+                    Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(..)
+                )
             {
-                if !view.diff_toggled.remove(&file) {
-                    view.diff_toggled.insert(file);
+                if let Some(file) = view.diff_files.get(&self.ed.cur.line).cloned() {
+                    if !view.diff_toggled.remove(&file) {
+                        view.diff_toggled.insert(file);
+                    }
+                    let raw = std::mem::take(&mut view.raw);
+                    view.set_diff(raw);
+                    self.install_magit(view, selected, fallback);
+                    return;
                 }
-                let raw = std::mem::take(&mut view.raw);
-                view.set_diff(raw);
-                self.install_magit(view, selected, fallback);
-                return;
+                if let Some(raw_line) = view.raw_at(self.ed.cur.line) {
+                    let raw_text = view.raw_text().into_owned();
+                    let lines: Vec<&str> = raw_text.lines().collect();
+                    let hunk_header = (0..=raw_line.min(lines.len().saturating_sub(1)))
+                        .rev()
+                        .take_while(|&i| !lines[i].starts_with("diff "))
+                        .find(|&i| lines[i].starts_with("@@"));
+                    if let Some(h) = hunk_header {
+                        if !view.diff_closed_hunks.remove(&h) {
+                            view.diff_closed_hunks.insert(h);
+                        }
+                        let raw = std::mem::take(&mut view.raw);
+                        view.set_diff(raw);
+                        let target = view.row_of_raw(h).unwrap_or(fallback);
+                        self.install_magit(view, None, target);
+                        return;
+                    }
+                }
             }
             // A ref in a refs buffer shows or hides its cherries.
             if action == Action::Toggle
@@ -3477,6 +4059,34 @@ impl Session {
                             view.rebuild();
                             Ok(Outcome::View(Box::new(view), selected, fallback))
                         });
+                        return;
+                    }
+                    Some(RowAction::Hunk(path, staged, hunk, _)) => {
+                        let key = (path.clone(), *staged, *hunk);
+                        if !view.closed_hunks.remove(&key) {
+                            view.closed_hunks.insert(key);
+                        }
+                        view.rebuild();
+                        let target = view
+                            .rows
+                            .iter()
+                            .position(|r| {
+                                matches!(
+                                    &r.action,
+                                    Some(RowAction::Hunk(p, s, h, _))
+                                        if p == path && s == staged && h == hunk
+                                )
+                            })
+                            .unwrap_or(fallback);
+                        self.install_magit(view, None, target);
+                        return;
+                    }
+                    Some(RowAction::BisectItem(idx)) => {
+                        if !view.open_bisect_items.remove(idx) {
+                            view.open_bisect_items.insert(*idx);
+                        }
+                        view.rebuild();
+                        self.install_magit(view, selected, fallback);
                         return;
                     }
                     _ => {
@@ -5047,7 +5657,16 @@ impl Session {
         let slot = |v: &View| match &v.kind {
             _ if v.select.is_some() => "Select".to_owned(),
             Kind::Diff(..) if !v.locked => "Diff".to_owned(),
+            Kind::Diff(target, args) => {
+                let files: Vec<&str> = args
+                    .iter()
+                    .filter(|a| a.starts_with("-- "))
+                    .map(String::as_str)
+                    .collect();
+                format!("Diff:{target:?}:{files:?}")
+            }
             Kind::StashPatch(..) if !v.locked => "Stash".to_owned(),
+            Kind::StashPatch(stash, _) => format!("Stash:{}", stash.id),
             // magit-revision-use-dedicated-buffers nil: one revision buffer.
             Kind::Patch(_)
                 if !v.locked
@@ -5058,6 +5677,16 @@ impl Session {
             {
                 "Revision".to_owned()
             }
+            Kind::Log(revs, args) if v.locked => {
+                let files: Vec<&str> = args
+                    .iter()
+                    .filter(|a| a.starts_with("-- "))
+                    .map(String::as_str)
+                    .collect();
+                format!("Log:{revs:?}:{files:?}")
+            }
+            Kind::Refs(base, _, _) if v.locked => format!("Refs:{base}"),
+            Kind::Shortlog(rev, _) if v.locked => format!("Shortlog:{rev}"),
             kind => format!("{kind:?}"),
         };
         let kind = slot(&view);
@@ -5090,10 +5719,24 @@ impl Session {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 repo.root.hash(&mut h);
                 kind.hash(&mut h);
-                let path = self
-                    .swap_dir
-                    .with_file_name("magit-views")
-                    .join(format!("{:016x}", h.finish()));
+                let hash = h.finish();
+                let mut n = 0usize;
+                let path = loop {
+                    let candidate = self.swap_dir.with_file_name("magit-views").join(if n == 0 {
+                        format!("{hash:016x}")
+                    } else {
+                        format!("{hash:016x}-{n}")
+                    });
+                    let used = self.ed.path.as_ref() == Some(&candidate)
+                        || self.bufs.iter().any(|p| {
+                            p.as_ref()
+                                .is_some_and(|p| p.ed.path.as_ref() == Some(&candidate))
+                        });
+                    if !used {
+                        break candidate;
+                    }
+                    n += 1;
+                };
                 let mut ed =
                     make_editor(Buffer::default(), self.ed.opts.for_new_buffer(), &self.cfg);
                 ed.path = Some(path);
@@ -5167,7 +5810,7 @@ impl Session {
         }
         // magit-refresh-verbose / magit-profile-refresh-buffer.
         let profile = self.profile_once.take();
-        if self.refresh_verbose || profile.is_some() {
+        if self.is_refresh_verbose() || profile.is_some() {
             let title = self
                 .ed
                 .magit
@@ -5695,11 +6338,13 @@ fn refresh_rows(view: &mut View) -> Result<(), String> {
     }
     if let Kind::Diff(target, args) = &view.kind {
         let bytes = view.repo.diff_output(target, args)?;
+        view.diff_closed_hunks.clear();
         view.set_diff(bytes);
         return Ok(());
     }
     if let Kind::Patch(id) = &view.kind {
-        let bytes = view.repo.commit_patch(id)?;
+        let bytes = view.repo.commit_patch_with_args(id, &view.patch_args)?;
+        view.diff_closed_hunks.clear();
         view.set_diff(bytes);
         return Ok(());
     }
@@ -5731,9 +6376,14 @@ fn refresh_rows(view: &mut View) -> Result<(), String> {
         // against the focus, shows when expanded ("…" until then).
         let mut rows = vec![];
         view.refnames.clear();
+        let indicator = crate::magit::visibility_indicator();
         for (text, id, name) in view.repo.refs_rows_named(focus, args, *count)? {
             let open = name.as_ref().is_some_and(|n| view.open_refs.contains(n));
-            let more = if name.is_some() && !open { "…" } else { "" };
+            let more = if name.is_some() && !open {
+                indicator.as_str()
+            } else {
+                ""
+            };
             if let Some(n) = &name {
                 view.refnames.insert(rows.len(), n.clone());
             }
@@ -5854,6 +6504,7 @@ fn refresh_rows(view: &mut View) -> Result<(), String> {
     }
     if let Kind::StashPatch(stash, args) = &view.kind {
         let bytes = view.repo.stash_patch(stash, args)?;
+        view.diff_closed_hunks.clear();
         view.set_diff(bytes);
         return Ok(());
     }

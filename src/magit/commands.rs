@@ -3,6 +3,79 @@
 use super::Action::{self, *};
 use super::{Fold, apply, diff, ediff, log, misc, refs, wip};
 
+/// Upstream command name for a menu entry (for `C-h` suffix help).
+pub(super) fn suffix_name(menu: char, key: &str, action: &Action) -> String {
+    if let Some((name, ..)) = super::names::MENU_COMMANDS
+        .iter()
+        .find(|(_, m, k)| *m == menu && *k == key)
+    {
+        return (*name).to_owned();
+    }
+    match action {
+        Action::ToggleOption(opt) => opt.argument().to_owned(),
+        Action::ReadOption(p) | Action::CycleOption(p) => (*p).to_owned(),
+        Action::Menu(sub) => menu_name(*sub).unwrap_or("Magit menu").to_owned(),
+        _ => "Magit suffix".to_owned(),
+    }
+}
+
+fn menu_name(menu: char) -> Option<&'static str> {
+    Some(match menu {
+        '?' => "magit-dispatch",
+        'b' => "magit-branch",
+        'c' => "magit-branch-configure",
+        'C' => "magit-commit",
+        'd' => "magit-diff",
+        'D' => "magit-diff-refresh",
+        'f' => "magit-fetch",
+        'P' => "magit-pull",
+        'p' => "magit-push",
+        'l' => "magit-log",
+        'R' => "magit-log-refresh",
+        'S' => "magit-shortlog",
+        'M' => "magit-merge",
+        'r' => "magit-rebase",
+        'x' => "magit-cherry-pick",
+        'v' => "magit-revert",
+        'X' => "magit-reset",
+        'O' => "magit-remote",
+        'e' => "magit-remote-configure",
+        'z' => "magit-stash",
+        'Q' => "magit-stash-push",
+        't' => "magit-tag",
+        'N' => "magit-notes",
+        'G' => "magit-bisect",
+        'Y' => "magit-worktree",
+        'o' => "magit-submodule",
+        'u' => "magit-subtree",
+        'I' => "magit-subtree-import",
+        'E' => "magit-subtree-export",
+        'W' => "magit-patch",
+        'K' => "magit-patch-create",
+        'a' => "magit-patch-apply",
+        'w' => "magit-am",
+        'J' => "magit-bundle",
+        'j' => "magit-bundle-create",
+        'k' => "magit-clone-transient",
+        'y' => "magit-show-refs",
+        'g' => "magit-gitignore",
+        '>' => "magit-sparse-checkout",
+        'F' => "magit-file-dispatch",
+        'B' => "magit-blame",
+        'A' => "magit-commit-absorb",
+        'H' => "magit-commit-autofixup",
+        'Z' => "magit-fetch-modules",
+        'V' => "magit-git-mergetool",
+        'U' => "magit-ediff",
+        '&' => "git-commit-insert-trailer",
+        'h' => "magit-status-jump",
+        '^' => "magit-revision-jump",
+        'L' => "magit-margin-settings",
+        '!' => "magit-run",
+        _ => return None,
+    })
+}
+
 /// The action for an upstream command name: the table below, or the menu
 /// entry that runs it (names.rs).
 pub fn by_name(name: &str) -> Option<Action> {
@@ -222,10 +295,15 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
         "magit-section-hide" => Some(Fold(Fold::Hide)),
         "magit-section-show-children" => Some(Fold(Fold::ShowChildren)),
         "magit-section-hide-children" => Some(Fold(Fold::HideChildren)),
+        "magit-section-toggle-children" => Some(Fold(Fold::ToggleChildren)),
+        "magit-section-show-headings" => Some(Fold(Fold::ShowHeadings)),
+        "magit-section-cycle" => Some(Fold(Fold::Cycle)),
+        "magit-section-cycle-global" => Some(Fold(Fold::CycleGlobal)),
         "magit-section-show-level-1" => Some(Fold(Fold::LevelHere(1))),
         "magit-section-show-level-2" => Some(Fold(Fold::LevelHere(2))),
         "magit-section-show-level-3" => Some(Fold(Fold::LevelHere(3))),
         "magit-section-show-level-4" => Some(Fold(Fold::LevelHere(4))),
+        "evil-collection-magit-toggle-text-mode" => Some(ToggleTextMode),
         "magit-stash-clear" => Some(StashOp(super::stash::Op::Clear)),
         "magit-log-select-pick" => Some(SelectPick),
         "magit-log-select-quit" => Some(SelectQuit),

@@ -4,8 +4,12 @@ use super::repo::{Commit, Repo, label};
 use super::workflows::Stash;
 use std::path::Path;
 
+/// A row with display text and optional commit hash to visit.
+pub type BisectRow = (String, Option<String>);
+/// A collapsible `git bisect log` item: command line and its `# ...` detail rows.
+pub type BisectItem = (String, Vec<BisectRow>);
 /// An in-progress section: section, heading, rows (text, commit to visit).
-pub type SequenceSection = (Section, String, Vec<(String, Option<String>)>);
+pub type SequenceSection = (Section, String, Vec<BisectRow>);
 /// Everything in a status buffer besides file sections.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extra {
@@ -16,6 +20,10 @@ pub struct Extra {
     /// In-progress sections (merge, rebase, am, sequencer, bisect): section,
     /// heading and rows (text, commit to visit).
     pub sequences: Vec<SequenceSection>,
+    /// Parsed `git bisect log` items: (command heading, detail lines with optional commit hash).
+    pub bisect_log: Vec<BisectItem>,
+    /// Trailing bisect log commits (e.g. "# first bad commit: [HASH]").
+    pub bisect_tail: Vec<BisectRow>,
 }
 
 /// magit-log-section-commit-count.
@@ -133,7 +141,11 @@ impl Repo {
     }
     /// magit-insert-merge-log, -rebase-sequence, -am-sequence,
     /// -sequencer-sequence and the bisect output, rest and log sections.
-    fn sequence_sections(&self) -> Vec<SequenceSection> {
+    fn sequence_sections(
+        &self,
+        bisect_log: &[BisectItem],
+        bisect_tail: &[BisectRow],
+    ) -> Vec<SequenceSection> {
         let mut out = vec![];
         let file = |n: &str| self.git_dir_file(n);
         // Merge in progress: the commits being merged.
@@ -351,29 +363,54 @@ impl Repo {
                 .unwrap_or_default();
             let n = rest.iter().filter(|r| r.1.is_some()).count();
             out.push((Section::BisectRest, format!("Bisect Rest ({n})"), rest));
-            // magit-wash-bisect-log: each "git bisect" command, its "# good:"
-            // and "# bad:" lines (hidden) above it.
-            let mut log = vec![];
-            if let Ok(o) = self.read(&["bisect", "log"]) {
-                for l in String::from_utf8_lossy(&o).lines() {
-                    if l.starts_with("git bisect ") {
-                        log.push((format!("{l}…"), None));
-                    } else if let Some(rest) = l.strip_prefix("# first bad commit: [") {
-                        let hash = rest.split(']').next().unwrap_or("");
-                        log.push((
-                            format!("{hash} is the first bad commit"),
-                            Some(hash.to_owned()),
-                        ));
-                    }
-                }
-            }
-            let n = log
+            // magit-wash-bisect-log: rendered from extra.bisect_log in View::rebuild;
+            // keep command rows here for callers inspecting Extra::sequences directly.
+            let mut log_rows: Vec<(String, Option<String>)> = bisect_log
                 .iter()
-                .filter(|r| r.0.starts_with("git bisect "))
-                .count();
-            out.push((Section::BisectLog, format!("Bisect Log ({n})"), log));
+                .map(|(cmd, _)| (cmd.clone(), None))
+                .collect();
+            log_rows.extend(bisect_tail.iter().cloned());
+            out.push((
+                Section::BisectLog,
+                format!("Bisect Log ({})", bisect_log.len()),
+                log_rows,
+            ));
         }
         out
+    }
+    /// Parsed `git bisect log` items for collapsible BisectLog sections.
+    pub fn bisect_log_items(&self) -> (Vec<BisectItem>, Vec<BisectRow>) {
+        let mut items = vec![];
+        let mut tail = vec![];
+        if !self.git_path("BISECT_LOG").is_ok_and(|p| p.is_file()) {
+            return (items, tail);
+        }
+        let Ok(o) = self.read(&["bisect", "log"]) else {
+            return (items, tail);
+        };
+        let mut pending: Vec<(String, Option<String>)> = vec![];
+        for l in String::from_utf8_lossy(&o).lines() {
+            if l.starts_with("# status:") {
+                continue;
+            }
+            if l.starts_with("git bisect ") {
+                items.push((l.to_owned(), std::mem::take(&mut pending)));
+            } else if let Some(rest) = l.strip_prefix("# first bad commit: [") {
+                let hash = rest.split(']').next().unwrap_or("");
+                tail.push((
+                    format!("{hash} is the first bad commit"),
+                    Some(hash.to_owned()),
+                ));
+            } else if let Some(rest) = l.strip_prefix("# ") {
+                let hash = rest
+                    .split_once('[')
+                    .and_then(|(_, r)| r.split_once(']'))
+                    .map(|(h, _)| h.to_owned())
+                    .filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()));
+                pending.push((l.to_owned(), hash));
+            }
+        }
+        (items, tail)
     }
     /// Commits of a range for a status section (`git log RANGE`).
     pub fn log_range(&self, range: &str, limit: Option<usize>) -> Vec<Commit> {
@@ -561,13 +598,16 @@ impl Repo {
             stashes.push(auto);
         }
         stashes.extend(self.stashes().unwrap_or_default());
+        let (bisect_log, bisect_tail) = self.bisect_log_items();
         let mut extra = Extra {
             headers: self.status_headers(branch.as_deref()),
             stashes,
             logs: vec![],
             sequences: vec![],
+            bisect_log,
+            bisect_tail,
         };
-        extra.sequences = self.sequence_sections();
+        extra.sequences = self.sequence_sections(&extra.bisect_log, &extra.bisect_tail);
         if !self.verify("HEAD") {
             return extra;
         }

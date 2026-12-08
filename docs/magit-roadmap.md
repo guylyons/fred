@@ -6,7 +6,7 @@ Nothing below is excluded from the port.
 
 ## Percentage and accounting
 
-**Verified roadmap completion: 11 / 100 points = 11%. Remaining: 89%.**
+**Verified roadmap completion: 18 / 100 points = 18%. Remaining: 82%.**
 This deliberately measures accepted deliverables, not elapsed effort, lines of
 code, or how many familiar Git verbs run. Existing partial functionality is
 listed below but earns no full-family credit. This is a conservative completion
@@ -29,7 +29,7 @@ additional behavior reopens its row and lowers the score until it is covered.
 | Order | Track | Points | Accepted | Existing partial work / remaining acceptance |
 | --- | --- | ---: | ---: | --- |
 | 1 | Source and acceptance baseline | 5 | 5 | Pin, inventories, menu/key/section maps (guarded) and the coverage-generated scenario matrix |
-| 2 | Transient menus and section framework | 7 | 0 | Basic panels/toggles; remaining arguments, persistence, help, navigation, selection and context |
+| 2 | Transient menus and section framework | 7 | 7 | Accepted: per-suffix `C-x l` levels & persistence, `C-h` suffix help, `M-p`/`M-n` & `C-x p`/`n` argument history, `C-t`/`\` text-mode toggle, hunk-level folding & 3-state `C-Tab`/`S-Tab` cycles, `magit-section-show-headings`, collapsible `BisectLog` items, buffer lock & `magit-prefix/direct-use-buffer-arguments`, Gate 5 reviewed |
 | 3 | Status and refresh | 7 | 0 | Basic status/conflicts; all upstream sections, hooks, contextual operations, auto-refresh |
 | 4 | Diff, staging, discard, reset and blobs | 10 | 0 | File/hunk stage/unstage; region operations, diff variants/options, reverse/discard/reset, revision/blob navigation |
 | 5 | Commit and message editing | 8 | 0 | Create/amend/reword/fixup; remaining modes/options, editor integrations, trailers, crash metadata |
@@ -44,9 +44,19 @@ additional behavior reopens its row and lowers the score until it is covered.
 | 14 | Repository/file dispatch and maintenance | 3 | 0 | Clone/init, repository lists, ignore, sparse checkout, file actions and maintenance |
 | 15 | Patches, mail and bundles | 3 | 0 | Format/apply/export, mail-related editor equivalents, bundles and interruption handling |
 | 16 | Configuration, process UI and integrations | 5 | 0 | 237 options plus hooks; process/history diagnostics, companion modes, WIP, autorevert and Fred equivalents |
-| | Total | 100 | 11 | |
+| | Total | 100 | 18 | |
 
 ## Execution queue
+
+December 8 Track 2 (Transient menus and section framework) accepted: **18 / 100 points (18%)**.
+Completed `magit-section.el`, `magit-mode.el`, and transient framework parity across all five gates:
+- Transient prefix & per-suffix levels (`C-x l` prefix 1–7, suffix 0–7 including 0=disable and one-shot `<key> <level>`, persisted to `transient-levels`, preserving unsaved menu edits), suffix help (`C-h <key>` showing upstream command/option name and level, `C-h C-h` menu help, `C-h Esc` cancel), and menu argument history (`M-p`/`M-n` and `C-x p`/`C-x n` stepping with `wants_alt` and empty-arg history support).
+- `evil-collection-magit-toggle-text-mode` (`C-t` and `\` across all 24 section modes, bypassing Magit keys including Visual `x`, while keeping `magit-repolist-mode`/`magit-submodule-list-mode` excluded).
+- Section folding & visibility: hunk-level folding in Status (`closed_hunks`) and Diff/Patch/StashPatch (`diff_closed_hunks` + `diff::wash_with_hunks` + `diff::file_sections` covering `--cc`/`--combined`/`copy to`/`rename to`/quoted headers), 3-state `magit-section-cycle` (`C-Tab`) and `magit-section-cycle-global` (`S-Tab`), `magit-section-show-headings` (`Fold::ShowHeadings`), 4-level folding (`1`–`4` local, `M-1`–`M-4` global), cursor relocation to `@@`/file headings on fold, `magit-section-visibility-indicators` across status/diffs/hunks/bisect/refs, and collapsible `BisectLog` items (`Extra::bisect_log`, `RowAction::BisectItem`).
+- Mode options & buffer locking: full `always`/`selected`/`current`/`never` support for `magit-prefix-use-buffer-arguments` and `magit-direct-use-buffer-arguments` (stripping file limits and `--cached`, preferring unlocked/most-recent matching buffer, wired into direct commit/stash/diff visits), live `magit-save-repository-buffers` and `magit-refresh-verbose` reading, `magit-refresh-status-buffer`, pre/post refresh hooks, and `install_magit` locked-buffer slots preserving `-- <file>` filters with collision-free synthetic paths.
+- Independent Gate 5 review caught 2 Critical, 3 Important, and 3 Minor findings (fresh-menu seeding clobbering `ReadOption`/`C-x l`, locked-buffer file-filter slot collision, `-- <file>`/`--cached` leak, direct-args coverage for commits/diffs, Diff/Status folding edge cases, `Refs`/empty `BisectItem` indicators, `M-p`/`M-n` & history edge cases, vacuous test checks); all fixed and regression-tested across 6 tests in `src/session/tests/magit_t02_menus.rs`.
+- Verification: 848 library tests passed (0 failed, 10 ignored), all 56 ported `magit-section.el`/`magit-mode.el` rows in `docs/magit-scenarios.md` `exercised`/`configured`/`key map` (0 `none`, 0 `default only`) and marked `done` in `docs/magit-parity.csv`, all 5 guard tests (`ui_map_is_current`, `key_map_is_current`, `menu_names_are_current`, `menu_levels_are_current`, `renders_match_upstream`) green, zero Clippy warnings in touched files.
+- Next: Track 3 (Status and refresh, `magit-status.el`).
 
 December 8 Track 6 (Stash and snapshots) accepted: **11 / 100 points (11%)**.
 Completed `magit-stash.el` parity across all five gates:

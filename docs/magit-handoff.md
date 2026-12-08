@@ -34,18 +34,16 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
   Columns are `source_file,source_line,kind,symbol,state,fred_behavior,origin`.
   At the start of this work it had 916 `partial` and 94 `n/a` rows, and no
   `done` rows.
-- **Work list**: `docs/magit-scenarios.md`, which is generated. Rows with
-  status `none` (560) or `default only` (113) have no real test yet. Rows
-  marked `gap:` in `docs/magit-key-map.md` are known key gaps:
+- **Work list**: `docs/magit-scenarios.md`, which is generated. Rows marked
+  `gap:` in `docs/magit-key-map.md` are known key gaps:
   - `+`/`=`/`~` only change diff context in diff buffers.
   - `+`/`=` only change the log limit in log buffers.
-  - The `C-t` / `\` text-mode toggle is missing.
   - `a` on a status file or hunk does nothing.
   - `s`/`u` on a status module section does nothing.
 
 ## Score and tracks
 
-The roadmap score is **11/100**: tracks 1 (baseline) and 6 (stash) are accepted. A track
+The roadmap score is **18/100**: tracks 1 (baseline), 2 (menus/sections), and 6 (stash) are accepted. A track
 earns its points only when **all five gates** pass:
 
 1. Source and option mapping is done.
@@ -58,8 +56,8 @@ Partial work scores 0.
 
 | Track | Upstream files | Status |
 |---|---|---|
-| 2 menus/sections | magit-section.el, magit-mode.el, transient behavior | not started |
-| 3 status/refresh | magit-status.el | not started |
+| 2 menus/sections | magit-section.el, magit-mode.el, transient behavior | **accepted (7/7)** |
+| 3 status/refresh | magit-status.el | next |
 | 4 diff/apply/reset | magit-diff.el, magit-apply.el, magit-reset.el | not started |
 | 5 commit | magit-commit.el, git-commit.el | not started |
 | 6 stash | magit-stash.el | **accepted (6/6)** |

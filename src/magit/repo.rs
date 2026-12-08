@@ -648,6 +648,9 @@ impl Repo {
     /// magit-revision-mode's buffer: the heading, magit-revision-headers-format,
     /// related refs, the message, notes, then the diffstat and diff.
     pub fn commit_patch(&self, id: &str) -> Result<Vec<u8>, String> {
+        self.commit_patch_with_args(id, &[])
+    }
+    pub fn commit_patch_with_args(&self, id: &str, args: &[String]) -> Result<Vec<u8>, String> {
         use super::options;
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid commit hash".into());
@@ -813,14 +816,33 @@ impl Repo {
         let mut bytes = out.into_bytes();
         // magit-insert-revision-diff (magit-show-commit's --stat by default),
         // with magit-diff-extra-stat-arguments.
-        let mut show: Vec<String> = ["-c", "core.quotePath=false", "show", "--format=", "--stat"]
+        let mut show: Vec<String> = ["-c", "core.quotePath=false", "show", "--format="]
             .map(String::from)
             .to_vec();
-        show.extend(options::strings("magit-diff-extra-stat-arguments", &[]));
+        let files: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-- ")).collect();
+        let flags: Vec<&str> = args
+            .iter()
+            .filter(|a| !a.starts_with("-- "))
+            .map(String::as_str)
+            .collect();
+        if flags.is_empty() {
+            show.push("--stat".into());
+            show.extend(options::strings("magit-diff-extra-stat-arguments", &[]));
+            show.push("--no-ext-diff".into());
+        } else {
+            if flags.contains(&"--stat") {
+                show.push("--stat".into());
+                show.extend(options::strings("magit-diff-extra-stat-arguments", &[]));
+            }
+            for f in &flags {
+                if *f != "--stat" {
+                    show.push((*f).to_owned());
+                }
+            }
+        }
         show.extend(
             [
                 "-p",
-                "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
                 "--src-prefix=a/",
@@ -830,6 +852,9 @@ impl Repo {
             ]
             .map(String::from),
         );
+        for f in files {
+            show.push(format!(":(literal){f}"));
+        }
         let show: Vec<&str> = show.iter().map(String::as_str).collect();
         bytes.extend(self.read(&show)?);
         Ok(bytes)

@@ -486,6 +486,83 @@ pub fn is_stat_summary(l: &str) -> bool {
 /// and name heading ("…" when HIDDEN says so) over its mode and rename
 /// lines and hunks; diff, index, --- and +++ lines are not shown.
 pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
+    wash_with_hunks(raw, hidden, &|_| false, "…")
+}
+/// Extract `(file_path, is_deleted, start_raw_line, end_raw_line, hunk_raw_lines)`
+/// for every file section in raw diff output, matching `wash_with_hunks` (including
+/// `diff --cc` / `diff --combined`, `copy to`, `rename to`, quoted headers, and
+/// stash section boundaries).
+pub fn file_sections(raw: &[&str]) -> Vec<(String, bool, usize, usize, Vec<usize>)> {
+    let is_file = |l: &str| l.starts_with("diff ") || l.starts_with("* Unmerged path ");
+    let is_stash_section = |idx: usize| {
+        matches!(raw[idx], "Unstaged" | "Staged" | "Untracked files")
+            || (raw[idx].is_empty()
+                && raw
+                    .get(idx + 1)
+                    .is_some_and(|n| matches!(*n, "Unstaged" | "Staged" | "Untracked files")))
+    };
+    let mut out = vec![];
+    let mut i = 0;
+    while i < raw.len() {
+        if !is_file(raw[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if let Some(file) = raw[i].strip_prefix("* Unmerged path ") {
+            out.push((file.to_owned(), false, start, i + 1, vec![]));
+            i += 1;
+            continue;
+        }
+        let mut deleted = false;
+        let mut file = raw[i]
+            .strip_prefix("diff --cc ")
+            .or_else(|| raw[i].strip_prefix("diff --combined "))
+            .map(str::to_owned)
+            .or_else(|| {
+                raw[i]
+                    .strip_prefix("diff --git a/")
+                    .and_then(|r| r.rsplit_once(" b/"))
+                    .map(|(_, b)| b.to_owned())
+            })
+            .unwrap_or_default();
+        i += 1;
+        while i < raw.len() && !raw[i].starts_with("@@") && !is_file(raw[i]) && !is_stash_section(i)
+        {
+            let l = raw[i];
+            if l.starts_with("deleted file ") {
+                deleted = true;
+            } else if let Some(f) = l.strip_prefix("rename to ") {
+                file = f.to_owned();
+            } else if let Some(f) = l.strip_prefix("copy to ") {
+                file = f.to_owned();
+            } else if let Some(f) = header_path(l, "+++ b/") {
+                file = f;
+            }
+            i += 1;
+        }
+        let body_end = (i..raw.len())
+            .find(|&k| is_file(raw[k]) || is_stash_section(k))
+            .unwrap_or(raw.len());
+        let hunks: Vec<usize> = (i..body_end)
+            .filter(|&k| raw[k].starts_with("@@"))
+            .collect();
+        if !file.is_empty() {
+            out.push((file, deleted, start, body_end, hunks));
+        }
+        i = body_end;
+    }
+    out
+}
+
+/// Like `wash`, also folding individual `@@` hunks where `hunk_hidden(raw_line)`
+/// returns true, using `indicator` (from `magit-section-visibility-indicators`).
+pub fn wash_with_hunks(
+    raw: &[&str],
+    hidden: &dyn Fn(&str, &str) -> bool,
+    hunk_hidden: &dyn Fn(usize) -> bool,
+    indicator: &str,
+) -> Vec<Washed> {
     let row = |text: String, raw: Option<usize>| Washed {
         text,
         raw,
@@ -595,7 +672,7 @@ pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
             text: format!(
                 "{status:<11}{name}{}{}",
                 if binary { " (binary)" } else { "" },
-                if shut && has_body { "…" } else { "" }
+                if shut && has_body { indicator } else { "" }
             ),
             raw: Some(start),
             file: Some(file),
@@ -605,7 +682,19 @@ pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
             .unwrap_or(raw.len());
         if !shut {
             out.extend(shown.into_iter().map(|k| row(raw[k].to_owned(), Some(k))));
-            out.extend((i..body_end).map(|k| row(raw[k].to_owned(), Some(k))));
+            let mut k = i;
+            while k < body_end {
+                if raw[k].starts_with("@@") && hunk_hidden(k) {
+                    out.push(row(format!("{}{indicator}", raw[k]), Some(k)));
+                    k += 1;
+                    while k < body_end && !raw[k].starts_with("@@") {
+                        k += 1;
+                    }
+                } else {
+                    out.push(row(raw[k].to_owned(), Some(k)));
+                    k += 1;
+                }
+            }
         }
         i = body_end;
     }

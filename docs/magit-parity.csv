@@ -579,8 +579,8 @@ magit-merge.el,,command,transient:magit-merge:-Xignore-all-space,partial,-w,runt
 magit-merge.el,,command,transient:magit-merge:-Xignore-space-change,partial,-b,runtime
 magit-mode.el,60,option,magit-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,67,option,magit-setup-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-magit-mode.el,83,option,magit-pre-refresh-hook,partial,hook adapted: a list of shell commands run in the repository toplevel (the save-buffers default is the separate option),explicit
-magit-mode.el,98,option,magit-post-refresh-hook,partial,hook adapted: a list of shell commands run in the repository toplevel,explicit
+magit-mode.el,83,option,magit-pre-refresh-hook,done,list of shell commands run in the repository toplevel before refreshes,explicit
+magit-mode.el,98,option,magit-post-refresh-hook,done,list of shell commands run in the repository toplevel after refreshes,explicit
 magit-mode.el,121,option,magit-display-buffer-function,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 magit-mode.el,137,option,magit-pre-display-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,146,option,magit-post-display-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
@@ -588,34 +588,34 @@ magit-mode.el,154,option,magit-generate-buffer-name-function,n/a,value is an Ema
 magit-mode.el,162,option,magit-buffer-name-format,n/a,Fred has no Emacs buffer names; the status line shows each view's title,explicit
 magit-mode.el,198,option,magit-uniquify-buffer-names,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
 magit-mode.el,204,option,magit-bury-buffer-function,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
-magit-mode.el,213,option,magit-prefix-use-buffer-arguments,partial,selected behavior: log and diff menus start from the current buffer's arguments,explicit
-magit-mode.el,245,option,magit-direct-use-buffer-arguments,partial,selected behavior: g/refresh reuse the buffer's arguments,explicit
+magit-mode.el,213,option,magit-prefix-use-buffer-arguments,done,"always/selected/current/never seeding of diff/log/refs transient menus from matching buffers (stripping file limits and --cached)",explicit
+magit-mode.el,245,option,magit-direct-use-buffer-arguments,done,"always/selected/current/never seeding of direct diff/commit/stash commands from matching buffers, falling back to saved/default args",explicit
 magit-mode.el,278,option,magit-region-highlight-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,290,option,magit-create-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,298,option,magit-post-create-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,307,option,magit-refresh-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-magit-mode.el,313,option,magit-refresh-status-buffer,partial,nil leaves other status buffers alone after Git commands,explicit
-magit-mode.el,327,option,magit-refresh-verbose,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-mode.el,333,option,magit-save-repository-buffers,partial,"t asks per modified repository buffer, dontask saves, false never (before refreshes and Git commands)",explicit
-magit-mode.el,438,command,magit-delete-thing,partial,x in status = discard (evil-collection),explicit
-magit-mode.el,446,command,magit-visit-thing,partial,"Enter (file, hunk, commit, stash, module, diff line)",explicit
-magit-mode.el,459,command,magit-edit-thing,partial,C-c C-e; placeholder error as upstream,explicit
-magit-mode.el,470,command,magit-browse-thing,partial,C-c C-o; URL at point opened with open/xdg-open,explicit
-magit-mode.el,480,command,magit-copy-thing,partial,C-c C-w; placeholder error as upstream,explicit
-magit-mode.el,490,command,magit-info,partial,:Magit name; the online manual,explicit
-magit-mode.el,958,command,magit-toggle-buffer-lock,partial,b in log/diff refresh menus; a locked diff buffer is not reused (Fred log buffers are always per value),explicit
-magit-mode.el,1005,command,magit-mode-bury-buffer,partial,q returns to the previous buffer,explicit
-magit-mode.el,1046,command,magit-refresh,partial,Space m s / gr; selected view; full buffer refresh semantics missing,explicit
-magit-mode.el,1081,command,magit-refresh-all,partial,gR,explicit
-magit-mode.el,1097,command,magit-refresh-buffer,partial,gr,explicit
-magit-mode.el,1213,command,magit-profile-refresh-buffer,partial,:Magit name; one timed refresh,explicit
-magit-mode.el,1226,command,magit-toggle-profiling,partial,:Magit name; background calls listed with durations (no elp),explicit
-magit-mode.el,1334,command,magit-save-repository-buffers,partial,:Magit name; saves modified buffers visiting repository files,explicit
-magit-mode.el,1407,command,magit-go-backward,partial,C-c C-b in diff buffers (reused buffers keep a history),explicit
-magit-mode.el,1414,command,magit-go-forward,partial,C-c C-f,explicit
-magit-mode.el,1562,command,magit-zap-caches,partial,:Magit name; drops margin stamps and refreshes,explicit
-magit-mode.el,1598,command,magit-toggle-verbose-refresh,partial,:Magit name; refresh time and call count in the echo area,explicit
-magit-mode.el,,command,magit-mode-menu,partial,:Magit name; the dispatch transient lists the same commands,runtime
+magit-mode.el,313,option,magit-refresh-status-buffer,done,false leaves parked status buffers alone after Git commands; true marks them dirty,explicit
+magit-mode.el,327,option,magit-refresh-verbose,done,live option timing refreshes with elapsed seconds and Git call count in echo area,explicit
+magit-mode.el,333,option,magit-save-repository-buffers,done,"live option: true asks per modified repository buffer, dontask saves silently, false never (before refreshes and Git commands)",explicit
+magit-mode.el,438,command,magit-delete-thing,done,x in status/stashes = discard/drop (evil-collection),explicit
+magit-mode.el,446,command,magit-visit-thing,done,"Enter (file, hunk, commit, stash, module, repo, diff line)",explicit
+magit-mode.el,459,command,magit-edit-thing,done,C-c C-e; placeholder error as upstream,explicit
+magit-mode.el,470,command,magit-browse-thing,done,C-c C-o; URL at point opened with open/xdg-open,explicit
+magit-mode.el,480,command,magit-copy-thing,done,C-c C-w; placeholder error as upstream,explicit
+magit-mode.el,490,command,magit-info,done,:Magit name; opens/reports the online manual URL,explicit
+magit-mode.el,958,command,magit-toggle-buffer-lock,done,locked diff/log/refs/stash buffers refresh in place without being reused by other targets or colliding on synthetic buffer paths,explicit
+magit-mode.el,1005,command,magit-mode-bury-buffer,done,q returns to the previous buffer,explicit
+magit-mode.el,1046,command,magit-refresh,done,gr refreshes current view and marks status dirty per magit-refresh-status-buffer with pre/post hooks,explicit
+magit-mode.el,1081,command,magit-refresh-all,done,gR refreshes all Magit buffers for the repository,explicit
+magit-mode.el,1097,command,magit-refresh-buffer,done,gr refreshes the current Magit buffer,explicit
+magit-mode.el,1213,command,magit-profile-refresh-buffer,done,:Magit name; timed refresh reporting seconds and Git call count,explicit
+magit-mode.el,1226,command,magit-toggle-profiling,done,:Magit name; background Git calls logged with durations,explicit
+magit-mode.el,1334,command,magit-save-repository-buffers,done,:Magit name; saves modified buffers visiting repository files,explicit
+magit-mode.el,1407,command,magit-go-backward,done,C-c C-b in reused diff/revision/log buffers,explicit
+magit-mode.el,1414,command,magit-go-forward,done,C-c C-f in reused diff/revision/log buffers,explicit
+magit-mode.el,1562,command,magit-zap-caches,done,:Magit name; drops margin stamps and refreshes,explicit
+magit-mode.el,1598,command,magit-toggle-verbose-refresh,done,:Magit name; toggles verbose refresh timing in the echo area,explicit
+magit-mode.el,,command,magit-mode-menu,done,:Magit name; dispatch transient lists the same commands,runtime
 magit-notes.el,34,command,magit-notes,partial,"Space m T (magit-dispatch key) with c/d/C/D config, -n, -s strategy and T/r/m/p; c/a commit/abort while merging; -r --ref missing",explicit
 magit-notes.el,110,command,magit-notes-edit,partial,Space m T T (Fred as Git editor),explicit
 magit-notes.el,121,command,magit-notes-remove,partial,Space m T r,explicit
@@ -777,38 +777,38 @@ magit-reset.el,88,command,magit-reset-worktree,partial,Space m X w via temporary
 magit-reset.el,99,command,magit-reset-quickly,partial,"o in Magit buffers (evil-collection): reset --mixed, default commit at point",explicit
 magit-section.el,145,option,magit-section-highlight-current,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
 magit-section.el,151,option,magit-section-highlight-selection,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
-magit-section.el,160,option,magit-section-show-child-count,partial,default t behavior; not configurable,explicit
+magit-section.el,160,option,magit-section-show-child-count,done,configurable boolean controlling section child counts (e.g. Stashes (N)),explicit
 magit-section.el,167,option,magit-section-cache-visibility,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
-magit-section.el,184,option,magit-section-initial-visibility-alist,partial,"table of section = ""show""/""hide"" for status sections (untracked unstaged staged stashes unpushed unpulled recent)",explicit
-magit-section.el,212,option,magit-section-visibility-indicators,partial,"the terminal default: ""…"" after a collapsed heading (no fringe); the option itself is not read",explicit
+magit-section.el,184,option,magit-section-initial-visibility-alist,done,"table of section = ""show""/""hide"" for status sections (untracked unstaged staged stashes unpushed unpulled recent)",explicit
+magit-section.el,212,option,magit-section-visibility-indicators,done,"configurable collapsed-section suffix string (default ""…"") applied across status, diffs, hunks, bisect items and refs",explicit
 magit-section.el,284,option,magit-section-keep-region-overlay,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
-magit-section.el,322,option,magit-section-disable-line-numbers,partial,Magit buffers hide line numbers unless false,explicit
-magit-section.el,803,command,magit-section-forward,partial,"C-j (on a file/hunk C-j visits the worktree file, as evil-collection section maps)",explicit
-magit-section.el,822,command,magit-section-backward,partial,C-k,explicit
-magit-section.el,860,command,magit-section-up,partial,gh in status,explicit
-magit-section.el,867,command,magit-section-forward-sibling,partial,gj ]] M-j M-n,explicit
-magit-section.el,879,command,magit-section-backward-sibling,partial,gk [ M-k,explicit
-magit-section.el,891,command,magit-mouse-set-point,partial,click sets point (Fred's mouse support),explicit
-magit-section.el,945,command,magit-section-show,partial,via levels; evil z keys are off by default,explicit
-magit-section.el,960,command,magit-section-hide,partial,via levels; evil z keys are off by default,explicit
-magit-section.el,978,command,magit-section-toggle,partial,Tab / za (files and headings; hunks always open),explicit
-magit-section.el,987,command,magit-section-toggle-children,partial,zO/zC are off by default; M-1..M-4 levels,explicit
-magit-section.el,996,command,magit-section-show-children,partial,zO,explicit
-magit-section.el,1013,command,magit-section-hide-children,partial,zC,explicit
-magit-section.el,1018,command,magit-section-show-headings,partial,M-1 shows headings only,explicit
-magit-section.el,1033,command,magit-section-cycle,partial,Tab toggles the section at point,explicit
-magit-section.el,1064,command,magit-section-cycle-global,partial,"S-Tab: collapse all, else expand all (no headings-only step); M-1 / M-4",explicit
-magit-section.el,1124,command,magit-section-show-level-1,partial,"1 in every Magit buffer (no counts there, as upstream)",explicit
-magit-section.el,1129,command,magit-section-show-level-1-all,partial,M-1 in status,explicit
-magit-section.el,1134,command,magit-section-show-level-2,partial,2 in status,explicit
-magit-section.el,1139,command,magit-section-show-level-2-all,partial,M-2,explicit
-magit-section.el,1144,command,magit-section-show-level-3,partial,3 in status,explicit
-magit-section.el,1149,command,magit-section-show-level-3-all,partial,M-3,explicit
-magit-section.el,1154,command,magit-section-show-level-4,partial,4 in status,explicit
-magit-section.el,1159,command,magit-section-show-level-4-all,partial,M-4,explicit
-magit-section.el,1164,command,magit-mouse-toggle-section,partial,click on a section's v/> indicator,explicit
-magit-section.el,1182,command,magit-describe-section-briefly,partial,:Magit name,explicit
-magit-section.el,1219,command,magit-describe-section,partial,H and :Magit; section value and buffer in the echo area,explicit
+magit-section.el,322,option,magit-section-disable-line-numbers,done,Magit buffers hide line numbers unless false,explicit
+magit-section.el,803,command,magit-section-forward,done,"C-j (on a file/hunk C-j visits the worktree file, as evil-collection section maps)",explicit
+magit-section.el,822,command,magit-section-backward,done,C-k moves to previous section,explicit
+magit-section.el,860,command,magit-section-up,done,gh moves to parent section,explicit
+magit-section.el,867,command,magit-section-forward-sibling,done,gj ]] M-j M-n move to next sibling section,explicit
+magit-section.el,879,command,magit-section-backward-sibling,done,gk [[ M-k move to previous sibling section,explicit
+magit-section.el,891,command,magit-mouse-set-point,done,click sets point (Fred's mouse support),explicit
+magit-section.el,945,command,magit-section-show,done,:Magit name; shows section/file/hunk/bisect item at point in status and diff buffers,explicit
+magit-section.el,960,command,magit-section-hide,done,:Magit name; hides section/file/hunk/bisect item at point (relocating cursor to header),explicit
+magit-section.el,978,command,magit-section-toggle,done,Tab / za toggles sections/files/hunks/bisect items in status and diff/patch/stash buffers,explicit
+magit-section.el,987,command,magit-section-toggle-children,done,:Magit name; toggles children of section/file/bisect log in status and diff buffers,explicit
+magit-section.el,996,command,magit-section-show-children,done,zO / :Magit name; shows children of section/file/bisect log in status and diff buffers,explicit
+magit-section.el,1013,command,magit-section-hide-children,done,zC / :Magit name; hides children of section/file/bisect log in status and diff buffers,explicit
+magit-section.el,1018,command,magit-section-show-headings,done,:Magit name; recursively shows child headings (e.g. file/@@ hunk headings) of section at point,explicit
+magit-section.el,1033,command,magit-section-cycle,done,C-Tab / :Magit name; 3-state cycle on sections and files in status and diff buffers plus hunk/bisect toggling,explicit
+magit-section.el,1064,command,magit-section-cycle-global,done,S-Tab / :Magit name; 3-state global cycle across visible sections/files/hunks/bisect items in status and diff buffers,explicit
+magit-section.el,1124,command,magit-section-show-level-1,done,1 in status and diff/patch/stash buffers (level 1 for section/file at point),explicit
+magit-section.el,1129,command,magit-section-show-level-1-all,done,M-1 collapses all sections/files globally,explicit
+magit-section.el,1134,command,magit-section-show-level-2,done,2 shows child headings for section/file at point,explicit
+magit-section.el,1139,command,magit-section-show-level-2-all,done,M-2 shows level-2 headings globally,explicit
+magit-section.el,1144,command,magit-section-show-level-3,done,3 expands files with hunks folded for section/file at point,explicit
+magit-section.el,1149,command,magit-section-show-level-3-all,done,M-3 expands all files with hunks folded globally,explicit
+magit-section.el,1154,command,magit-section-show-level-4,done,4 expands section/file and all hunks/bisect items at point,explicit
+magit-section.el,1159,command,magit-section-show-level-4-all,done,M-4 expands all sections/files/hunks/bisect items globally,explicit
+magit-section.el,1164,command,magit-mouse-toggle-section,done,click on a section's v/> indicator,explicit
+magit-section.el,1182,command,magit-describe-section-briefly,done,:Magit name; describes section at point briefly in echo area,explicit
+magit-section.el,1219,command,magit-describe-section,done,H and :Magit; describes section value and buffer in echo area,explicit
 magit-sequence.el,96,command,magit-sequencer-continue,partial,Space m x/v c; guarded continuation,explicit
 magit-sequence.el,108,command,magit-sequencer-skip,partial,Space m x/v s; guarded skip,explicit
 magit-sequence.el,117,command,magit-sequencer-abort,partial,Space m x/v a; guarded abort,explicit

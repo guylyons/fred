@@ -221,8 +221,16 @@ pub struct Editor {
     /// Menus whose default arguments have been applied in this buffer.
     /// Menu levels set with C-x l (transient-set-level).
     pub magit_levels: std::collections::HashMap<char, u8>,
+    /// Per-suffix levels set with C-x l <suffix> (transient-set-level).
+    pub magit_suffix_levels: std::collections::HashMap<(char, String), u8>,
     /// Menu arguments set with C-x s (transient-set), for this session.
     pub magit_set: std::collections::HashMap<char, Vec<String>>,
+    /// Per-menu argument history (transient-history: C-x p / C-x n / M-p / M-n).
+    pub magit_history: std::collections::HashMap<char, Vec<Vec<String>>>,
+    /// Current position while cycling transient history in the open menu.
+    pub magit_history_pos: Option<(usize, Vec<String>)>,
+    /// One-shot suffix help mode in the open menu (C-h).
+    pub magit_menu_help: bool,
     /// magit-blame-mode on this file buffer.
     pub blame: Option<crate::magit::blame::Blame>,
     /// magit-blob-mode: this buffer shows REV:FILE.
@@ -235,6 +243,9 @@ pub struct Editor {
     /// git-commit-prev-message position and the draft text it replaced.
     pub commit_history: Option<(usize, String)>,
     pub magit_menu: Option<char>,
+    /// True only when `open_menu` just opened a fresh transient menu (so
+    /// `Session` may seed buffer arguments without clobbering `ReadOption` / `C-x l`).
+    pub magit_menu_fresh: bool,
     pub magit_prompt: Option<crate::magit::Prompt>,
     /// magit-revision-stack: (commit, repository toplevel), newest last.
     pub revision_stack: Vec<(String, std::path::PathBuf)>,
@@ -322,6 +333,10 @@ impl Editor {
             magit_values: std::collections::BTreeMap::new(),
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
+            magit_suffix_levels: std::collections::HashMap::new(),
+            magit_history: std::collections::HashMap::new(),
+            magit_history_pos: None,
+            magit_menu_help: false,
             blame: None,
             blob: None,
             rebase_todo: None,
@@ -329,6 +344,7 @@ impl Editor {
             commit_args: vec![],
             commit_history: None,
             magit_menu: None,
+            magit_menu_fresh: false,
             magit_prompt: None,
             revision_stack: vec![],
             commit_mode: crate::magit::CommitMode::New,
@@ -396,6 +412,10 @@ impl Editor {
         self.cmd_history = std::mem::take(&mut old.cmd_history);
         self.prompt_history = std::mem::take(&mut old.prompt_history);
         self.search_history = std::mem::take(&mut old.search_history);
+        self.magit_levels = std::mem::take(&mut old.magit_levels);
+        self.magit_suffix_levels = std::mem::take(&mut old.magit_suffix_levels);
+        self.magit_set = std::mem::take(&mut old.magit_set);
+        self.magit_history = std::mem::take(&mut old.magit_history);
         self.win_height = old.win_height;
     }
 
@@ -740,7 +760,11 @@ impl Editor {
 
     /// The lines of the closed fold showing at `l`, else `l` alone.
     pub fn fold_span(&self, l: usize) -> (usize, usize) {
-        let hidden = || self.folds.range_at(l).or_else(|| self.folds.range_at(l + 1));
+        let hidden = || {
+            self.folds
+                .range_at(l)
+                .or_else(|| self.folds.range_at(l + 1))
+        };
         match hidden().filter(|_| self.has_code_folds()) {
             Some((s, e)) => (s - 1, e),
             None => (l, l),

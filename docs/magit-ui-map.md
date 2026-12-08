@@ -664,8 +664,4 @@ in a buffer's keymap only.
 - magit-section-forward-sibling
 - magit-section-backward-sibling
 - magit-mouse-set-point
-- magit-section-toggle-children
-- magit-section-show-headings
-- magit-section-cycle
-- magit-section-cycle-global
 - magit-submodule-visit

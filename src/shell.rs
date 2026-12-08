@@ -6,6 +6,9 @@ use std::process::{Command, Stdio};
 
 /// Open `url` (or a file) with the system's opener, detached.
 pub fn browse(url: &str) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {

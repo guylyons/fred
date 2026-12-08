@@ -116,9 +116,9 @@ pub struct Session {
     pub git_busy: bool,
     /// magit-commit-add-log: the entry (file, defun) for the draft being opened.
     pending_add_log: Option<(String, Option<String>)>,
-    /// magit-refresh-verbose, and a one-shot magit-profile-refresh-buffer:
-    /// report how long a refresh took and how many Git calls it made.
-    refresh_verbose: bool,
+    /// magit-refresh-verbose override (None = read live from config/options),
+    /// and a one-shot magit-profile-refresh-buffer.
+    refresh_verbose: Option<bool>,
     profile_once: Option<(std::time::Instant, usize)>,
     /// magit-wip-mode.
     pub wip_mode: bool,
@@ -370,7 +370,7 @@ impl Session {
             git_log: vec![],
             git_busy: false,
             pending_add_log: None,
-            refresh_verbose: crate::magit::options::flag("magit-refresh-verbose", false),
+            refresh_verbose: None,
             profile_once: None,
             wip_mode: crate::magit::options::flag("magit-wip-mode", false),
             repolist_files: None,
@@ -541,6 +541,11 @@ impl Session {
         self.ed.handle_key(k);
         if !zapping && self.ed.zap.is_some() {
             self.zap_windows();
+        }
+        if std::mem::take(&mut self.ed.magit_menu_fresh)
+            && let Some(menu) = self.ed.magit_menu
+        {
+            self.seed_magit_menu_args(menu);
         }
         // A chat is never "unsaved".
         if self.ed.claude.is_some() {

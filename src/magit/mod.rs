@@ -294,6 +294,8 @@ pub enum Action {
     EditLineCommit,
     /// magit-diff-while-committing (C-c C-d in a commit draft).
     DiffWhileCommitting,
+    /// evil-collection-magit-toggle-text-mode (C-t / \).
+    ToggleTextMode,
     Toggle,
     Stage,
     Unstage,
@@ -309,6 +311,13 @@ pub enum Fold {
     Hide,
     ShowChildren,
     HideChildren,
+    ToggleChildren,
+    /// magit-section-show-headings (recursively show child headings of section at point).
+    ShowHeadings,
+    /// magit-section-cycle (3-state cycle for the section at point).
+    Cycle,
+    /// magit-section-cycle-global (3-state cycle for the whole buffer).
+    CycleGlobal,
     /// magit-section-show-level-N-all.
     Level(u8),
     /// magit-section-show-level-N: the top-level section at point only.
@@ -374,6 +383,8 @@ pub enum RowAction {
     Module(String),
     /// A repository's toplevel (magit-list-repositories).
     Repo(PathBuf),
+    /// A collapsible bisect log item (`git bisect ...`) by index.
+    BisectItem(usize),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -454,6 +465,16 @@ pub struct View {
     pub row_raw: Vec<Option<usize>>,
     pub diff_files: HashMap<usize, String>,
     pub diff_toggled: HashSet<String>,
+    /// Status hunks folded with TAB: (path, staged, hunk_index).
+    pub closed_hunks: HashSet<(PathBuf, bool, usize)>,
+    /// Diff/revision/stash hunks folded with TAB, keyed by `@@` raw line index.
+    pub diff_closed_hunks: HashSet<usize>,
+    /// Expanded bisect log items in Status (`BisectLog`), by index.
+    pub open_bisect_items: HashSet<usize>,
+    /// evil-collection-magit-toggle-text-mode: pass keys through to plain Vim.
+    pub text_mode: bool,
+    /// Diff arguments used to render a `Kind::Patch` revision buffer.
+    pub patch_args: Vec<String>,
 }
 /// magit-log-select's pick function: answer QUESTION with the commit, after
 /// the answers already given.
@@ -586,6 +607,11 @@ impl View {
             row_raw: vec![],
             diff_files: HashMap::new(),
             diff_toggled: HashSet::new(),
+            closed_hunks: HashSet::new(),
+            diff_closed_hunks: HashSet::new(),
+            open_bisect_items: HashSet::new(),
+            text_mode: false,
+            patch_args: vec![],
         };
         v.rebuild();
         v
@@ -747,9 +773,14 @@ impl View {
         let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4 * 1024 * 1024)]).into_owned();
         let lines: Vec<&str> = text.lines().collect();
         let toggled = &self.diff_toggled;
-        let washed = diff::wash(&lines, &|f, status| {
-            (status == "deleted") != toggled.contains(f)
-        });
+        let closed_hunks = &self.diff_closed_hunks;
+        let indicator = visibility_indicator();
+        let washed = diff::wash_with_hunks(
+            &lines,
+            &|f, status| (status == "deleted") != toggled.contains(f),
+            &|raw_line| closed_hunks.contains(&raw_line),
+            &indicator,
+        );
         self.rows.clear();
         self.row_raw.clear();
         self.diff_files.clear();
@@ -843,10 +874,11 @@ impl View {
             action: None,
         });
         let closed = &self.closed;
+        let indicator = visibility_indicator();
         let section = |rows: &mut Vec<Row>, section: Section, heading: String, body: Vec<Row>| {
             let shut = closed.contains(&section);
             rows.push(Row {
-                text: format!("{heading}{}", if shut { "…" } else { "" }),
+                text: format!("{heading}{}", if shut { indicator.as_str() } else { "" }),
                 action: Some(RowAction::Section(section)),
             });
             if !shut {
@@ -859,6 +891,43 @@ impl View {
         };
         // The in-progress sections of magit-status-sections-hook.
         for (s, heading, lines) in &self.snapshot.extra.sequences {
+            if *s == Section::BisectLog {
+                let mut body = vec![];
+                for (idx, (cmd, details)) in self.snapshot.extra.bisect_log.iter().enumerate() {
+                    let open = self.open_bisect_items.contains(&idx);
+                    let suffix = if !open && !details.is_empty() {
+                        indicator.as_str()
+                    } else {
+                        ""
+                    };
+                    body.push(Row {
+                        text: format!("{}{suffix}", label(std::path::Path::new(cmd))),
+                        action: Some(RowAction::BisectItem(idx)),
+                    });
+                    if open {
+                        for (line, commit) in details {
+                            body.push(Row {
+                                text: label(std::path::Path::new(line)),
+                                action: commit.clone().map(RowAction::Commit),
+                            });
+                        }
+                    }
+                }
+                for (line, commit) in &self.snapshot.extra.bisect_tail {
+                    body.push(Row {
+                        text: label(std::path::Path::new(line)),
+                        action: commit.clone().map(RowAction::Commit),
+                    });
+                }
+                let n = self.snapshot.extra.bisect_log.len();
+                let h = if options::flag("magit-section-show-child-count", true) {
+                    format!("Bisect Log ({n})")
+                } else {
+                    "Bisect Log".into()
+                };
+                section(&mut rows, *s, h, body);
+                continue;
+            }
             let body = lines
                 .iter()
                 .map(|(text, commit)| Row {
@@ -912,7 +981,7 @@ impl View {
                 let more = if expanded || e.conflict && staged {
                     ""
                 } else {
-                    "…"
+                    indicator.as_str()
                 };
                 body.push(Row {
                     text: format!("{word:<11}{name}{more}"),
@@ -922,7 +991,13 @@ impl View {
                     )),
                 });
                 if expanded && let Some(d) = self.diffs.get(&key) {
-                    body.extend(file_body(d, &e.path, staged));
+                    body.extend(file_body(
+                        d,
+                        &e.path,
+                        staged,
+                        &self.closed_hunks,
+                        &indicator,
+                    ));
                 }
             }
             if count > limit {
@@ -999,9 +1074,13 @@ impl View {
             .unwrap_or(fallback.min(self.rows.len().saturating_sub(1)))
     }
 }
-/// Buffers whose keys include Alt bindings (Magit, blame, todo, drafts).
+/// Buffers whose keys include Alt bindings (Magit, blame, todo, drafts, menus).
 pub fn wants_alt(ed: &Editor) -> bool {
-    ed.magit.is_some() || ed.blame.is_some() || ed.rebase_todo.is_some() || ed.commit_repo.is_some()
+    ed.magit.is_some()
+        || ed.magit_menu.is_some()
+        || ed.blame.is_some()
+        || ed.rebase_todo.is_some()
+        || ed.commit_repo.is_some()
 }
 /// A menu key as entries spell it: "a", or "C-a" for a control key.
 fn menu_key_name(k: &Key) -> String {
@@ -1016,16 +1095,57 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     if let Mode::Pick(picker) = &ed.mode
         && picker.kind == crate::pick::Kind::MagitMenu
     {
-        let entries = shown_entries(ed, ed.magit_menu.unwrap_or('*'));
+        let menu = ed.magit_menu.unwrap_or('*');
+        let entries = shown_entries(ed, menu);
+        let all_entries = menu_entries(menu);
         // C-c cancels unless the menu binds it (git-commit-insert-trailer).
         let cancel_c = k == Key::ctrl('c') && !entries.iter().any(|e| e.0 == "C-c");
         if k.is(KeyCode::Esc) || k == Key::ctrl('g') || cancel_c {
+            if ed.magit_menu_help {
+                ed.magit_menu_help = false;
+                ed.vim.pending.clear();
+                ed.set_msg(menu_help(menu).unwrap_or(HELP));
+                return true;
+            }
             ed.mode = Mode::Normal;
             ed.magit_menu = None;
+            ed.magit_history_pos = None;
             ed.vim.pending.clear();
             ed.msg = None;
             return true;
         }
+        // transient-history-prev / -next: M-p / M-n (and C-x p / C-x n below).
+        if k.alt && !k.ctrl && matches!(k.code, KeyCode::Char('p' | 'n')) {
+            ed.vim.pending.clear();
+            if ed.magit_menu_help {
+                ed.magit_menu_help = false;
+                let (key, cmd) = if k.code == KeyCode::Char('p') {
+                    ("M-p", "transient-history-prev")
+                } else {
+                    ("M-n", "transient-history-next")
+                };
+                ed.set_msg(format!("{key}: step argument history ({cmd})"));
+            } else {
+                transient_history_step(ed, menu, k.code == KeyCode::Char('p'));
+            }
+            return true;
+        }
+        // transient-help: C-h then a suffix key describes that suffix without leaving.
+        if ed.vim.pending.is_empty() && k == Key::ctrl('h') {
+            if ed.magit_menu_help {
+                ed.magit_menu_help = false;
+                ed.set_msg(menu_help(menu).unwrap_or(HELP));
+            } else {
+                ed.magit_menu_help = true;
+                ed.set_msg("Help for suffix (press key, C-h for menu, Esc to cancel): ");
+            }
+            return true;
+        }
+        let lookup = if ed.magit_menu_help {
+            &all_entries
+        } else {
+            &entries
+        };
         // Keys typed so far: "-f", "am", "C-a" (control keys spelled C-x).
         let typed = matches!(k.code, KeyCode::Char(_) if !k.alt).then(|| {
             let mut s: String = ed.vim.pending.iter().map(menu_key_name).collect();
@@ -1033,10 +1153,25 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             s
         });
         if let Some(t) = &typed
-            && !entries.iter().any(|e| e.0 == t)
-            && (t == "C-x" || entries.iter().any(|e| e.0.starts_with(t.as_str())))
+            && !lookup.iter().any(|e| e.0 == t)
+            && ((!ed.magit_menu_help && t == "C-x")
+                || lookup.iter().any(|e| e.0.starts_with(t.as_str())))
         {
             ed.vim.pending.push(k);
+            return true;
+        }
+        if ed.magit_menu_help {
+            ed.magit_menu_help = false;
+            ed.vim.pending.clear();
+            if let Some(key) = typed
+                && let Some(entry) = all_entries.iter().find(|e| e.0 == key)
+            {
+                let cmd = commands::suffix_name(menu, entry.0, &entry.3);
+                let lvl = suffix_level(ed, menu, entry.0);
+                ed.set_msg(format!("{}: {} ({cmd}, level {lvl})", entry.0, entry.2));
+            } else {
+                ed.set_msg("No suffix for that key");
+            }
             return true;
         }
         let suffix = if k.is(KeyCode::Enter) {
@@ -1049,17 +1184,24 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             typed
         };
         if let Some(suffix) = suffix {
-            let menu = ed.magit_menu.unwrap_or('*');
             ed.vim.pending.clear();
             let found = entries.into_iter().find(|(key, ..)| *key == suffix);
             let transient = match suffix.as_str() {
                 "C-xs" => Some(Action::TransientSet(false)),
                 "C-xC-s" => Some(Action::TransientSet(true)),
-                // transient-set-level: the prefix's level.
+                "C-xp" => {
+                    transient_history_step(ed, menu, true);
+                    return true;
+                }
+                "C-xn" => {
+                    transient_history_step(ed, menu, false);
+                    return true;
+                }
+                // transient-set-level: prefix level (1-7) or a suffix key.
                 "C-xl" => {
                     ed.mode = Mode::Normal;
                     ed.magit_menu = None;
-                    prompt(ed, Prompt::MenuLevel(menu));
+                    prompt(ed, Prompt::MenuLevel(menu, None));
                     return true;
                 }
                 _ => None,
@@ -1171,8 +1313,17 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                     crate::pick::magit_menu(ed, menu);
                     return true;
                 }
+                if !matches!(action, Action::Menu(_)) {
+                    let am = arg_menu(menu);
+                    let cur_args = menu_arguments(ed, am);
+                    if !cur_args.is_empty() || !default_arguments(am).is_empty() {
+                        record_transient_history(ed, am, cur_args);
+                    }
+                }
                 ed.mode = Mode::Normal;
                 ed.magit_menu = None;
+                ed.magit_history_pos = None;
+                ed.magit_menu_help = false;
                 if action == Action::BlameQuit {
                     blame::quit(ed);
                 } else if action == Action::BlameCycle {
@@ -1192,7 +1343,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     // magit-stash-drop on a Visual region of stash rows.
     if let Some((lo, hi)) = ed.visual_lines()
         && k == Key::ch('x')
-        && let Some(view) = ed.magit.as_ref()
+        && let Some(view) = ed.magit.as_ref().filter(|v| !v.text_mode)
     {
         let stashes: Vec<workflows::Stash> = (lo..=hi)
             .filter_map(|line| match view.action_at(line) {
@@ -1250,6 +1401,14 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         ed.vim.pending.clear();
         ed.pending_effect = Some(ExEffect::Magit(action));
         return true;
+    }
+    // evil-collection-magit-toggle-text-mode: C-t or \ in every Magit section mode.
+    if ed.vim.pending.is_empty() && (k == Key::ctrl('t') || k == Key::ch('\\')) {
+        ed.pending_effect = Some(ExEffect::Magit(Action::ToggleTextMode));
+        return true;
+    }
+    if ed.magit.as_ref().is_some_and(|v| v.text_mode) {
+        return false;
     }
     // evil-collection's status jumpers: gz gn gu gs, gfu gfp, gpu gpp.
     if ed.magit.as_ref().is_some_and(|v| v.kind == Kind::Status) && !k.ctrl && !k.alt {
@@ -1548,15 +1707,14 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         }
         return true;
     }
-    // magit-section-cycle-global: collapse everything, else expand it all.
-    // shortcut: two states, not upstream's three (headings only between).
+    // magit-section-cycle-global: three-state cycle (collapsed -> headings -> all).
     if ed.vim.pending.is_empty() && k.code == KeyCode::BackTab {
-        let open = ed.magit.as_ref().is_some_and(|v| v.closed.is_empty());
-        ed.pending_effect = Some(ExEffect::Magit(Action::Fold(Fold::Level(if open {
-            1
-        } else {
-            4
-        }))));
+        ed.pending_effect = Some(ExEffect::Magit(Action::Fold(Fold::CycleGlobal)));
+        return true;
+    }
+    // magit-section-cycle: three-state cycle for the section at point (C-Tab).
+    if ed.vim.pending.is_empty() && k.ctrl && k.code == KeyCode::Tab {
+        ed.pending_effect = Some(ExEffect::Magit(Action::Fold(Fold::Cycle)));
         return true;
     }
     if ed.magit.is_some() && k.alt && k.code == KeyCode::Tab {
@@ -1961,6 +2119,12 @@ fn section_value(ed: &Editor) -> Option<String> {
         RowAction::Stash(s) => Some(s.selector),
         RowAction::Module(m) => Some(m),
         RowAction::Repo(p) => Some(p.to_string_lossy().into_owned()),
+        RowAction::BisectItem(idx) => view
+            .snapshot
+            .extra
+            .bisect_log
+            .get(idx)
+            .map(|(cmd, _)| cmd.clone()),
         RowAction::Section(_) => None,
     }
 }
@@ -2244,8 +2408,8 @@ pub enum Prompt {
     CommitStyle(Vec<String>),
     /// git-rebase-cancel-confirm: abandon an edited todo list?
     TodoCancel,
-    /// transient-set-level for a menu: 1 to 7.
-    MenuLevel(char),
+    /// transient-set-level: prefix level (None) or a specific suffix key (Some).
+    MenuLevel(char, Option<String>),
     /// magit-save-repository-buffers t: save this buffer (path), then the
     /// rest, then run the action.
     SaveBuffer(PathBuf, Vec<PathBuf>, Box<Action>),
@@ -2377,10 +2541,20 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         Prompt::RebaseLine(_, prompt) => (*prompt).into(),
         Prompt::Trailer(key) => format!("{key}: "),
         // The reader's choices: magit-push-options, the default signing key.
-        Prompt::MenuLevel(menu) => format!(
-            "Set level for this transient (1-7, now {}): ",
+        Prompt::MenuLevel(menu, None) => format!(
+            "Set level (1-7 for menu [now {}], or suffix key): ",
             menu_level(ed, *menu)
         ),
+        Prompt::MenuLevel(menu, Some(key)) => {
+            let desc = menu_entries(*menu)
+                .into_iter()
+                .find(|e| e.0 == key)
+                .map_or("", |e| e.2);
+            format!(
+                "Set level for {key} ({desc}, 0-7, now {}): ",
+                suffix_level(ed, *menu, key)
+            )
+        }
         Prompt::OptionValue(_, "--push-option=") => format!(
             "--push-option= ({}) ",
             options::strings("magit-push-options", &["skip-ci", "ci.skip"]).join(", ")
@@ -2470,15 +2644,41 @@ pub fn answer(ed: &mut Editor, text: &str) {
         }
         Some(Prompt::RebaseLine(verb, _)) => rebase::insert_line(ed, verb, text),
         Some(Prompt::Trailer(key)) => message::insert_trailer(ed, key, text),
-        Some(Prompt::MenuLevel(menu)) => match text.trim().parse::<u8>() {
-            Ok(n @ 1..=7) => {
+        Some(Prompt::MenuLevel(menu, None)) => {
+            let trimmed = text.trim();
+            if let Ok(n @ 1..=7) = trimmed.parse::<u8>() {
                 ed.magit_levels.insert(menu, n);
-                if let Err(e) = save_level(menu, n) {
+                if let Err(e) = save_level(menu, None, n) {
                     ed.set_err(e);
                 }
-                open_menu(ed, menu);
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+            } else if let Some((k, lvl)) = trimmed.split_once(' ')
+                && menu_entries(menu).iter().any(|e| e.0 == k)
+                && let Ok(n @ 0..=7) = lvl.trim().parse::<u8>()
+            {
+                ed.magit_suffix_levels.insert((menu, k.to_owned()), n);
+                if let Err(e) = save_level(menu, Some(k), n) {
+                    ed.set_err(e);
+                }
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+            } else if menu_entries(menu).iter().any(|e| e.0 == trimmed) {
+                prompt(ed, Prompt::MenuLevel(menu, Some(trimmed.to_owned())));
+            } else {
+                ed.set_err("Enter 1-7 for the menu, or a suffix key");
             }
-            _ => ed.set_err("Level must be between 1 and 7"),
+        }
+        Some(Prompt::MenuLevel(menu, Some(key))) => match text.trim().parse::<u8>() {
+            Ok(n @ 0..=7) => {
+                ed.magit_suffix_levels.insert((menu, key.clone()), n);
+                if let Err(e) = save_level(menu, Some(&key), n) {
+                    ed.set_err(e);
+                }
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+            }
+            _ => ed.set_err("Suffix level must be between 0 and 7"),
         },
         Some(Prompt::OptionValue(menu, prefix)) => {
             // magit-openpgp-default-signing-key answers an empty key prompt.
@@ -2511,8 +2711,19 @@ pub fn answer(ed: &mut Editor, text: &str) {
     }
 }
 
+/// Session-set (`C-x s`), else saved (`C-x C-s`), else default arguments for `menu`.
+pub fn saved_or_default_arguments(ed: &Editor, menu: char) -> Vec<String> {
+    let am = arg_menu(menu);
+    ed.magit_set
+        .get(&am)
+        .cloned()
+        .or_else(|| saved_values(am))
+        .unwrap_or_else(|| default_arguments(am))
+}
+
 pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
     coverage::record("action", &format!("{:?}", Action::Menu(menu)));
+    ed.magit_menu_fresh = true;
     // magit-revision-jump replaces magit-status-jump in commit buffers.
     let menu = match ed.magit.as_ref() {
         Some(v)
@@ -2541,35 +2752,54 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
         sync_commit_options(ed);
     }
     // magit-prefix-use-buffer-arguments: a log, diff or refs buffer's own
-    // arguments seed its menu.
-    match ed.magit.as_ref().map(|v| &v.kind) {
-        Some(Kind::FileLog(_, follow)) if menu == 'l' => {
-            if *follow {
-                ed.magit_options.insert(MenuOption::LogFollow);
-            } else {
-                ed.magit_options.remove(&MenuOption::LogFollow);
+    // arguments seed its menu (unless configured to "never").
+    if options::string("magit-prefix-use-buffer-arguments", Some("selected")).as_deref()
+        != Some("never")
+    {
+        match ed.magit.as_ref().map(|v| &v.kind) {
+            Some(Kind::FileLog(_, follow)) if menu == 'l' => {
+                if *follow {
+                    ed.magit_options.insert(MenuOption::LogFollow);
+                } else {
+                    ed.magit_options.remove(&MenuOption::LogFollow);
+                }
             }
+            Some(Kind::Log(_, args)) if menu == 'l' || menu == 'R' => {
+                let args = args.clone();
+                set_menu_arguments(ed, 'l', &args);
+            }
+            Some(Kind::Refs(_, args, _)) if menu == 'y' => {
+                let args = args.clone();
+                set_menu_arguments(ed, 'y', &args);
+            }
+            // A buffer's file limit stays with that buffer.
+            Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) if menu == 'd' || menu == 'D' => {
+                let args: Vec<String> = args
+                    .iter()
+                    .filter(|a| !a.starts_with("-- ") && *a != "--cached")
+                    .cloned()
+                    .collect();
+                set_menu_arguments(ed, 'd', &args);
+            }
+            Some(Kind::Patch(_)) if menu == 'd' || menu == 'D' => {
+                if let Some(v) = ed.magit.as_ref()
+                    && !v.patch_args.is_empty()
+                {
+                    let args: Vec<String> = v
+                        .patch_args
+                        .iter()
+                        .filter(|a| !a.starts_with("-- ") && *a != "--cached")
+                        .cloned()
+                        .collect();
+                    set_menu_arguments(ed, 'd', &args);
+                }
+            }
+            _ => {}
         }
-        Some(Kind::Log(_, args)) if menu == 'l' || menu == 'R' => {
-            let args = args.clone();
-            set_menu_arguments(ed, 'l', &args);
-        }
-        Some(Kind::Refs(_, args, _)) if menu == 'y' => {
-            let args = args.clone();
-            set_menu_arguments(ed, 'y', &args);
-        }
-        // A buffer's file limit stays with that buffer.
-        Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) if menu == 'd' || menu == 'D' => {
-            let args: Vec<String> = args
-                .iter()
-                .filter(|a| !a.starts_with("-- ") && *a != "--cached")
-                .cloned()
-                .collect();
-            set_menu_arguments(ed, 'd', &args);
-        }
-        _ => {}
     }
     ed.magit_menu = Some(menu);
+    ed.magit_history_pos = None;
+    ed.magit_menu_help = false;
     crate::pick::magit_menu(ed, menu);
     if let Some(help) = menu_help(menu) {
         ed.set_msg(help);
@@ -2606,7 +2836,30 @@ fn status_word(c: u8) -> &'static str {
 }
 /// An expanded file's body in status: magit-diff-wash-diff keeps the mode
 /// and rename lines and the hunks, not the diff, index, --- and +++ lines.
-fn file_body(d: &Diff, path: &std::path::Path, staged: bool) -> Vec<Row> {
+/// Collapsed-section indicator from `magit-section-visibility-indicators`.
+pub fn visibility_indicator() -> String {
+    match options::value("magit-section-visibility-indicators") {
+        Some(toml::Value::Boolean(false)) => String::new(),
+        Some(toml::Value::String(s)) => s,
+        Some(toml::Value::Array(arr)) => arr
+            .iter()
+            .rev()
+            .find_map(|v| match v {
+                toml::Value::String(s) => Some(s.clone()),
+                toml::Value::Array(pair) => pair.first()?.as_str().map(str::to_owned),
+                _ => None,
+            })
+            .unwrap_or_else(|| "…".into()),
+        _ => "…".into(),
+    }
+}
+fn file_body(
+    d: &Diff,
+    path: &std::path::Path,
+    staged: bool,
+    closed_hunks: &HashSet<(PathBuf, bool, usize)>,
+    indicator: &str,
+) -> Vec<Row> {
     let mut rows = vec![];
     let mut off = 0;
     let mut hunk = None;
@@ -2619,9 +2872,11 @@ fn file_body(d: &Diff, path: &std::path::Path, staged: bool) -> Vec<Row> {
             });
             break;
         }
+        let mut is_header = false;
         if let Some((i, h)) = d.hunks.iter().enumerate().find(|(_, h)| h.start == off) {
             hunk = Some(i);
             source_line = h.line;
+            is_header = true;
         }
         off += bytes.len();
         let header_kept = [
@@ -2636,9 +2891,19 @@ fn file_body(d: &Diff, path: &std::path::Path, staged: bool) -> Vec<Row> {
         if hunk.is_none() && !header_kept {
             continue;
         }
-        let text = String::from_utf8_lossy(&bytes[..bytes.len().min(20_000)])
+        let folded = hunk.is_some_and(|i| closed_hunks.contains(&(path.to_path_buf(), staged, i)));
+        if folded && !is_header {
+            if !bytes.starts_with(b"-") && !bytes.starts_with(b"@@") {
+                source_line += 1;
+            }
+            continue;
+        }
+        let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(20_000)])
             .trim_end_matches('\n')
             .to_string();
+        if folded && is_header {
+            text.push_str(indicator);
+        }
         // Keep control sequences from repository text out of the terminal.
         rows.push(Row {
             text: label(std::path::Path::new(&text)),
@@ -5463,6 +5728,19 @@ impl MenuOption {
     }
 }
 /// Menus that share another menu's arguments (magit-diff-refresh uses magit-diff's).
+/// Effective transient level of a specific suffix (per-suffix override, else upstream default).
+pub fn suffix_level(ed: &Editor, menu: char, key: &str) -> u8 {
+    ed.magit_suffix_levels
+        .get(&(menu, key.to_owned()))
+        .copied()
+        .or_else(|| saved_suffix_level(menu, key))
+        .unwrap_or_else(|| {
+            levels::LEVELS
+                .iter()
+                .find(|(m, k, _)| *m == menu && *k == key)
+                .map_or(4, |x| x.2)
+        })
+}
 /// transient--use-level-p: the entries a menu shows and binds at its level
 /// (upstream's suffix levels; level 0 is never available).
 pub fn shown_entries(
@@ -5473,13 +5751,57 @@ pub fn shown_entries(
     menu_entries(menu)
         .into_iter()
         .filter(|e| {
-            let l = levels::LEVELS
-                .iter()
-                .find(|(m, k, _)| *m == menu && *k == e.0)
-                .map_or(4, |x| x.2);
+            let l = suffix_level(ed, menu, e.0);
             l >= 1 && l <= level
         })
         .collect()
+}
+/// Record a transient argument set in per-menu history.
+fn record_transient_history(ed: &mut Editor, menu: char, args: Vec<String>) {
+    let hist = ed.magit_history.entry(menu).or_default();
+    if hist.last() != Some(&args) {
+        hist.push(args);
+        if hist.len() > 32 {
+            hist.remove(0);
+        }
+    }
+}
+/// Step backward (`prev == true`) or forward through a menu's argument history.
+fn transient_history_step(ed: &mut Editor, menu: char, prev: bool) {
+    let am = arg_menu(menu);
+    let len = ed.magit_history.get(&am).map_or(0, Vec::len);
+    if len == 0 {
+        ed.set_msg("No transient history for this menu");
+        return;
+    }
+    let next = match (prev, ed.magit_history_pos.clone()) {
+        (true, None) => {
+            let cur = menu_arguments(ed, am);
+            Some((len - 1, cur))
+        }
+        (true, Some((0, saved))) => {
+            ed.set_msg("Beginning of history");
+            Some((0, saved))
+        }
+        (true, Some((i, saved))) => Some((i - 1, saved)),
+        (false, None) => {
+            ed.set_msg("End of history");
+            return;
+        }
+        (false, Some((i, saved))) if i + 1 >= len => {
+            ed.magit_history_pos = None;
+            set_menu_arguments(ed, am, &saved);
+            crate::pick::magit_menu(ed, menu);
+            return;
+        }
+        (false, Some((i, saved))) => Some((i + 1, saved)),
+    };
+    if let Some((idx, saved)) = next {
+        let args = ed.magit_history[&am][idx].clone();
+        ed.magit_history_pos = Some((idx, saved));
+        set_menu_arguments(ed, am, &args);
+        crate::pick::magit_menu(ed, menu);
+    }
 }
 /// A menu's transient level: set with C-x l (and saved), else 4.
 pub fn menu_level(ed: &Editor, menu: char) -> u8 {
@@ -5489,7 +5811,7 @@ pub fn menu_level(ed: &Editor, menu: char) -> u8 {
         .or_else(|| saved_level(menu))
         .unwrap_or(4)
 }
-/// transient-levels-file: "menu<TAB>level" lines beside transient-values.
+/// transient-levels-file: "menu<TAB>level" and "menu<TAB>suffix<TAB>level" lines.
 fn levels_file() -> PathBuf {
     crate::swap::swap_dir().with_file_name("transient-levels")
 }
@@ -5502,22 +5824,46 @@ fn saved_level(menu: char) -> Option<u8> {
         .ok()?
         .lines()
         .find_map(|l| {
-            let (m, n) = l.split_once('\t')?;
-            (m == menu.to_string()).then(|| n.trim().parse().ok())?
+            let parts: Vec<&str> = l.split('\t').collect();
+            (parts.len() == 2 && parts[0] == menu.to_string())
+                .then(|| parts[1].trim().parse().ok())?
         })
 }
-fn save_level(menu: char, level: u8) -> Result<(), String> {
+fn saved_suffix_level(menu: char, key: &str) -> Option<u8> {
+    if cfg!(test) {
+        return None;
+    }
+    std::fs::read_to_string(levels_file())
+        .ok()?
+        .lines()
+        .find_map(|l| {
+            let parts: Vec<&str> = l.split('\t').collect();
+            (parts.len() == 3 && parts[0] == menu.to_string() && parts[1] == key)
+                .then(|| parts[2].trim().parse().ok())?
+        })
+}
+fn save_level(menu: char, suffix: Option<&str>, level: u8) -> Result<(), String> {
     if cfg!(test) {
         return Ok(());
     }
     let file = levels_file();
+    let m = menu.to_string();
     let mut lines: Vec<String> = std::fs::read_to_string(&file)
         .unwrap_or_default()
         .lines()
-        .filter(|l| l.split('\t').next() != Some(&menu.to_string()))
+        .filter(|l| {
+            let parts: Vec<&str> = l.split('\t').collect();
+            match suffix {
+                None => !(parts.len() == 2 && parts[0] == m),
+                Some(k) => !(parts.len() == 3 && parts[0] == m && parts[1] == k),
+            }
+        })
         .map(str::to_owned)
         .collect();
-    lines.push(format!("{menu}\t{level}"));
+    match suffix {
+        None => lines.push(format!("{menu}\t{level}")),
+        Some(k) => lines.push(format!("{menu}\t{k}\t{level}")),
+    }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
