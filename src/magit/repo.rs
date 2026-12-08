@@ -229,6 +229,79 @@ impl Repo {
         }
         Ok(out.stdout)
     }
+    /// Run git with `LC_ALL=C` and return `(exit_code, stdout, stderr)` without
+    /// treating non-zero exit codes as errors (for `magit--run-git-stash` and
+    /// `git apply --3way/--reject`). Tracks `CALLS_COUNT`, `RUNNING` and `CALLS`.
+    pub fn run_status(
+        &self,
+        args: &[&str],
+        input: Option<&[u8]>,
+    ) -> Result<(i32, Vec<u8>, Vec<u8>), String> {
+        CALLS_COUNT.fetch_add(1, Ordering::Relaxed);
+        let (debug, record, profile) = (
+            DEBUG.load(Ordering::Relaxed),
+            RECORD.load(Ordering::Relaxed),
+            PROFILE.load(Ordering::Relaxed),
+        );
+        let start = (debug || record || profile).then(std::time::Instant::now);
+        let mut cmd = self.command();
+        cmd.env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        let mut child = cmd.spawn().map_err(|e| format!("git: {e}"))?;
+        let pid = child.id();
+        if let Ok(mut r) = RUNNING.lock() {
+            r.push((pid, self.root.clone()));
+        }
+        struct Done(u32);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                if let Ok(mut r) = RUNNING.lock() {
+                    r.retain(|(p, _)| *p != self.0);
+                }
+            }
+        }
+        let _done = Done(pid);
+        let writer = input.map(|data| {
+            let mut stdin = child.stdin.take().expect("piped stdin");
+            let bytes = data.to_vec();
+            std::thread::spawn(move || stdin.write_all(&bytes))
+        });
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if let Some(w) = writer {
+            let _ = w.join();
+        }
+        let code = out.status.code().unwrap_or(-1);
+        if let Some(start) = start
+            && (record || profile || (debug && code != 0))
+        {
+            let mut line = args.join(" ");
+            if profile {
+                line.push_str(&format!(
+                    " [{:.1} ms]",
+                    start.elapsed().as_secs_f64() * 1000.0
+                ));
+            }
+            let outcome = if code == 0 {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+            };
+            if let Ok(mut calls) = CALLS.lock() {
+                calls.push((self.root.clone(), stamp_line(line), outcome));
+                let excess = calls.len().saturating_sub(1000);
+                calls.drain(..excess);
+            }
+        }
+        Ok((code, out.stdout, out.stderr))
+    }
     /// A background network read: ssh may not prompt (passphrase, host key)
     /// either, so BatchMode is added to the user's own ssh command.
     pub fn read_network(&self, args: &[&str]) -> Result<Vec<u8>, String> {

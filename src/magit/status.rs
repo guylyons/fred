@@ -556,9 +556,14 @@ impl Repo {
     /// magit-status-sections-hook after the file sections.
     pub fn status_extra(&self) -> Extra {
         let branch = self.current_branch().ok();
+        let mut stashes = Vec::new();
+        if let Some(auto) = self.autostash() {
+            stashes.push(auto);
+        }
+        stashes.extend(self.stashes().unwrap_or_default());
         let mut extra = Extra {
             headers: self.status_headers(branch.as_deref()),
-            stashes: self.stashes().unwrap_or_default(),
+            stashes,
             logs: vec![],
             sequences: vec![],
         };

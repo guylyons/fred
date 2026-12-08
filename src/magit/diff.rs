@@ -87,7 +87,7 @@ impl Repo {
             Op::Dwim | Op::Range => vec!["Diff for range: ".into()],
             Op::Paths => vec!["First file: ".into(), "Second file: ".into()],
             Op::ShowCommit => vec!["Show commit: ".into()],
-            Op::ShowStash => vec!["Show stash: ".into()],
+            Op::ShowStash => vec!["Show stash (default stash@{0}): ".into()],
             Op::Unstaged | Op::Staged | Op::Worktree => vec![],
         }
     }
@@ -294,9 +294,19 @@ pub fn hunk_patch(lines: &[&[u8]], line: usize) -> Result<Vec<u8>, String> {
     if starts(file_start, b"diff --cc") || starts(file_start, b"diff --combined") {
         return Err("Cannot apply resolution hunks".into());
     }
+    let is_stash_section = |idx: usize| {
+        matches!(lines[idx], b"Unstaged" | b"Staged" | b"Untracked files")
+            || (lines[idx].is_empty()
+                && lines
+                    .get(idx + 1)
+                    .is_some_and(|n| matches!(*n, b"Unstaged" | b"Staged" | b"Untracked files")))
+    };
     let file_end = (file_start + 1..lines.len())
-        .find(|&i| starts(i, b"diff "))
+        .find(|&i| starts(i, b"diff ") || is_stash_section(i))
         .unwrap_or(lines.len());
+    if line >= file_end {
+        return Err("No hunk or file at point".into());
+    }
     let first_hunk = (file_start..file_end)
         .find(|&i| starts(i, b"@@"))
         .ok_or("No hunk to apply (binary or mode-only change)")?;
@@ -484,6 +494,13 @@ pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
     let mut out = vec![];
     let mut i = 0;
     let is_file = |l: &str| l.starts_with("diff ") || l.starts_with("* Unmerged path ");
+    let is_stash_section = |idx: usize| {
+        matches!(raw[idx], "Unstaged" | "Staged" | "Untracked files")
+            || (raw[idx].is_empty()
+                && raw
+                    .get(idx + 1)
+                    .is_some_and(|n| matches!(*n, "Unstaged" | "Staged" | "Untracked files")))
+    };
     while i < raw.len() && !is_file(raw[i]) {
         // A diffstat: its summary first, then the files without the indent.
         if is_stat(raw[i]) {
@@ -508,6 +525,11 @@ pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
         i += 1;
     }
     while i < raw.len() {
+        if !is_file(raw[i]) {
+            out.push(row(raw[i].to_owned(), Some(i)));
+            i += 1;
+            continue;
+        }
         let start = i;
         if let Some(file) = raw[i].strip_prefix("* Unmerged path ") {
             out.push(Washed {
@@ -535,7 +557,8 @@ pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
         let mut binary = false;
         let mut shown = vec![];
         i += 1;
-        while i < raw.len() && !raw[i].starts_with("@@") && !is_file(raw[i]) {
+        while i < raw.len() && !raw[i].starts_with("@@") && !is_file(raw[i]) && !is_stash_section(i)
+        {
             let l = raw[i];
             if l.starts_with("old mode ") || l.starts_with("new mode ") {
                 shown.push(i);
@@ -578,7 +601,7 @@ pub fn wash(raw: &[&str], hidden: &dyn Fn(&str, &str) -> bool) -> Vec<Washed> {
             file: Some(file),
         });
         let body_end = (i..raw.len())
-            .find(|&k| is_file(raw[k]))
+            .find(|&k| is_file(raw[k]) || is_stash_section(k))
             .unwrap_or(raw.len());
         if !shut {
             out.extend(shown.into_iter().map(|k| row(raw[k].to_owned(), Some(k))));

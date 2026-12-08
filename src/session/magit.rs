@@ -99,7 +99,7 @@ fn diff_patch_at(view: &View, line: usize) -> Result<Vec<u8>, String> {
     // The raw output the buffer shows, and the raw line LINE shows.
     if !matches!(
         view.kind,
-        Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(_)
+        Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(..)
     ) {
         return Err("Not in a diff buffer".into());
     }
@@ -186,6 +186,7 @@ impl Session {
                     | Action::Submit(..)
                     | Action::Net(_)
                     | Action::GitRun(_)
+                    | Action::StashPush
                     | Action::Workflow(_)
             )
         {
@@ -352,83 +353,6 @@ impl Session {
         if self.refresh_verbose && action == Action::Refresh && self.profile_once.is_none() {
             let calls = crate::magit::repo::CALLS_COUNT.load(std::sync::atomic::Ordering::Relaxed);
             self.profile_once = Some((std::time::Instant::now(), calls));
-        }
-        if let Action::Stash(operation) = action {
-            let Some(mut view) = self.ed.magit.as_deref().cloned() else {
-                self.magit_action(Action::Stashes);
-                return;
-            };
-            if !matches!(view.kind, Kind::Stashes | Kind::StashPatch(_)) {
-                self.magit_action(Action::Stashes);
-                return;
-            }
-            let stash = match &view.kind {
-                Kind::StashPatch(stash) => Some(stash.clone()),
-                _ => match view.action_at(self.ed.cur.line) {
-                    Some(RowAction::Stash(stash)) => Some(stash),
-                    _ => None,
-                },
-            };
-            let Some(stash) = stash else {
-                self.ed.set_err("select a stash first");
-                return;
-            };
-            if operation == crate::magit::workflows::StashAction::Drop {
-                crate::magit::prompt(
-                    &mut self.ed,
-                    crate::magit::Prompt::DropStash(view.repo, stash),
-                );
-                return;
-            }
-            let selected = view.action_at(self.ed.cur.line);
-            let fallback = self.ed.cur.line;
-            self.start_magit(move || {
-                let result = view.repo.stash_action(&stash, operation);
-                refresh_view(&mut view)?;
-                match result {
-                    Ok(message) => Ok(Outcome::NoticeView(
-                        Box::new(view),
-                        message.into(),
-                        selected,
-                        fallback,
-                    )),
-                    Err(error) => Ok(Outcome::ErrorView(
-                        Box::new(view),
-                        error,
-                        selected,
-                        fallback,
-                    )),
-                }
-            });
-            return;
-        }
-        if let Action::DropStash(repo, stash) = action {
-            let Some(mut view) = self.ed.magit.as_deref().cloned().filter(|v| v.repo == repo)
-            else {
-                self.ed.set_err("stash view changed; select again");
-                return;
-            };
-            let selected = view.action_at(self.ed.cur.line);
-            let fallback = self.ed.cur.line;
-            self.start_magit(move || {
-                let result = repo.stash_action(&stash, crate::magit::workflows::StashAction::Drop);
-                refresh_view(&mut view)?;
-                match result {
-                    Ok(message) => Ok(Outcome::NoticeView(
-                        Box::new(view),
-                        message.into(),
-                        selected,
-                        fallback,
-                    )),
-                    Err(error) => Ok(Outcome::ErrorView(
-                        Box::new(view),
-                        error,
-                        selected,
-                        fallback,
-                    )),
-                }
-            });
-            return;
         }
         if let Action::Answered(repo, Question::File(op), answers, args) = action {
             return self.file_answered(repo, op, answers, args);
@@ -1696,7 +1620,15 @@ impl Session {
                     argv.push(format!(":(literal){f}").into());
                 }
                 let next = match repo.run(&argv, None) {
-                    Ok(_) => crate::magit::branch::Next::Done(Ok("Stashed".into())),
+                    Ok(out) => {
+                        let text = String::from_utf8_lossy(&out);
+                        let msg = if text.contains("No local changes to save") {
+                            "No local changes to save"
+                        } else {
+                            "Stashed"
+                        };
+                        crate::magit::branch::Next::Done(Ok(msg.into()))
+                    }
                     Err(e) => crate::magit::branch::Next::Done(Err(e)),
                 };
                 Ok(branch_outcome(repo, next, origin))
@@ -1866,7 +1798,7 @@ impl Session {
             if how == Refresh::FileFilter {
                 let toggled = match self.ed.magit.as_mut() {
                     Some(view) => match &mut view.kind {
-                        Kind::Diff(_, args) => {
+                        Kind::Diff(_, args) | Kind::StashPatch(_, args) => {
                             let current: Vec<String> = args
                                 .iter()
                                 .filter(|a| a.starts_with("-- "))
@@ -1905,6 +1837,10 @@ impl Session {
                     }
                     how => target.refreshed(how).map(|t| *target = t),
                 },
+                Some(Kind::StashPatch(_, buffer_args)) if how == Refresh::Buffer => {
+                    *buffer_args = stash_diff_args(args);
+                    Ok(())
+                }
                 _ => Err("Not in a diff buffer".into()),
             };
             match changed {
@@ -2191,7 +2127,7 @@ impl Session {
                 (W::Save, Some(Kind::Patch(id))) => {
                     W::SaveDiff(crate::magit::diff::Target::Commit(id.clone()), vec![])
                 }
-                (W::Save, Some(Kind::StashPatch(stash))) => W::SaveDiff(
+                (W::Save, Some(Kind::StashPatch(stash, _))) => W::SaveDiff(
                     crate::magit::diff::Target::Range(format!("{0}^1..{0}", stash.id)),
                     vec![],
                 ),
@@ -2437,13 +2373,51 @@ impl Session {
             });
             return;
         }
+        if let Action::Answered(
+            repo,
+            Question::Stash(crate::magit::stash::Op::MergeConfirm(operation, args)),
+            answers,
+            _,
+        ) = action
+        {
+            if matches!(answers.first().map(|a| a.trim()), Some("y" | "yes")) {
+                crate::magit::prompt(
+                    &mut self.ed,
+                    crate::magit::Prompt::Workflow(repo, operation, args),
+                );
+            } else {
+                self.ed.set_err("Abort");
+            }
+            return;
+        }
         if let Action::Answered(repo, Question::Stash(op), answers, defaults) = action {
             let origin = self.cur;
+            let current = self
+                .ed
+                .magit
+                .as_deref()
+                .filter(|v| v.repo == repo)
+                .map(|v| (v.clone(), v.action_at(self.ed.cur.line), self.ed.cur.line));
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
                     .stash_step(op, &merged)
                     .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
+                if let (
+                    crate::magit::branch::Next::Done(result),
+                    Some((mut view, selected, fallback)),
+                ) = (&next, current)
+                    && refresh_view(&mut view).is_ok()
+                {
+                    return Ok(match result {
+                        Ok(message) => {
+                            Outcome::NoticeView(Box::new(view), message.clone(), selected, fallback)
+                        }
+                        Err(error) => {
+                            Outcome::ErrorView(Box::new(view), error.clone(), selected, fallback)
+                        }
+                    });
+                }
                 Ok(branch_outcome(repo, next, origin))
             });
             return;
@@ -2455,10 +2429,9 @@ impl Session {
                     .magit
                     .as_ref()
                     .and_then(|v| match v.action_at(self.ed.cur.line) {
-                        // The object id names the stash even if selectors renumber.
-                        Some(RowAction::Stash(stash)) => Some(stash.id),
+                        Some(RowAction::Stash(stash)) => Some(stash),
                         _ => match &v.kind {
-                            Kind::StashPatch(stash) => Some(stash.id.clone()),
+                            Kind::StashPatch(stash, _) => Some(stash.clone()),
                             _ => None,
                         },
                     });
@@ -2988,13 +2961,29 @@ impl Session {
                 }
                 Question::Net(op) => Ok(Outcome::ConfiguredGit(repo.network(op, &answers, &args)?)),
                 Question::Diff(DiffOp::ShowStash) => {
-                    let wanted = answers.first().map(String::as_str).unwrap_or("");
-                    let stash = repo
-                        .stashes()?
-                        .into_iter()
-                        .find(|s| s.selector == wanted || s.id == wanted)
-                        .ok_or_else(|| format!("no stash {wanted:?}"))?;
-                    stash_view(repo, stash, origin)
+                    let wanted = answers.first().map(String::as_str).unwrap_or("").trim();
+                    let stash = if wanted.is_empty() {
+                        repo.stashes()?
+                            .into_iter()
+                            .next()
+                            .or_else(|| repo.autostash())
+                    } else if wanted == "AUTOSTASH" {
+                        repo.autostash()
+                    } else {
+                        repo.stashes()?
+                            .into_iter()
+                            .find(|s| s.selector == wanted || s.id == wanted)
+                            .or_else(|| repo.autostash().filter(|a| a.id == wanted))
+                    }
+                    .ok_or_else(|| {
+                        let name = if wanted.is_empty() {
+                            "stash@{0}"
+                        } else {
+                            wanted
+                        };
+                        format!("no stash {name:?}")
+                    })?;
+                    stash_view(repo, stash, args, origin)
                 }
                 Question::Diff(op) => {
                     let target = repo.diff_target(op, &answers)?;
@@ -3187,20 +3176,28 @@ impl Session {
                 let repo = Repo::discover(&from)?;
                 match resolved {
                     Some(Ok(target)) => diff_view(repo, target, args, origin),
-                    Some(Err(stash)) => stash_view(repo, stash, origin),
-                    None => Ok(Outcome::Ask(
-                        repo,
-                        Question::Diff(op),
-                        args,
-                        Repo::diff_prompts(op),
-                    )),
+                    Some(Err(stash)) => stash_view(repo, stash, args, origin),
+                    None => {
+                        let prompts = if op == DiffOp::ShowStash
+                            && repo.stashes().map(|v| v.is_empty()).unwrap_or(true)
+                            && repo.autostash().is_some()
+                        {
+                            vec!["Show stash (default AUTOSTASH): ".into()]
+                        } else {
+                            Repo::diff_prompts(op)
+                        };
+                        Ok(Outcome::Ask(repo, Question::Diff(op), args, prompts))
+                    }
                 }
             });
             return;
         }
         if let Action::Submit(repo, operation, value, args) = action {
             self.start_magit(move || {
-                if operation == crate::magit::workflows::Operation::StashWorktree {
+                if operation
+                    .prompt()
+                    .is_some_and(|p| p.starts_with("Stash message"))
+                {
                     let result = repo.save_stash(operation, &value, &args);
                     return Ok(Outcome::Saved(repo, result));
                 }
@@ -3361,10 +3358,14 @@ impl Session {
                             }),
                         );
                     }
+                    Some(RowAction::Section(Section::Stashes)) => {
+                        self.magit_action(Action::Stashes);
+                    }
                     Some(RowAction::Stash(stash)) => {
                         view.return_to = self.cur;
                         let origin = view.return_to;
-                        self.start_magit(move || stash_view(view.repo, stash, origin));
+                        let args = crate::magit::menu_arguments(&self.ed, 'd');
+                        self.start_magit(move || stash_view(view.repo, stash, args, origin));
                     }
                     // magit-repolist-status.
                     Some(RowAction::Repo(dir)) => {
@@ -3633,7 +3634,7 @@ impl Session {
                         Kind::Tags
                     };
                     view.return_to = origin;
-                    refresh_refs(&mut view)?;
+                    refresh_view(&mut view)?;
                     Ok(Outcome::View(Box::new(view), None, 0))
                 }
                 Action::Log | Action::FileLog | Action::LogHead => {
@@ -3659,6 +3660,7 @@ impl Session {
                             operation,
                             crate::magit::workflows::Operation::Stash
                                 | crate::magit::workflows::Operation::StashUntracked
+                                | crate::magit::workflows::Operation::StashStaged
                                 | crate::magit::workflows::Operation::StashKeepIndex
                                 | crate::magit::workflows::Operation::StashWorktree
                         ) {
@@ -3668,6 +3670,24 @@ impl Session {
                         } else {
                             vec![]
                         };
+                        if matches!(
+                            operation,
+                            crate::magit::workflows::Operation::Stash
+                                | crate::magit::workflows::Operation::StashUntracked
+                        ) && repo.merge_in_progress()
+                        {
+                            return Ok(Outcome::Ask(
+                                repo,
+                                Question::Stash(crate::magit::stash::Op::MergeConfirm(
+                                    operation, args,
+                                )),
+                                vec![String::new()],
+                                vec![
+                                    "Stashing and resetting during a merge conflict.  Applying the resulting stash won't restore the merge state.  Proceed anyway? (y or n) "
+                                        .into(),
+                                ],
+                            ));
+                        }
                         Ok(Outcome::Prompt(repo, operation, args))
                     } else {
                         if matches!(
@@ -3784,8 +3804,15 @@ impl Session {
         self.refresh_gutters();
         // Saved mutations have already run: unlike stale read/draft requests,
         // their completion and errors must survive a buffer switch.
-        if (self.cur != job.slot || self.clock != job.clock)
-            && !matches!(result, Ok(Outcome::Saved(..) | Outcome::ConfiguredGit(_)))
+        let same_slot = self.cur == job.slot && self.clock == job.clock;
+        if !same_slot
+            && !matches!(
+                result,
+                Ok(Outcome::Saved(..)
+                    | Outcome::ConfiguredGit(_)
+                    | Outcome::NoticeView(..)
+                    | Outcome::ErrorView(..))
+            )
         {
             return false;
         }
@@ -3795,11 +3822,56 @@ impl Session {
                 self.install_magit(*view, selected, fallback)
             }
             Ok(Outcome::NoticeView(view, message, selected, fallback)) => {
-                self.install_magit(*view, selected, fallback);
-                self.ed.set_msg(message);
+                let repo = view.repo.clone();
+                let refresh_status =
+                    crate::magit::options::flag("magit-refresh-status-buffer", true);
+                for ed in self.editors_mut() {
+                    if let Some(v) = &mut ed.magit
+                        && v.repo == repo
+                        && (refresh_status || v.kind != Kind::Status)
+                    {
+                        v.dirty = true;
+                    }
+                }
+                if same_slot {
+                    self.install_magit(*view, selected, fallback);
+                }
+                self.refresh_gutters();
+                if self.auto_revert {
+                    self.auto_revert_buffers(&repo.root);
+                }
+                if self.wip_mode
+                    && let Err(e) = repo.wip_commit("wip-save tracked files after Git")
+                    && !e.contains("No commit")
+                {
+                    self.ed.set_err(format!("magit-wip: {e}"));
+                }
+                if !crate::magit::options::strings("magit-no-message", &[])
+                    .iter()
+                    .any(|p| message.starts_with(p))
+                {
+                    self.ed.set_msg(message);
+                }
             }
             Ok(Outcome::ErrorView(view, error, selected, fallback)) => {
-                self.install_magit(*view, selected, fallback);
+                let repo = view.repo.clone();
+                let refresh_status =
+                    crate::magit::options::flag("magit-refresh-status-buffer", true);
+                for ed in self.editors_mut() {
+                    if let Some(v) = &mut ed.magit
+                        && v.repo == repo
+                        && (refresh_status || v.kind != Kind::Status)
+                    {
+                        v.dirty = true;
+                    }
+                }
+                if same_slot {
+                    self.install_magit(*view, selected, fallback);
+                }
+                self.refresh_gutters();
+                if self.auto_revert {
+                    self.auto_revert_buffers(&repo.root);
+                }
                 self.ed.set_err(error);
             }
             Ok(Outcome::Prompt(repo, operation, args)) => {
@@ -4975,6 +5047,7 @@ impl Session {
         let slot = |v: &View| match &v.kind {
             _ if v.select.is_some() => "Select".to_owned(),
             Kind::Diff(..) if !v.locked => "Diff".to_owned(),
+            Kind::StashPatch(..) if !v.locked => "Stash".to_owned(),
             // magit-revision-use-dedicated-buffers nil: one revision buffer.
             Kind::Patch(_)
                 if !v.locked
@@ -5000,6 +5073,13 @@ impl Session {
                 .iter()
                 .position(|p| p.as_ref().is_some_and(|p| same(&p.ed)))
             {
+                // We are about to install a fresh view into slot `i`; suppress
+                // show(i)'s dirty-triggered redundant Refresh.
+                if let Some(p) = self.bufs[i].as_mut()
+                    && let Some(v) = p.ed.magit.as_mut()
+                {
+                    v.dirty = false;
+                }
                 let origin = self.cur;
                 self.show(i);
                 if self.ed.magit.is_some() {
@@ -5344,7 +5424,8 @@ fn diff_visit(view: &View, line: usize, worktree: bool) -> Option<(String, PathB
     use crate::magit::diff::Target;
     let raw = view.raw_text();
     let lines: Vec<&str> = raw.lines().collect();
-    let loc = crate::magit::diff::location(&lines, view.raw_at(line)?)?;
+    let raw_line = view.raw_at(line)?;
+    let loc = crate::magit::diff::location(&lines, raw_line)?;
     // magit-diff-visit-worktree-file: the worktree at the new side's line.
     if worktree {
         return Some((WORKTREE.to_owned(), loc.file, loc.line - 1));
@@ -5396,9 +5477,10 @@ fn diff_visit(view: &View, line: usize, worktree: bool) -> Option<(String, PathB
         Kind::Diff(Target::Commit(id), _) | Kind::Patch(id) => pick(format!("{id}^"), id.clone()),
         // stash_patch's sections: Unstaged ^2..stash, Staged ^1..^2,
         // Untracked files ^3.
-        Kind::StashPatch(stash) => {
+        Kind::StashPatch(stash, _) => {
             let id = &stash.id;
-            let section = lines[..=line]
+            let section = lines
+                .get(..=raw_line)?
                 .iter()
                 .rev()
                 .find(|l| matches!(**l, "Unstaged" | "Staged" | "Untracked files"))?;
@@ -5499,7 +5581,7 @@ fn diff_context(
         },
         DiffOp::ShowStash => match (selected, kind) {
             (Some(RowAction::Stash(stash)), _) => Some(Err(stash)),
-            (_, Some(Kind::StashPatch(stash))) => Some(Err(stash.clone())),
+            (_, Some(Kind::StashPatch(stash, _))) => Some(Err(stash.clone())),
             _ => None,
         },
         DiffOp::Dwim => match (selected, kind) {
@@ -5531,7 +5613,7 @@ fn diff_context(
             }
             (_, Some(Kind::Patch(id))) => Some(commit(id)),
             // In magit-stash-mode dwim is (commit . stash): the worktree part.
-            (_, Some(Kind::StashPatch(stash))) => Some(commit(&stash.id)),
+            (_, Some(Kind::StashPatch(stash, _))) => Some(commit(&stash.id)),
             (_, Some(Kind::Diff(target, _))) => Some(Ok(target.clone())),
             _ => None,
         },
@@ -5549,14 +5631,24 @@ fn diff_view(
     refresh_view(&mut view)?;
     Ok(Outcome::View(Box::new(view), None, 0))
 }
+fn stash_diff_args(mut args: Vec<String>) -> Vec<String> {
+    // magit-stash-mode default: --no-ext-diff, with --stat removed.
+    args.retain(|a| a != "--stat");
+    if !args.iter().any(|a| a == "--no-ext-diff") {
+        args.push("--no-ext-diff".into());
+    }
+    args
+}
 fn stash_view(
     repo: Repo,
     stash: crate::magit::workflows::Stash,
+    args: Vec<String>,
     origin: usize,
 ) -> Result<Outcome, String> {
+    let args = stash_diff_args(args);
     let mut view = View::status(repo.clone(), repo.status()?);
-    view.set_diff(repo.stash_patch(&stash)?);
-    view.kind = Kind::StashPatch(stash);
+    view.set_diff(repo.stash_patch(&stash, &args)?);
+    view.kind = Kind::StashPatch(stash, args);
     view.return_to = origin;
     Ok(Outcome::View(Box::new(view), None, 0))
 }
@@ -5760,8 +5852,8 @@ fn refresh_rows(view: &mut View) -> Result<(), String> {
         view.rows = rows;
         return Ok(());
     }
-    if let Kind::StashPatch(stash) = &view.kind {
-        let bytes = view.repo.stash_patch(stash)?;
+    if let Kind::StashPatch(stash, args) = &view.kind {
+        let bytes = view.repo.stash_patch(stash, args)?;
         view.set_diff(bytes);
         return Ok(());
     }
@@ -5978,11 +6070,20 @@ fn display_patch(bytes: &[u8]) -> Vec<Row> {
 
 fn refresh_refs(view: &mut View) -> Result<(), String> {
     if view.kind == Kind::Stashes {
-        // magit-stashes-refresh-buffer: the heading with its count, then
-        // magit-log-wash-rev's stash lines.
-        let stashes = view.repo.stashes()?;
+        // magit-stashes-refresh-buffer: heading (with child count when enabled),
+        // optional rebase AUTOSTASH, then magit-log-wash-rev's stash lines.
+        let mut stashes = Vec::new();
+        if let Some(auto) = view.repo.autostash() {
+            stashes.push(auto);
+        }
+        stashes.extend(view.repo.stashes()?);
+        let heading = if crate::magit::options::flag("magit-section-show-child-count", true) {
+            format!("Stashes ({})", stashes.len())
+        } else {
+            "Stashes".into()
+        };
         view.rows = vec![Row {
-            text: format!("Stashes ({})", stashes.len()),
+            text: heading,
             action: Some(RowAction::Section(Section::Stashes)),
         }];
         for stash in stashes {

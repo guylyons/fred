@@ -41,7 +41,7 @@ impl Operation {
         use Operation::*;
         match self {
             Stash | StashUntracked | StashStaged | StashKeepIndex | StashWorktree => {
-                Some("Stash message (optional): ")
+                Some("Stash message (default: On…:…): ")
             }
             StashApply => Some("Stash reference: "),
             CreateBranch | CreateSwitch | RenameBranch | DeleteBranch => Some("Branch name: "),
@@ -61,26 +61,29 @@ impl Repo {
         args: &[String],
     ) -> Result<(), String> {
         use Operation::*;
-        if !matches!(
-            operation,
-            StashWorktree | SnapshotBoth | SnapshotIndex | SnapshotWorktree
-        ) {
-            return Err("invalid source stash operation".into());
-        }
+        // magit-stash-save's INDEX, WORKTREE and KEEP for each command.
+        let (index, worktree, keep) = match operation {
+            Stash | StashUntracked => (true, true, ""),
+            StashStaged => (true, false, "worktree"),
+            StashKeepIndex => (true, true, "index"),
+            StashWorktree => (false, true, "index"),
+            SnapshotBoth => (true, true, "all"),
+            SnapshotIndex => (true, false, "all"),
+            SnapshotWorktree => (false, true, "all"),
+            _ => return Err("invalid source stash operation".into()),
+        };
         if args
             .iter()
             .any(|a| a != "--all" && a != "--include-untracked")
         {
             return Err("invalid stash argument".into());
         }
-        let snapshot = self.status()?;
-        if snapshot.entries.iter().any(|e| e.conflict) {
-            return Err("resolve index conflicts before saving a snapshot".into());
+        if self.read(&["rev-parse", "--verify", "HEAD"]).is_err() {
+            return Err("You do not have the initial commit yet".into());
         }
-        let worktree = operation != SnapshotIndex;
-        let index = !matches!(operation, StashWorktree | SnapshotWorktree);
+        let snapshot = self.status()?;
         let all = args.iter().any(|a| a == "--all");
-        let untracked = worktree && !args.is_empty();
+        let untracked = worktree && (!args.is_empty() || operation == StashUntracked);
         let files = if untracked {
             if all {
                 self.read(&["ls-files", "--others", "-z"])?
@@ -90,15 +93,23 @@ impl Repo {
         } else {
             vec![]
         };
-        if !snapshot.entries.iter().any(|e| {
-            if worktree {
-                e.unstaged || (index && e.staged)
-            } else {
-                e.staged
-            }
-        }) && files.is_empty()
+        if snapshot.entries.iter().any(|e| e.conflict) {
+            return Err("Cannot save the current index state".into());
+        }
+        if !snapshot
+            .entries
+            .iter()
+            .any(|e| (index && e.staged) || (worktree && e.unstaged))
+            && files.is_empty()
         {
-            return Err("No changes to save".into());
+            return Err(format!(
+                "No {} changes to save",
+                match (index, worktree) {
+                    (false, _) => "unstaged",
+                    (_, false) => "staged",
+                    _ => "local",
+                }
+            ));
         }
         let head = String::from_utf8_lossy(&self.read(&["rev-parse", "--verify", "HEAD"])?)
             .trim()
@@ -106,8 +117,12 @@ impl Repo {
         let summary = String::from_utf8_lossy(&self.read(&["log", "-1", "--format=%h %s"])?)
             .trim()
             .to_owned();
-        let summary = format!("{}: {summary}", snapshot.branch);
-        let message = if operation != StashWorktree {
+        let branch = self.read(&["symbolic-ref", "--short", "-q", "HEAD"]);
+        let branch = branch.map_or("(no branch)".into(), |b| {
+            String::from_utf8_lossy(&b).trim().to_owned()
+        });
+        let summary = format!("{branch}: {summary}");
+        let message = if keep == "all" {
             format!("WIP on {summary}")
         } else if message.is_empty() {
             format!("On {summary}")
@@ -161,23 +176,53 @@ impl Repo {
             .trim()
             .to_owned();
         let saved = self.stash_commit(&tree, &parents, &message)?;
-        self.read(&[
+        let old = self
+            .read(&["rev-parse", "--verify", "-q", "refs/stash"])
+            .ok()
+            .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let mut update = vec![
             "update-ref",
             "--create-reflog",
             "-m",
             &message,
             "refs/stash",
             &saved,
-        ])?;
-        if operation == StashWorktree {
-            // Upstream restores tracked files from the index, leaving it intact.
-            self.read(&["checkout", "--", "."])?;
-            if untracked {
-                if all {
-                    self.read(&["clean", "--force", "-d", "-x"])?;
-                } else {
-                    self.read(&["clean", "--force", "-d"])?;
+        ];
+        if let Some(old) = old.as_deref() {
+            update.push(old);
+        }
+        self.read(&update)?;
+        match keep {
+            "all" => return Ok(()),
+            // Take the staged changes back out of the index and the worktree.
+            "worktree" => {
+                let patch = self.read(&[
+                    "diff",
+                    "--cached",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    "--no-ext-diff",
+                    "--binary",
+                ])?;
+                for cached in [&["--cached"][..], &[]] {
+                    let mut args = vec!["apply", "--reverse"];
+                    args.extend(cached);
+                    args.extend(["--ignore-space-change", "-"]);
+                    self.run(
+                        &args.iter().map(OsString::from).collect::<Vec<_>>(),
+                        Some(&patch),
+                    )?;
                 }
+            }
+            "index" => drop(self.read(&["checkout", "--", "."])?),
+            _ => drop(self.read(&["reset", "--hard", "HEAD", "--"])?),
+        }
+        if untracked {
+            if all {
+                self.read(&["clean", "--force", "-d", "-x"])?;
+            } else {
+                self.read(&["clean", "--force", "-d"])?;
             }
         }
         Ok(())
@@ -251,20 +296,9 @@ impl Repo {
             Ok(String::from_utf8_lossy(&bytes).trim().to_string())
         };
         match op {
-            StashWorktree | SnapshotBoth | SnapshotIndex | SnapshotWorktree => {
+            Stash | StashUntracked | StashStaged | StashKeepIndex | StashWorktree
+            | SnapshotBoth | SnapshotIndex | SnapshotWorktree => {
                 return Err("use source stash creation for this operation".into());
-            }
-            Stash | StashUntracked | StashStaged | StashKeepIndex => {
-                add(&["stash", "push"]);
-                match op {
-                    StashUntracked => add(&["--include-untracked"]),
-                    StashStaged => add(&["--staged"]),
-                    StashKeepIndex => add(&["--keep-index"]),
-                    _ => (),
-                }
-                if !value.is_empty() {
-                    add(&["--message", value]);
-                }
             }
             StashApply => add(&["stash", "apply", &revision()?]),
             CreateBranch | CreateSwitch | RenameBranch | DeleteBranch | Tag => {
@@ -393,7 +427,7 @@ impl Repo {
             })
             .collect()
     }
-    fn check_stash(&self, stash: &Stash) -> Result<(), String> {
+    pub(super) fn check_stash(&self, stash: &Stash) -> Result<(), String> {
         if self
             .stashes()?
             .iter()
@@ -404,12 +438,54 @@ impl Repo {
             Err("stash list changed; refresh and select again".into())
         }
     }
-    pub fn stash_patch(&self, stash: &Stash) -> Result<Vec<u8>, String> {
-        let mut patch = format!("{} {}\n", stash.selector, stash.subject).into_bytes();
+    /// Rebase autostash commit, if a rebase with --autostash is in progress.
+    pub fn autostash(&self) -> Option<Stash> {
+        for name in ["rebase-merge/autostash", "rebase-apply/autostash"] {
+            let Ok(bytes) = self.read(&["rev-parse", "--path-format=absolute", "--git-path", name])
+            else {
+                continue;
+            };
+            let path = std::path::PathBuf::from(OsString::from_vec(
+                bytes.strip_suffix(b"\n").unwrap_or(&bytes).to_vec(),
+            ));
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            let id = raw.trim().to_owned();
+            if id.is_empty() {
+                continue;
+            }
+            let subject = self
+                .read(&["show", "-q", "--format=%s", &id])
+                .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
+                .unwrap_or_default();
+            return Some(Stash {
+                id,
+                selector: "AUTOSTASH".into(),
+                subject,
+            });
+        }
+        None
+    }
+    pub fn stash_patch(&self, stash: &Stash, args: &[String]) -> Result<Vec<u8>, String> {
+        // magit-stash-refresh-buffer header: "(capitalize magit-buffer-revision) subject".
+        let mut chars = stash.selector.chars();
+        let header_rev = match chars.next() {
+            Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str().to_lowercase()),
+            None => String::new(),
+        };
+        let mut patch = format!("{header_rev} {}\n", stash.subject).into_bytes();
         if let Ok(notes) = self.read(&["notes", "show", &stash.id]) {
             patch.extend_from_slice(b"\nNotes\n");
             patch.extend(notes);
         }
+        let files: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-- ")).collect();
+        let flags: Vec<&str> = args
+            .iter()
+            .filter(|a| !a.starts_with("-- "))
+            .filter(|a| *a != "--stat" && *a != "--show-signature" && *a != "--no-ext-diff")
+            .map(String::as_str)
+            .collect();
         for (heading, from, to) in [
             ("Unstaged", format!("{}^2", stash.id), stash.id.clone()),
             (
@@ -418,28 +494,40 @@ impl Repo {
                 format!("{}^2", stash.id),
             ),
         ] {
-            patch.extend_from_slice(format!("\n{heading}\n").as_bytes());
-            patch.extend(self.read(&[
+            let mut argv: Vec<OsString> = [
                 "-c",
                 "core.quotePath=false",
                 "diff",
+                "-p",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
-                &from,
-                &to,
-                "--",
-            ])?);
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+            argv.extend(flags.iter().map(OsString::from));
+            argv.push(from.into());
+            argv.push(to.into());
+            argv.push("--".into());
+            for f in &files {
+                argv.push(format!(":(literal){f}").into());
+            }
+            let body = self.run(&argv, None)?;
+            if !body.is_empty() {
+                patch.extend_from_slice(format!("\n{heading}\n").as_bytes());
+                patch.extend(body);
+            }
         }
         let untracked = format!("{}^3", stash.id);
         if self.read(&["rev-parse", "--verify", &untracked]).is_ok() {
-            patch.extend_from_slice(b"\nUntracked files\n");
-            patch.extend(self.read(&[
+            let mut argv: Vec<OsString> = [
                 "-c",
                 "core.quotePath=false",
                 "show",
+                "-p",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
                 "--format=",
@@ -447,9 +535,21 @@ impl Repo {
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-color",
-                &untracked,
-                "--",
-            ])?);
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+            argv.extend(flags.iter().map(OsString::from));
+            argv.push(untracked.into());
+            argv.push("--".into());
+            for f in &files {
+                argv.push(format!(":(literal){f}").into());
+            }
+            let body = self.run(&argv, None)?;
+            if !body.is_empty() {
+                patch.extend_from_slice(b"\nUntracked files\n");
+                patch.extend(body);
+            }
         }
         Ok(patch)
     }

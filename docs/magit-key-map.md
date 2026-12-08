@@ -14,19 +14,19 @@ non-Magit commands are left out.
 | --- | ---: |
 | differs | 2 |
 | done in place | 423 |
-| equivalent | 137 |
+| equivalent | 140 |
 | no name | 10 |
 | same | 4410 |
-| unbound | 207 |
+| unbound | 204 |
 | vim key taken | 3 |
 
 ## Differences
 
 | Key | Command | Fred | Modes | Note |
 | --- | --- | --- | --- | --- |
-| `+` | magit-diff-more-context | Vim | magit-cherry-mode, magit-process-mode, magit-refs-mode, magit-revision-mode, magit-stash-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: context changes in diff buffers only |
+| `+` | magit-diff-more-context | Vim | magit-cherry-mode, magit-process-mode, magit-refs-mode, magit-revision-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: context changes in diff buffers only |
 | `+` | magit-log-double-commit-limit | Vim | magit-reflog-mode, magit-stashes-mode | gap: the limit changes in log buffers only |
-| `=` | magit-diff-less-context | Vim | magit-cherry-mode, magit-process-mode, magit-refs-mode, magit-revision-mode, magit-stash-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: context changes in diff buffers only |
+| `=` | magit-diff-less-context | Vim | magit-cherry-mode, magit-process-mode, magit-refs-mode, magit-revision-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: context changes in diff buffers only |
 | `=` | magit-log-toggle-commit-limit | Vim | magit-reflog-mode, magit-stashes-mode | gap: the limit changes in log buffers only |
 | `C-c M-g` | magit-file-dispatch | Vim | git-commit-mode, magit-repolist-mode, magit-submodule-list-mode | C-c is Vim's in drafts and lists; :Magit magit-file-dispatch |
 | `C-t` | evil-collection-magit-toggle-text-mode | Vim | diff@hunk, log@commit, magit-cherry-mode, magit-diff-mode, magit-log-mode, magit-log-select-mode, magit-process-mode, magit-reflog-mode, magit-refs-mode, magit-revision-mode, magit-stash-mode, magit-stashes-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: no text-mode toggle (Vim visual and yank work) |
@@ -44,4 +44,4 @@ non-Magit commands are left out.
 | `u` | magit-unstage | Misc(UnstageFiles) | status@module | gap: unstaging a submodule from its section |
 | `x` | magit-delete-thing | ApplyOp(Discard) | log@commit, magit-cherry-mode, magit-diff-mode, magit-log-mode, magit-log-select-mode, magit-reflog-mode, magit-refs-mode, magit-revision-mode, magit-status-mode, status@module | nothing to delete there; Fred's discard says so |
 | `y y` | evil-collection-magit-yank-whole-line | Vim | diff@hunk, log@commit, magit-cherry-mode, magit-diff-mode, magit-log-mode, magit-log-select-mode, magit-process-mode, magit-reflog-mode, magit-refs-mode, magit-revision-mode, magit-stash-mode, magit-stashes-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | Vim's yy yanks the line |
-| `~` | magit-diff-default-context | Vim | log@commit, magit-cherry-mode, magit-log-mode, magit-log-select-mode, magit-process-mode, magit-reflog-mode, magit-refs-mode, magit-revision-mode, magit-stash-mode, magit-stashes-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: context changes in diff buffers only |
+| `~` | magit-diff-default-context | Vim | log@commit, magit-cherry-mode, magit-log-mode, magit-log-select-mode, magit-process-mode, magit-reflog-mode, magit-refs-mode, magit-revision-mode, magit-stashes-mode, magit-status-mode, refs@branch, refs@tag, revision@hunk, status@file, status@hunk, status@module, status@staged, status@stash, status@stashes, status@unstaged, status@untracked | gap: context changes in diff buffers only |

@@ -45,7 +45,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 
 ## Score and tracks
 
-The roadmap score is **5/100**: only track 1 (baseline) is accepted. A track
+The roadmap score is **11/100**: tracks 1 (baseline) and 6 (stash) are accepted. A track
 earns its points only when **all five gates** pass:
 
 1. Source and option mapping is done.
@@ -62,7 +62,7 @@ Partial work scores 0.
 | 3 status/refresh | magit-status.el | not started |
 | 4 diff/apply/reset | magit-diff.el, magit-apply.el, magit-reset.el | not started |
 | 5 commit | magit-commit.el, git-commit.el | not started |
-| 6 stash | magit-stash.el | **in progress, uncommitted (see below)** |
+| 6 stash | magit-stash.el | **accepted (6/6)** |
 | 7 sequence/merge | magit-sequence.el, git-rebase.el, magit-merge.el, magit-ediff.el | not started |
 | 8–16 | log, branch, network, tags/notes, blame/bisect, modules, repo files, patch/bundle, config | not started |
 

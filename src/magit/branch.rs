@@ -232,7 +232,7 @@ impl Repo {
     /// Local and remote-tracking branch names for completion.
     /// magit-branch-maybe-adjust-upstream: magit-branch-prefer-remote-upstream
     /// and magit-branch-adjust-remote-upstream-alist.
-    fn adjust_upstream(&self, branch: &str, start: &str) {
+    pub(super) fn adjust_upstream(&self, branch: &str, start: &str) {
         use super::options;
         // An indirect upstream: START tracks remote/START and is listed.
         let preferred = options::strings("magit-branch-prefer-remote-upstream", &[]);

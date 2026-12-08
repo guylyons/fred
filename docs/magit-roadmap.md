@@ -6,7 +6,7 @@ Nothing below is excluded from the port.
 
 ## Percentage and accounting
 
-**Verified roadmap completion: 5 / 100 points = 5%. Remaining: 95%.**
+**Verified roadmap completion: 11 / 100 points = 11%. Remaining: 89%.**
 This deliberately measures accepted deliverables, not elapsed effort, lines of
 code, or how many familiar Git verbs run. Existing partial functionality is
 listed below but earns no full-family credit. This is a conservative completion
@@ -33,7 +33,7 @@ additional behavior reopens its row and lowers the score until it is covered.
 | 3 | Status and refresh | 7 | 0 | Basic status/conflicts; all upstream sections, hooks, contextual operations, auto-refresh |
 | 4 | Diff, staging, discard, reset and blobs | 10 | 0 | File/hunk stage/unstage; region operations, diff variants/options, reverse/discard/reset, revision/blob navigation |
 | 5 | Commit and message editing | 8 | 0 | Create/amend/reword/fixup; remaining modes/options, editor integrations, trailers, crash metadata |
-| 6 | Stash and snapshots | 6 | 0 | List/show/apply/pop/drop; source creation plumbing, snapshots, transforms, fallback negotiation, refs/autostash |
+| 6 | Stash and snapshots | 6 | 6 | Accepted: plumbing creation/snapshots, merge guard, read-stash prompts, 3way/reject fallback, Visual multi-drop, AUTOSTASH, stashes margin, diff-arg stash show, Gate 5 reviewed |
 | 7 | History rewriting and conflicts | 9 | 0 | Basic merge/rebase/cherry-pick/revert; interactive sequencer editing, all variants/options, conflict workflows |
 | 8 | Log, reflog, refs and revision inspection | 6 | 0 | Simple log/tag/branch lists; full arguments, filtering, graph, ranges, navigation and refs views |
 | 9 | Branch and tracking workflows | 6 | 0 | Basic local branch verbs; start points, tracking, spin-off/out, rename/delete options and contextual defaults |
@@ -44,9 +44,19 @@ additional behavior reopens its row and lowers the score until it is covered.
 | 14 | Repository/file dispatch and maintenance | 3 | 0 | Clone/init, repository lists, ignore, sparse checkout, file actions and maintenance |
 | 15 | Patches, mail and bundles | 3 | 0 | Format/apply/export, mail-related editor equivalents, bundles and interruption handling |
 | 16 | Configuration, process UI and integrations | 5 | 0 | 237 options plus hooks; process/history diagnostics, companion modes, WIP, autorevert and Fred equivalents |
-| | Total | 100 | 5 | |
+| | Total | 100 | 11 | |
 
 ## Execution queue
+
+December 8 Track 6 (Stash and snapshots) accepted: **11 / 100 points (11%)**.
+Completed `magit-stash.el` parity across all five gates:
+- Plumbing `save_stash` for every stash and snapshot variant (`z`/`i`/`w`/`x`/`Z`/`I`/`W`), CAS `update-ref`, `--binary` staged reverse apply, and `magit-stash-both` merge-in-progress y/n guard.
+- Read-stash prompts (`Apply`/`Pop`/`Drop`/`Branch`/`BranchHere`/`FormatPatch`/`Show`) working from any buffer with OID stale-selection guards, single-drop `Deleted refs/stash@{N} (was SHORT)` (no yes/no prompt), Visual-region multi-stash drop (`drop-stashes` confirm, reverse order), `magit-stash-clear` section ref & slow-confirm, and `magit-stash-branch-here` `adjust_upstream`.
+- Full `magit-stash--apply-1` fallback (`--index` -> plain apply -> interactive `[s]` stage + `--3way` / `[r]` `--reject` / `[c]` cancel, respecting `magit-no-confirm` `stash-apply-3way`, with literal pathspecs and ignored-file conflict checks).
+- `magit-stash-list` (`Stashes` child-count option, `AUTOSTASH` in status and stashes list, `magit-stashes-margin` loaded on open, `Enter` on `Stashes` heading), `magit-stash-show` (`Stash@{N} subject`, diff args with `--stat` stripped, `+`/`=`/`~` context, `D` refresh/file-filter, single unlocked buffer reuse, hunk `a`/`-` and `S-Enter` blob visit across `Unstaged`/`Staged`/`Untracked files`).
+- Independent Gate 5 review caught 10 Critical/Important + 2 follow-up edge cases (literal pathspecs, `diff_visit` raw-line indexing, `diff::wash`/`hunk_patch` stash section boundaries, hunk vs stash keys, `StashPush` save-buffers, `AUTOSTASH` handling, buffer reuse, `auto_revert_buffers`/refresh ordering); all fixed and regression-tested in `src/session/tests/magit_t06_stash.rs`.
+- Verification: 842 library tests passed (0 failed, 10 ignored), all 26 ported `magit-stash.el` rows in `docs/magit-scenarios.md` `exercised`/`configured` and marked `done` in `docs/magit-parity.csv`, `ui_map_is_current`/`key_map_is_current`/`menu_names_are_current`/`menu_levels_are_current`/`renders_match_upstream` green, zero Clippy warnings in touched files.
+- Next: Track 2 (Transient menus and section framework).
 
 November 9 GUI-polish batch: implemented semantic row/mark hints, native bands,
 badges/chips/hunk boxes, transient styling/animation and pad-only folding.

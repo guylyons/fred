@@ -60,8 +60,6 @@ pub enum Action {
     ReadOption(&'static str),
     AmendDraft,
     RewordDraft,
-    Stash(workflows::StashAction),
-    DropStash(repo::Repo, workflows::Stash),
     Stashes,
     Tags,
     Workflow(workflows::Operation),
@@ -390,7 +388,7 @@ pub enum Kind {
     FileLog(PathBuf, bool),
     Stashes,
     Tags,
-    StashPatch(workflows::Stash),
+    StashPatch(workflows::Stash, Vec<String>),
     Patch(String),
     Diff(diff::Target, Vec<String>),
     /// magit-reflog-mode for a ref.
@@ -601,7 +599,7 @@ impl View {
             Kind::FileLog(path, _) => format!("Magit file log {}", label(path)),
             Kind::Stashes => "Magit stashes".into(),
             Kind::Tags => "Magit tags".into(),
-            Kind::StashPatch(stash) => format!("Magit {}", stash.selector),
+            Kind::StashPatch(stash, _) => format!("Magit {}", stash.selector),
             Kind::Patch(id) => format!("Magit {id}"),
             Kind::Diff(target, _) => format!("Magit diff: {}", target.title()),
             Kind::Reflog(r) => format!("Magit reflog {}", label(std::path::Path::new(r))),
@@ -810,10 +808,17 @@ impl View {
     /// ROW is inside a file's diff (below its "diff" line).
     pub fn in_diff(&self, row: usize) -> bool {
         self.raw_at(row).is_some_and(|r| {
-            self.raw_text()
-                .lines()
-                .take(r + 1)
-                .any(|l| l.starts_with("diff "))
+            let mut in_file = false;
+            for l in self.raw_text().lines().take(r + 1) {
+                if l.starts_with("diff ") {
+                    in_file = true;
+                } else if matches!(l, "Unstaged" | "Staged" | "Untracked files" | "Notes")
+                    || l.is_empty()
+                {
+                    in_file = false;
+                }
+            }
+            in_file
         })
     }
     pub fn rebuild(&mut self) {
@@ -945,7 +950,12 @@ impl View {
                 })
                 .collect();
             let n = body.len();
-            section(&mut rows, Section::Stashes, format!("Stashes ({n})"), body);
+            let heading = if options::flag("magit-section-show-child-count", true) {
+                format!("Stashes ({n})")
+            } else {
+                "Stashes".into()
+            };
+            section(&mut rows, Section::Stashes, heading, body);
         }
         for (s, heading, commits) in &self.snapshot.extra.logs {
             let body: Vec<Row> = commits
@@ -1056,6 +1066,12 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             };
             if let Some(action) = found.map(|e| e.3).or(transient) {
                 coverage::record("action", &format!("{action:?}"));
+                if let Action::ToggleOption(opt) = action {
+                    coverage::record(
+                        "action",
+                        &format!("ToggleOption({:?}, {:?})", opt.menu(), opt.argument()),
+                    );
+                }
                 if let Action::TransientSet(save) = action {
                     ed.mode = Mode::Normal;
                     ed.magit_menu = None;
@@ -1134,6 +1150,21 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                     if option == MenuOption::StashUntracked {
                         ed.magit_options.remove(&MenuOption::StashAll);
                     }
+                    if option == MenuOption::Switch('Q', "--all") {
+                        ed.magit_options
+                            .remove(&MenuOption::Switch('Q', "--include-untracked"));
+                    }
+                    if option == MenuOption::Switch('Q', "--include-untracked") {
+                        ed.magit_options.remove(&MenuOption::Switch('Q', "--all"));
+                    }
+                    if option == MenuOption::Switch('Q', "--keep-index") {
+                        ed.magit_options
+                            .remove(&MenuOption::Switch('Q', "--no-keep-index"));
+                    }
+                    if option == MenuOption::Switch('Q', "--no-keep-index") {
+                        ed.magit_options
+                            .remove(&MenuOption::Switch('Q', "--keep-index"));
+                    }
                     if ed.commit_repo.is_some() && option.menu() == 'C' {
                         ed.commit_args = commit_arguments(ed);
                     }
@@ -1157,6 +1188,25 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             return true;
         }
         return false;
+    }
+    // magit-stash-drop on a Visual region of stash rows.
+    if let Some((lo, hi)) = ed.visual_lines()
+        && k == Key::ch('x')
+        && let Some(view) = ed.magit.as_ref()
+    {
+        let stashes: Vec<workflows::Stash> = (lo..=hi)
+            .filter_map(|line| match view.action_at(line) {
+                Some(RowAction::Stash(s)) => Some(s),
+                _ => None,
+            })
+            .collect();
+        if !stashes.is_empty() {
+            ed.mode = Mode::Normal;
+            ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
+                stashes,
+            ))));
+            return true;
+        }
     }
     // Overlays that keep Normal mode (word-jump, explain) own their keys.
     if ed.mode != Mode::Normal || ed.zap.is_some() || ed.explain.is_some() {
@@ -1237,6 +1287,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         };
         if let Some(section) = target {
             ed.vim.pending.clear();
+            coverage::record("action", &format!("{:?}", Action::Jump(section.name())));
             let row = ed.magit.as_ref().and_then(|v| {
                 v.rows
                     .iter()
@@ -1367,7 +1418,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         && ed.magit.as_ref().is_some_and(|v| {
             matches!(
                 v.kind,
-                Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(_)
+                Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(..)
             )
         })
     {
@@ -1516,7 +1567,8 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         return false;
     }
     // magit-diff-less/more/default-context: = + ~ under evil-collection.
-    if let Some(Kind::Diff(_, args)) = ed.magit.as_mut().map(|v| &mut v.kind)
+    if let Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) =
+        ed.magit.as_mut().map(|v| &mut v.kind)
         && !k.ctrl
         && matches!(k.char(), Some('=' | '+' | '~'))
     {
@@ -1555,20 +1607,37 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
         return true;
     }
+    // magit-stashes-section-map: magit-delete-thing on Stashes heading is magit-stash-clear.
+    if !k.ctrl
+        && !k.alt
+        && k.char() == Some('x')
+        && ed
+            .magit
+            .as_ref()
+            .is_some_and(|v| v.action_at(ed.cur.line) == Some(RowAction::Section(Section::Stashes)))
+    {
+        ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::Clear)));
+        return true;
+    }
     // magit-stash-section-map: magit-cherry-apply, magit-cherry-pick and
-    // magit-delete-thing become apply, pop and drop.
+    // magit-delete-thing become apply, pop and drop on stash items (and outside
+    // file/hunk diffs in magit-stash-mode).
     if ed.magit.as_ref().is_some_and(|v| {
-        matches!(v.kind, Kind::Stashes | Kind::StashPatch(_))
-            || matches!(v.action_at(ed.cur.line), Some(RowAction::Stash(_)))
+        let on_stashes_heading =
+            v.action_at(ed.cur.line) == Some(RowAction::Section(Section::Stashes));
+        !on_stashes_heading
+            && (matches!(v.action_at(ed.cur.line), Some(RowAction::Stash(_)))
+                || v.kind == Kind::Stashes
+                || (matches!(v.kind, Kind::StashPatch(..)) && !v.in_diff(ed.cur.line)))
     }) {
         let action = match k.char() {
-            Some('a') => Some(workflows::StashAction::Apply),
-            Some('A') => Some(workflows::StashAction::Pop),
-            Some('x') => Some(workflows::StashAction::Drop),
+            Some('a') => Some(stash::Op::Apply),
+            Some('A') => Some(stash::Op::Pop),
+            Some('x') => Some(stash::Op::Drop),
             _ => None,
         };
         if let Some(action) = action {
-            ed.pending_effect = Some(ExEffect::Magit(Action::Stash(action)));
+            ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(action)));
             return true;
         }
     }
@@ -1697,15 +1766,6 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         {
             Some(Action::Branch(branch::Op::Rename))
         }
-        // magit-stashes-section-map: magit-delete-thing is magit-stash-clear.
-        KeyCode::Char('x')
-            if !k.ctrl
-                && ed.magit.as_ref().is_some_and(|v| {
-                    v.action_at(ed.cur.line) == Some(RowAction::Section(Section::Stashes))
-                }) =>
-        {
-            Some(Action::StashOp(stash::Op::Clear))
-        }
         // magit-process-kill.
         KeyCode::Char('x')
             if !k.ctrl && ed.magit.as_ref().is_some_and(|v| v.kind == Kind::Process) =>
@@ -1765,7 +1825,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 && ed.magit.as_ref().is_some_and(|v| {
                     matches!(
                         v.kind,
-                        Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(_)
+                        Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(..)
                     )
                 }) =>
         {
@@ -1953,7 +2013,7 @@ fn diff_like(ed: &Editor) -> bool {
     ed.magit.as_ref().is_some_and(|v| {
         matches!(
             v.kind,
-            Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(_)
+            Kind::Diff(..) | Kind::Patch(_) | Kind::StashPatch(..)
         ) || matches!(
             v.action_at(ed.cur.line),
             Some(RowAction::File(..) | RowAction::Hunk(..))
@@ -1962,7 +2022,7 @@ fn diff_like(ed: &Editor) -> bool {
 }
 pub fn committed_diff(kind: &Kind) -> bool {
     match kind {
-        Kind::Patch(_) | Kind::StashPatch(_) | Kind::Diff(diff::Target::Commit(_), _) => true,
+        Kind::Patch(_) | Kind::StashPatch(..) | Kind::Diff(diff::Target::Commit(_), _) => true,
         Kind::Diff(diff::Target::Range(r), _) => {
             r.contains('.') || !matches!(r.as_str(), "HEAD" | "@")
         }
@@ -1980,7 +2040,7 @@ pub fn buffer_revision(ed: &Editor) -> Option<String> {
     };
     match &view.kind {
         Kind::Patch(id) | Kind::Diff(diff::Target::Commit(id), _) => Some(id.clone()),
-        Kind::StashPatch(s) => Some(s.id.clone()),
+        Kind::StashPatch(s, _) => Some(s.id.clone()),
         Kind::Log(revs, _) => revs
             .iter()
             .find(|r| !r.starts_with('-'))
@@ -2166,7 +2226,6 @@ impl CommitMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prompt {
     Workflow(Repo, workflows::Operation, Vec<String>),
-    DropStash(Repo, workflows::Stash),
     /// magit-init: base directory for a relative answer.
     InitDir(PathBuf),
     /// Confirm initializing inside (or re-initializing) a repository.
@@ -2238,6 +2297,7 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
     match question {
         Question::Branch(B::Create | B::CreateCheckout | B::Spinoff | B::Spinout) => i == 0,
         Question::Branch(B::Rename | B::StartFirst(_)) => i == 1,
+        Question::Stash(stash::Op::Branch | stash::Op::BranchHere) => i == 1,
         Question::Configure(configure::Op::Orphan) => i == 0,
         _ => prompts.get(i).is_some_and(|p| p.contains("branch named")),
     }
@@ -2245,7 +2305,6 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
 /// The magit-confirm action a yes-or-no question stands for.
 fn confirm_action(p: &Prompt) -> Option<&'static str> {
     Some(match p {
-        Prompt::DropStash(..) => "drop-stashes",
         Prompt::Ask(_, q, _, prompts, answers) => {
             let text = prompts.get(answers.len())?;
             if !(text.contains("(y or n)") || text.contains("(yes or no)")) {
@@ -2292,6 +2351,9 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::File(blob::FileOp::DeleteDir | blob::FileOp::Delete) => "delete",
                 Question::File(blob::FileOp::Rename) => "rename",
                 Question::File(blob::FileOp::Untrack) => "untrack",
+                Question::Stash(
+                    stash::Op::Clear | stash::Op::ClearRef(_) | stash::Op::DropMany(_),
+                ) => "drop-stashes",
                 _ => return None,
             }
         }
@@ -2334,11 +2396,6 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         Prompt::TodoCancel => "Abort this rebase? (y or n) ".into(),
         Prompt::SaveBuffer(p, ..) => format!("Save file {}? (y or n) ", p.display()),
         Prompt::InitConfirm(_, question) => question.clone(),
-        Prompt::DropStash(_, stash) => format!(
-            "Drop {} ({})? Type yes: ",
-            stash.selector,
-            &stash.id[..stash.id.len().min(8)]
-        ),
     };
     let text = if slow {
         text.replace("(y or n)", "(yes or no)")
@@ -2372,10 +2429,6 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 args,
             )))
         }
-        Some(Prompt::DropStash(repo, stash)) if matches!(text.trim(), "yes" | "y") => {
-            ed.pending_effect = Some(ExEffect::Magit(Action::DropStash(repo, stash)))
-        }
-        Some(Prompt::DropStash(..)) => ed.set_msg("Stash drop cancelled"),
         Some(Prompt::InitDir(base)) => {
             let text = text.trim();
             let dir = match text.strip_prefix("~/").or((text == "~").then_some("")) {
@@ -2506,7 +2559,7 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
             set_menu_arguments(ed, 'y', &args);
         }
         // A buffer's file limit stays with that buffer.
-        Some(Kind::Diff(_, args)) if menu == 'd' || menu == 'D' => {
+        Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) if menu == 'd' || menu == 'D' => {
             let args: Vec<String> = args
                 .iter()
                 .filter(|a| !a.starts_with("-- ") && *a != "--cached")
@@ -2659,7 +2712,7 @@ pub fn menu_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str
 }
 fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Action)> {
     use Action::*;
-    use workflows::{Operation::*, StashAction};
+    use workflows::Operation::*;
     match menu {
         // magit-revision-jump.
         '^' => vec![
@@ -4227,17 +4280,12 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 "Both including untracked",
                 Workflow(StashUntracked),
             ),
-            ("a", "Use", "Apply", Action::Stash(StashAction::Apply)),
-            ("p", "Use", "Pop", Action::Stash(StashAction::Pop)),
-            ("k", "Use", "Drop", Action::Stash(StashAction::Drop)),
-            (
-                "d",
-                "Use",
-                "Drop (Fred alias)",
-                Action::Stash(StashAction::Drop),
-            ),
+            ("a", "Use", "Apply", StashOp(stash::Op::Apply)),
+            ("p", "Use", "Pop", StashOp(stash::Op::Pop)),
+            ("k", "Use", "Drop", StashOp(stash::Op::Drop)),
+            ("d", "Use", "Drop (Fred alias)", StashOp(stash::Op::Drop)),
             ("l", "Inspect", "List", Stashes),
-            ("v", "Inspect", "Show selected stash", Visit),
+            ("v", "Inspect", "Show", Diff(diff::Op::ShowStash)),
             ("b", "Transform", "Branch", StashOp(stash::Op::Branch)),
             (
                 "B",

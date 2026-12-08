@@ -5853,7 +5853,7 @@ mod tests {
         magit_settle(&mut t);
         assert!(matches!(
             t.s.ed.magit.as_ref().unwrap().kind,
-            crate::magit::Kind::StashPatch(_)
+            crate::magit::Kind::StashPatch(..)
         ));
     }
     #[test]
@@ -6369,13 +6369,23 @@ mod tests {
         t.keys("iunsaved <Esc>");
         let repo = magit_stash_fixture(&mut t);
         t.keys("x");
+        magit_settle(&mut t);
         assert!(matches!(t.s.ed.mode, Mode::Command(_)));
-        t.keys("no<Enter>");
+        // Esc cancels the read-stash prompt without dropping.
+        t.keys("<Esc>");
         magit_settle(&mut t);
         assert_eq!(repo.stashes().unwrap().len(), 1);
-        t.keys("xyes<Enter>");
+        // Accepting the default drops immediately and prints Deleted refs/stash@{0} (was ...).
+        t.keys("x");
+        magit_settle(&mut t);
+        t.keys("<Enter>");
         magit_settle(&mut t);
         assert!(repo.stashes().unwrap().is_empty());
+        assert!(
+            t.msg().contains("Deleted refs/stash@{0} (was "),
+            "{}",
+            t.msg()
+        );
         assert!(
             t.s.ed
                 .buf
@@ -6397,6 +6407,8 @@ mod tests {
         t.s.ed.set_cursor(1, 0);
         t.keys("A");
         magit_settle(&mut t);
+        t.keys("<Enter>");
+        magit_settle(&mut t);
         assert!(repo.stashes().unwrap().is_empty());
         assert_eq!(
             fs::read_to_string(t.dir.path().join("f.txt")).unwrap(),
@@ -6408,9 +6420,10 @@ mod tests {
         let mut t = T::open(Some("f.txt"), Some("base\n"));
         let repo = magit_stash_fixture(&mut t);
         t.keys("x");
+        magit_settle(&mut t);
         fs::write(t.dir.path().join("f.txt"), "new stash\n").unwrap();
         repo.read(&["stash", "push", "-qm", "new"]).unwrap();
-        t.keys("yes<Enter>");
+        t.keys("<Enter>");
         magit_settle(&mut t);
         assert_eq!(repo.stashes().unwrap().len(), 2);
         assert!(format!("{:?}", t.s.ed.msg).contains("stash list changed"));
@@ -6499,15 +6512,13 @@ mod tests {
         assert!(t.s.ed.magit_prompt.is_some());
         t.keys("with ignored<Enter>");
         magit_settle(&mut t);
-        let inv = t.s.pending_git.take().expect("stash --all invocation");
-        let result = inv.repo.run(&inv.args, inv.input.as_deref()).map(|_| ());
-        assert!(result.is_ok(), "{result:?}");
-        t.s.finish_git(inv, result);
+        assert!(t.s.pending_git.is_none());
         assert!(!t.dir.path().join("ignored").exists());
         assert_eq!(
             repo.read(&["show", "stash@{0}^3:ignored"]).unwrap(),
             b"keep me\n"
         );
+        assert_eq!(repo.stashes().unwrap()[0].subject, "with ignored");
     }
     #[test]
     fn magit_snapshot_menu_keeps_unsaved_source_and_both_saved_sides() {

@@ -394,8 +394,8 @@ fn workflow_refs_validate_and_stash_roundtrip() {
     assert!(r.operation(Operation::CreateBranch, "--help").is_err());
     assert!(r.operation(Operation::Merge, "--help").is_err());
     fs::write(d.path().join("f"), "dirty\n").unwrap();
-    let inv = r.operation(Operation::Stash, "draft").unwrap();
-    r.run(&inv.args, None).unwrap();
+    assert!(r.operation(Operation::Stash, "draft").is_err());
+    r.save_stash(Operation::Stash, "draft", &[]).unwrap();
     assert_eq!(fs::read_to_string(d.path().join("f")).unwrap(), "base\n");
     let inv = r.operation(Operation::StashApply, "stash@{0}").unwrap();
     r.run(&inv.args, None).unwrap();
@@ -790,7 +790,7 @@ fn stash_conflicted_pop_keeps_stash_and_patch_includes_saved_changes() {
     fs::write(d.path().join("f"), "stashed\n").unwrap();
     git(d.path(), &["stash", "push", "-qm", "saved"]);
     let selected = r.stashes().unwrap()[0].clone();
-    assert!(String::from_utf8_lossy(&r.stash_patch(&selected).unwrap()).contains("+stashed"));
+    assert!(String::from_utf8_lossy(&r.stash_patch(&selected, &[]).unwrap()).contains("+stashed"));
     fs::write(d.path().join("f"), "committed\n").unwrap();
     git(d.path(), &["add", "f"]);
     git(d.path(), &["commit", "-qm", "conflicting change"]);
@@ -823,7 +823,7 @@ fn stash_pop_restores_staged_and_unstaged_sides() {
             .iter()
             .any(|e| e.path == Path::new("f") && e.unstaged && !e.staged)
     );
-    let patch = String::from_utf8(r.stash_patch(&stash).unwrap()).unwrap();
+    let patch = String::from_utf8(r.stash_patch(&stash, &[]).unwrap()).unwrap();
     assert!(patch.contains("Staged\n") && patch.contains("Unstaged\n"));
 }
 #[test]
@@ -5137,7 +5137,7 @@ fn key_only_commands() -> Vec<String> {
     csv.lines()
         .skip(1)
         .map(|l| l.splitn(6, ',').collect::<Vec<_>>())
-        .filter(|f| f[2] == "command" && f[4] == "partial" && !f[3].contains(':'))
+        .filter(|f| f[2] == "command" && matches!(f[4], "partial" | "done") && !f[3].contains(':'))
         .filter(|f| super::commands::by_name(f[3]).is_none())
         .map(|f| f[3].to_owned())
         .collect()
@@ -5220,11 +5220,14 @@ fn editor_for(mode: &str, repo: &Repo) -> Option<crate::editor::Editor> {
         "magit-diff-mode" => Kind::Diff(Target::Unstaged, vec![]),
         "magit-refs-mode" => Kind::Refs("HEAD".into(), vec![], Default::default()),
         "magit-stashes-mode" => Kind::Stashes,
-        "magit-stash-mode" => Kind::StashPatch(super::workflows::Stash {
-            id: "0".repeat(40),
-            selector: "stash@{0}".into(),
-            subject: "s".into(),
-        }),
+        "magit-stash-mode" => Kind::StashPatch(
+            super::workflows::Stash {
+                id: "0".repeat(40),
+                selector: "stash@{0}".into(),
+                subject: "s".into(),
+            },
+            vec![],
+        ),
         "magit-reflog-mode" => Kind::Reflog("HEAD".into()),
         "magit-cherry-mode" => Kind::Cherry("HEAD".into(), "HEAD".into()),
         "magit-process-mode" => Kind::Process,
@@ -5316,9 +5319,9 @@ const KEY_EQUIVALENTS: &[(&str, &str)] = &[
     // In status the file is the worktree file.
     ("magit-diff-visit-worktree-file", "Visit"),
     // magit-stash-section-map's remaps, which Fred runs as stash actions.
-    ("magit-cherry-apply", "Stash(Apply)"),
-    ("magit-cherry-pick", "Stash(Pop)"),
-    ("magit-delete-thing", "Stash(Drop)"),
+    ("magit-cherry-apply", "StashOp(Apply)"),
+    ("magit-cherry-pick", "StashOp(Pop)"),
+    ("magit-delete-thing", "StashOp(Drop)"),
 ];
 struct KeyRow {
     mode: String,
