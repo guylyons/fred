@@ -1,7 +1,8 @@
 # Persistent project task notes
 
-When working on the Magit port, read [docs/magit-port-notes.md](docs/magit-port-notes.md)
-and [docs/magit-parity.md](docs/magit-parity.md) first. Follow the percentage-based
+When working on the Magit port, read [docs/magit-handoff.md](docs/magit-handoff.md)
+(current state and next steps), then [docs/magit-port-notes.md](docs/magit-port-notes.md)
+and [docs/magit-parity.md](docs/magit-parity.md). Follow the percentage-based
 [completion roadmap](docs/magit-roadmap.md), updating accepted points and the
 execution queue in every implementation commit. The user's binding goal is
 also specified in [their Magit bindings](docs/magit-user-bindings.md): preserve
