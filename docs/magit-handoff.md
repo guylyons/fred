@@ -1,4 +1,4 @@
-# Magit port: handoff notes (2026-12-07)
+# Magit port: handoff notes (2026-12-08)
 
 The owner's request: **finish porting Magit to Fred, in a separate worktree.**
 "Finished" means full parity with upstream Magit at commit
@@ -20,8 +20,9 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 ## Where things are
 
 - **Worktree**: `/Users/glyons/github/personal/fred.magit-parity`, branch
-  `magit-parity`, cut from `main` at `07cf96c`. Do all work here. Never touch
-  `main`, which has the owner's uncommitted GUI work. Never push.
+  `magit-parity`, synced with `main` through `46c7484` (Track 6 + Track 2). Do
+  all Magit parity work here. Never touch `main` unless asked (it holds the
+  owner's staged GUI work). Never push.
 - **Worktree tool**: the owner uses worktrunk (`wt list`, `wt switch --create
   <branch> -y`, `wt remove`, `wt merge`), not raw `git worktree`.
 - **Upstream reference** (read-only): `/private/tmp/fred-magit-upstream/lisp/*.el`.
@@ -70,141 +71,49 @@ tracks in parallel; every agent hit the account rate limit before writing
 anything. They have no changes, so remove them with `wt remove` or ignore
 them. **Work one track at a time and commit after each closed item.**
 
-Open items already known for track 2:
-- per-suffix levels (`C-x l`, then a suffix)
-- transient history (`M-p`/`M-n`)
-- suffix help (`C-h`)
-- hunk-level folding
-- the three-state `magit-section-cycle` and `magit-section-cycle-global`
-- expanding bisect log items
-- the text-mode toggle
-
 ## Committed so far
 
 - `de16012` `test(magit): per-track scenario files for the acceptance work`
   adds one scenario file per track, `src/session/tests/magit_tNN_*.rs`. Each is
   declared at the end of `mod tests` in `src/session.rs` and starts with
   `use super::*`. New tests go in the track's file.
+- `b80cb46` `feat(magit): complete Track 6 (stash and snapshots) parity`
+  (accepted 6/6, roadmap 11/100): full `magit-stash.el` plumbing, snapshots,
+  merge guard, read-stash prompts, `--3way`/`--reject` apply fallback, Visual
+  multi-drop, `AUTOSTASH`, stashes margin, diff-arg stash show, Gate 5 reviewed
+  (`src/session/tests/magit_t06_stash.rs`).
+- `46c7484` `feat(magit): complete Track 2 (menus and sections) parity`
+  (accepted 7/7, roadmap 18/100): per-suffix `C-x l` levels & persistence,
+  `C-h` suffix/menu help, `M-p`/`M-n` & `C-x p`/`n` argument history, `C-t`/`\`
+  text-mode toggle, hunk-level folding & 3-state `C-Tab`/`S-Tab` cycles,
+  `magit-section-show-headings`, collapsible `BisectLog` items, full
+  `always`/`selected`/`current`/`never` buffer-argument options, live
+  `magit-save-repository-buffers`/`magit-refresh-verbose`, collision-free
+  locked buffer slots, Gate 5 reviewed (`src/session/tests/magit_t02_menus.rs`).
+- Both tracks were merged fast-forward into `main` (with `main`'s 16 staged GUI
+  files preserved) and built/installed to `~/.cargo/bin/fred` and
+  `/Applications/Fred.app`.
 
-## Uncommitted: track 6 (stash), partway done
+## Next up: Track 3 (Status and refresh, 7 points)
 
-These changes are in `src/magit/workflows.rs` and `src/session/magit.rs`
-(+64/−45). They build, but **the test suite has not been run on them**.
+Start here next session — working tree on `magit-parity` is clean:
 
-- `Repo::save_stash` (`src/magit/workflows.rs`) now ports upstream
-  `magit-stash-save` and `magit-stash-create` (magit-stash.el:426–490) for
-  **every** stash and snapshot variant. It builds the commits with plumbing in
-  a private temp index, stores them with `update-ref refs/stash`, then cleans
-  up according to the variant's `keep` mode:
-
-  | Operation | (index, worktree, keep) |
-  |---|---|
-  | Stash, StashUntracked | (t, t, "") |
-  | StashStaged | (t, f, "worktree") |
-  | StashKeepIndex | (t, t, "index") |
-  | StashWorktree | (f, t, "index") |
-  | SnapshotBoth / Index / Worktree | (t,t / t,f / f,t, "all") |
-
-  - Cleanup by `keep` mode:
-    - `""` → `reset --hard HEAD --`.
-    - `"index"` → `checkout -- .`.
-    - `"worktree"` → pipe `diff --cached --binary` into `apply --reverse --cached`, then into `apply --reverse`. `--binary` is a deliberate addition beyond upstream, so staged binary files don't fail after the stash is stored.
-    - `"all"` → leave the index and worktree untouched.
-    - Then, for untracked stashes: `clean --force -d [-x]`.
-  - Messages:
-    - Snapshots use `WIP on BRANCH: %h %s`.
-    - Stashes with an empty message use `On BRANCH: %h %s`.
-    - Otherwise the typed message is used verbatim. Upstream does the same; `git stash -m` would prefix it.
-  - Errors are upstream's: `No unstaged|staged|local changes to save`,
-    `You do not have the initial commit yet`,
-    `Cannot save the current index state` (conflicts).
-  - Deliberate deviation: the worktree file list is
-    `diff --name-only -z --` (index vs worktree), not upstream's
-    `diff --name-only HEAD`. This gives the exact worktree tree even when a
-    staged change was reverted in the worktree.
-- `Repo::operation` no longer turns any stash op into `git stash push`. It
-  returns an error that points callers at `save_stash`.
-- The prompt is now `Stash message (default: On…:…): `. In the session,
-  `Action::Submit` sends every "Stash message" prompt to `save_stash`, and
-  `StashStaged` now receives the `z` menu's `-u`/`-a` arguments.
-
-### Remaining for track 6
-
-Upstream reference: `magit-stash.el`.
-
-1. **Fix tests this rewrite breaks.**
-   `magit_stash_menu_all_option_saves_ignored_files` (src/session.rs, ~6492)
-   expects a pending `git stash --all` invocation; assert the saved stash and
-   cleaned files instead. Run `cargo test --lib magit_stash` and fix anything
-   else.
-2. **`magit-stash-both` merge guard.** When a merge is in progress
-   (`Repo::merge_in_progress`, src/magit/merge.rs:31), ask
-   `Stashing and resetting during a merge conflict.  Applying the resulting stash won't restore the merge state.  Proceed anyway? `
-   (y or n) after reading the message. Answering no → `Abort`.
-3. **Read-stash prompts for apply/pop/drop/branch/branch-here/format-patch/show.**
-   Upstream reads the stash with completion (`magit-read-stash`,
-   magit-git.el:3108). The default is the stash at point, otherwise
-   `stash@{0}`. The prompts are "Apply stash", "Pop stash", "Drop stash",
-   "Branch stash", "Create patch from stash" and "Show stash".
-   - A single drop has **no** yes/no confirmation upstream. Remove Fred's
-     `Prompt::DropStash` "Type yes" step.
-   - Print `Deleted refs/stash@{N} (was SHORT)` after a drop.
-   - Plan: move Apply/Pop/Drop into `stash::Op` (src/magit/stash.rs) through
-     the existing `Question::Stash` / `stash_prompts` / `stash_step` chain, so
-     they work from any buffer. Keep the object id as the default value so
-     renumbering stays safe (`check_stash` guards this).
-   - Update `magit_stash_list_drop_requires_yes_and_preserves_source` and
-     `magit_stash_drop_rejects_stale_confirmation` in src/session.rs to match.
-4. **Apply fallback** (`magit-stash--apply-1`). Steps in order:
-   1. Try `stash apply --index`, then plain `stash apply` (this part exists).
-   2. Otherwise compute conflicts: the files in `diff --name-only S^..S`
-      that are also unstaged or untracked.
-   3. With no conflicts, or with `stash-apply-3way` in `magit-no-confirm`,
-      use `--3way`.
-   4. Otherwise ask:
-      `Could not apply stash because of unstaged changes.\n\nTo do a three-way merge, these files have to be staged\n  FILE…`
-      with the choices `[s]` stage file(s) and apply with `git apply --3way`,
-      `[r]` apply with `git apply --reject`, or `[c]` cancel.
-   5. With `--3way`, stage the conflicting files first.
-   6. Pipe `diff S^..S` into `apply ARG -`. Exit 1 without a leading
-      `error: ` counts as success (conflicts were installed).
-
-   Implement the question as a follow-up `branch::Next::Ask` step.
-5. **Multi-stash drop.** With a region of stash rows, ask
-   `Drop N stashes` (magit-confirm `drop-stashes`) and drop them in reverse
-   order. Fred has no row-region selection in Magit views yet; track 4's
-   region work needs the same thing.
-6. **`magit-stash-clear`** acts on the ref of the stashes section at point
-   (default `refs/stash`), with the prompt `Drop all stashes in REF`.
-7. **`magit-stash-branch-here`**: after `checkout -b`, run upstream's
-   `magit-branch-maybe-adjust-upstream` (find Fred's equivalent in
-   `src/magit/branch.rs`), then apply.
-8. **`magit-stash-format-patch`**: upstream overwrites `0001-%f.patch`.
-   Fred refuses to overwrite as a safety choice. Either match upstream or
-   record the deviation in the ledger.
-9. **Stash list** (`magit-stash-list`):
-   - The heading is `Stashes` (or `Stashes [REF]`), not Fred's `Stashes (N)`.
-   - Implement the `magit-stashes-margin` option (INIT STYLE WIDTH AUTHOR
-     AUTHOR-WIDTH, defaulting from `magit-log-margin` with AUTHOR off).
-   - Show a rebase autostash as an `AUTOSTASH` row.
-   - Moving in the list re-shows the stash in an open stash buffer.
-10. **Stash show** (`magit-stash-show`):
-    - The header is `Stash@{N} subject`.
-    - Use the diff arguments of `magit-stash-mode` (default `--no-ext-diff`,
-      `--stat` removed).
-    - Sections are Notes, Unstaged (`S^2..S`), Staged (`S^..S^2`) and
-      Untracked (`S^..S^3`). Fred's order already matches.
-11. **Scenario tests** in `src/session/tests/magit_t06_stash.rs`, covering
-    every `magit-stash.el` row in `docs/magit-scenarios.md`:
-    - each `z` menu suffix
-    - the `Q` (stash-push) arguments `-u -a -k -K`
-    - `transient:magit-stash:--all` and `--include-untracked`
-    - the `gz` jump (`magit-jump-to-stashes`)
-    - each error and abort path
-12. **Ledger and docs.** Set the `magit-stash.el` rows in
-    `docs/magit-parity.csv` to their real state: `done` only if the row is
-    fully ported **and** scenario-tested. Then update the roadmap (track 6
-    points and execution queue) in the same commit, as AGENTS.md requires.
+- **Upstream reference**: `/private/tmp/fred-magit-upstream/lisp/magit-status.el`
+  (12 commands, 10 options in `docs/magit-parity.csv`).
+- **Scenario file**: `src/session/tests/magit_t03_status.rs`.
+- **Check gaps first**:
+  - `grep -E "^magit-status\.el," docs/magit-parity.csv`
+  - `grep -E "magit-status\.el" docs/magit-scenarios.md`
+  - Check remaining `gap:` lines in `docs/magit-key-map.md` relevant to status
+    (e.g. `a` on a status file/hunk, `s`/`u` on a status module section, status
+    headers/sections/hooks, jump menu `h`, `magit-status-here`,
+    `magit-status-quick`, `magit-status-goto-file`, margin/initial-section
+    options).
+- Follow the five gates below (including Gate 5 independent review + fixes),
+  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 25/100),
+  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 3 commit.
+- Subsequent tracks in roadmap order: Track 4 (diff/apply/reset/blobs, 10 pts),
+  Track 5 (commit, 8 pts), Track 7 (sequence/merge/ediff, 9 pts), then 8–16.
 
 ## How to work a track
 
@@ -244,9 +153,10 @@ FRED_MAGIT_COVERAGE=/tmp/cov cargo test --lib write_scenario_matrix -- --ignored
 
 ### Before each commit
 
-- `cargo test --lib`. One failure is pre-existing and unrelated:
-  `highlight::tests::every_theme_colours_every_bundled_language`.
-- `cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments`.
+- `cargo test --lib` (848 passed, 0 failed, 10 ignored on `magit-parity`).
+- `cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments`
+  (zero warnings in touched files; 3 pre-existing unrelated lints remain in
+  `src/session.rs` and `src/treesitter/langs.rs`).
 - `rustfmt --edition 2024 <files you touched>`. Don't run `cargo fmt`.
 - These guards must stay green: `ui_map_is_current`, `key_map_is_current`,
   `menu_names_are_current`, `renders_match_upstream`. If you change menus or
