@@ -84,6 +84,11 @@ final class EditorView: NSView {
     /// down its lines. The core shows whole lines from `sent` (asked for in
     /// message `seq`); the text slides by the rest.
     private var smooth: (win: Int, px: CGFloat, sent: Int, seq: Int)?
+    /// A wheel's notches still to scroll in window `win`: `left` points, slid
+    /// a part each display frame, as a scroll view animates a wheel.
+    private var glide: (win: Int, left: CGFloat)?
+    private var glideLink: CADisplayLink?
+    private var glideAt: CFTimeInterval = 0
 
     /// Sends the message `make` builds from the next seq; returns that seq.
     @discardableResult
@@ -275,15 +280,38 @@ final class EditorView: NSView {
         return true
     }
 
-    /// A trackpad scroll by points: the core shows the whole lines, the
-    /// text slides by the rest. False for a terminal (its shell scrolls).
+    /// A scroll over a text window: a trackpad's points slide it as they come;
+    /// a wheel's notches glide. False for a terminal (its shell scrolls).
     private func slide(_ e: NSEvent) -> Bool {
-        guard e.hasPreciseScrollingDeltas, let f = current else { return false }
+        guard let f = current else { return false }
         let (c, r) = cellAt(e)
         guard let w = f.windows.first(where: { c >= $0.x && c < $0.x + $0.w && r >= $0.y && r < $0.y + $0.h }),
-              w.term != true, let id = w.id, let top = w.top, let lines = w.lines else { return false }
+              w.term != true, let id = w.id, w.top != nil, w.lines != nil else { return false }
+        if e.hasPreciseScrollingDeltas && !(e.phase.isEmpty && e.momentumPhase.isEmpty) {
+            stopGlide()
+            _ = slide(w, by: e.scrollingDeltaY)
+        } else {
+            // A wheel, not fingers: whole notches of 3 lines (more as macOS
+            // accelerates), as the core's, or a mouse driver's bare pixel steps.
+            let px = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY.rounded(.awayFromZero) * 3 * cell.height
+            glide = (id, (glide?.win == id ? glide!.left : 0) + px)
+            if glideLink == nil {
+                glideAt = 0 // the first tick counts one frame, not the wait for it
+                let link = displayLink(target: self, selector: #selector(glideTick(_:)))
+                link.add(to: .main, forMode: .common)
+                glideLink = link
+            }
+        }
+        return true
+    }
+
+    /// Slide window `w` by `dy` points (up the text when positive): the core
+    /// shows the whole lines, the text slides by the rest. False at an end.
+    private func slide(_ w: Win, by dy: CGFloat) -> Bool {
+        guard let id = w.id, let top = w.top, let lines = w.lines else { return false }
         var s = smooth?.win == id ? smooth! : (win: id, px: CGFloat(top) * cell.height, sent: top, seq: 0)
-        s.px = min(max(0, s.px - e.scrollingDeltaY), CGFloat(maxTop(w, top: top, lines: lines)) * cell.height)
+        let was = s.px
+        s.px = min(max(0, s.px - dy), CGFloat(maxTop(w, top: top, lines: lines)) * cell.height)
         let want = Int(s.px / cell.height)
         if want != s.sent {
             let up = want < s.sent
@@ -292,7 +320,24 @@ final class EditorView: NSView {
         }
         smooth = s
         redrawText(w)
-        return true
+        return s.px != was || dy == 0
+    }
+
+    /// One display frame of a wheel's glide.
+    @objc private func glideTick(_ link: CADisplayLink) {
+        let now = link.targetTimestamp
+        let dt = CGFloat(max(0, min(0.1, now - (glideAt == 0 ? link.timestamp : glideAt))))
+        glideAt = now
+        guard let g = glide, let w = current?.windows.first(where: { $0.id == g.win }) else { return stopGlide() }
+        let step = glideStep(g.left, dt: dt)
+        glide = (g.win, g.left - step)
+        if !slide(w, by: step) || step == g.left { stopGlide() }
+    }
+
+    private func stopGlide() {
+        glideLink?.invalidate()
+        glideLink = nil
+        glide = nil
     }
 
     /// The last top the core takes (its `scroll` clamp: the last line at the top).

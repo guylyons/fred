@@ -2043,11 +2043,11 @@ fn zap_reaches_every_window() {
 
 #[test]
 fn which_key_lists_the_leader_keys() {
-    let (mut s, mut sc, _d) = session_screen(80, 20, &[("a", "alpha\n")]);
+    let (mut s, mut sc, _d) = session_screen(80, 24, &[("a", "alpha\n")]);
     s.handle_keys(" ");
     s.which_key = true; // The app sets it after a short pause.
     sc.draw_session(&mut s);
-    let text: String = (0..20).map(|r| sc.row(r) + "\n").collect();
+    let text: String = (0..24).map(|r| sc.row(r) + "\n").collect();
     assert!(text.contains(" SPC "), "{text}");
     assert!(text.contains("s → zap to a word"), "{text}");
     assert!(text.contains("o → +org"), "{text}");
@@ -2057,12 +2057,12 @@ fn which_key_lists_the_leader_keys() {
     assert!(!s.which_key);
     s.which_key = true;
     sc.draw_session(&mut s);
-    let text: String = (0..20).map(|r| sc.row(r) + "\n").collect();
+    let text: String = (0..24).map(|r| sc.row(r) + "\n").collect();
     assert!(text.contains("a → org-agenda"), "{text}");
     // A key ends it.
     s.handle_keys("<Esc>");
     sc.draw_session(&mut s);
-    assert!(!(0..20).any(|r| sc.row(r).contains("org-agenda")));
+    assert!(!(0..24).any(|r| sc.row(r).contains("org-agenda")));
 }
 
 #[test]

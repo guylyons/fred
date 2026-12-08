@@ -432,6 +432,11 @@ impl Session {
                 .and_then(|p| std::path::absolute(p).ok())
                 .and_then(|p| p.parent().map(Path::to_path_buf))
         });
+        // Starting inside a repo is work in that project.
+        let at = dir.clone().or_else(|| std::env::current_dir().ok());
+        if let Some(root) = at.as_deref().and_then(crate::complete::nearby::repo_root) {
+            s.note_project(&root);
+        }
         s.ed.project = std::sync::Arc::new(crate::pick::Project::new(dir, Some(s.recent_file())));
         s.arrived();
         if let Some(d) = &browse {
@@ -445,6 +450,15 @@ impl Session {
     /// `~/.local/state/fred/recent`, beside the swap directory.
     fn recent_file(&self) -> PathBuf {
         self.swap_dir.with_file_name("recent")
+    }
+
+    /// Put `root` first among recent projects (`Space P`), but for the home
+    /// directory: that is where the app starts with no folder open.
+    fn note_project(&self, root: &Path) {
+        if root != expand_tilde("~/") {
+            let f = self.recent_file().with_file_name("projects");
+            crate::pick::recent::record(&f, root, None);
+        }
     }
 
     /// A file was opened: put it first among recent files, go back to
@@ -934,6 +948,7 @@ impl Session {
                 ed.path = Some(f.strip_prefix(&cwd).map(Path::to_path_buf).unwrap_or(f));
             }
         }
+        self.note_project(&crate::pick::files::project_root(&cwd, &cwd));
         let mut project = crate::pick::Project::new(Some(cwd.clone()), Some(self.recent_file()));
         project.folders = folders;
         self.ed.project = std::sync::Arc::new(project);

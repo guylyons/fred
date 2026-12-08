@@ -334,6 +334,7 @@ clipboard alone.
 | `Space j` | browse files from a path, like Emacs's find-file |
 | `Space b` | switch between open buffers |
 | `Space r` | recently opened files, from any project |
+| `Space P` | projects lately worked in; Enter goes to one (`:cd`) |
 | `Space -` | list this file's directory (Dired) |
 | `Space O` | show this directory in Finder or your file manager |
 

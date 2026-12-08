@@ -53,6 +53,12 @@ check("trackpad adds up 3 per step", scrollLines(2, precise: true, acc: &acc) ==
 check("trackpad turning starts over", scrollLines(-2, precise: true, acc: &acc) == 0 && acc == -2)
 acc = 0
 check("trackpad unit", scrollLines(30, precise: true, unit: 20, acc: &acc) == 1 && acc == 10)
+do {
+    var left: CGFloat = 60, t = 0, back = false
+    while left != 0, t < 200 { let d = glideStep(left, dt: 1.0 / 120); back = back || d <= 0 || d > left; left -= d; t += 1 }
+    check("wheel glide arrives, never past or back, in under a third of a second", left == 0 && !back && t < 40)
+    check("wheel glide up", glideStep(-60, dt: 1.0 / 60) < 0 && glideStep(-0.3, dt: 0) == -0.3)
+}
 
 func n(_ c: String, _ ign: String? = nil, code: UInt16 = 0, ctrl: Bool = false, opt: Bool = false, shift: Bool = false, cmd: Bool = false) -> String? {
     notation(chars: c, charsIgnoringModifiers: ign ?? c, keyCode: code, control: ctrl, option: opt, shift: shift, command: cmd)

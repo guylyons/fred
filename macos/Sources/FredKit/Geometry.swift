@@ -30,6 +30,12 @@ public func cellWidth(_ s: String) -> Int {
     }
 }
 
+/// How far a wheel's glide moves in `dt` seconds with `left` points to go:
+/// an ease-out, most of the way in 0.15 s, then all of the last half point.
+public func glideStep(_ left: CGFloat, dt: CGFloat) -> CGFloat {
+    abs(left) < 0.5 ? left : left * (1 - exp(-dt / 0.05))
+}
+
 /// Wheel steps for one scroll event: up positive. A notched wheel sends at
 /// least one a notch, more as macOS accelerates a fast (free-spinning) wheel;
 /// a trackpad's points add up in `acc`, `unit` per step, starting over when

@@ -3,7 +3,8 @@ import FredKit
 
 /// Nova's title bar, left of center: Fred's face, then the project folder
 /// (its Finder icon, its name in a gradient, the Git branch under it).
-/// Clicking the project lists recent folders and Open Folder….
+/// Clicking the project lists recent folders and Open Folder…. The folders
+/// added to the project follow it (a click removes one), then the + that adds one.
 final class ProjectTitle: NSView {
     private let face = PixelImage()
     private let folder = NSImageView()
@@ -12,7 +13,14 @@ final class ProjectTitle: NSView {
     private let project = NSStackView()
     /// The menu to show for a click on the project.
     var projectMenu: () -> NSMenu? = { nil }
-    private var shown: (String?, String?) = ("-", "-")
+    /// The + after the folders: add a folder to the project.
+    var addFolder: () -> Void = {}
+    /// An added folder's "Remove Folder from Project".
+    var removeFolder: (URL) -> Void = { _ in }
+    private let added = NSStackView()
+    private let add = Pill(title: "")
+    private var folders: [URL] = []
+    private var shown: (String?, [URL], String?) = ("-", [], "-")
 
     init() {
         super.init(frame: .zero)
@@ -31,7 +39,16 @@ final class ProjectTitle: NSView {
         lines.spacing = 0
         project.setViews([folder, lines], in: .leading)
         project.spacing = 6
-        let row = NSStackView(views: [face, project])
+        added.spacing = 12
+        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add Folder to Project")
+        add.toolTip = "Add Folder to Project…"
+        add.square = true
+        add.pointSize = 14
+        add.weight = .bold
+        add.onClick = { [unowned self] in self.addFolder() }
+        add.setAccessibilityRole(.button)
+        add.setAccessibilityLabel("Add Folder to Project")
+        let row = NSStackView(views: [face, project, added, add])
         row.spacing = 12
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -51,10 +68,28 @@ final class ProjectTitle: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The project folder (nil: none open yet) and the active window's branch.
-    func update(project url: URL?, branch b: String?) {
-        guard shown != (url?.path, b) else { return }
-        shown = (url?.path, b)
+    /// The project folder (nil: none open yet), the folders added to it and
+    /// the active window's branch.
+    func update(project url: URL?, folders: [URL] = [], branch b: String?) {
+        guard shown != (url?.path, folders, b) else { return }
+        shown = (url?.path, folders, b)
+        self.folders = folders
+        added.setViews(folders.map { f in
+            let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: f.path))
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            let label = GradientLabel(labelWithString: f.lastPathComponent)
+            label.font = name.font
+            label.textColor = .labelColor
+            label.lineBreakMode = .byTruncatingMiddle
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
+            let chip = NSStackView(views: [icon, label])
+            chip.spacing = 6
+            chip.toolTip = f.path
+            return chip
+        }, in: .leading)
+        added.isHidden = folders.isEmpty
         name.stringValue = url?.lastPathComponent ?? "No Folder Open"
         folder.image = url.map { NSWorkspace.shared.icon(forFile: $0.path) }
             ?? NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
@@ -64,9 +99,23 @@ final class ProjectTitle: NSView {
     }
 
     override func mouseDown(with e: NSEvent) {
+        let p = added.convert(e.locationInWindow, from: nil)
+        if let i = added.arrangedSubviews.firstIndex(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) }) {
+            let m = NSMenu()
+            let item = m.addItem(withTitle: "Remove Folder from Project", action: #selector(remove(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = folders[i]
+            let at = added.arrangedSubviews[i].frame
+            m.popUp(positioning: nil, at: NSPoint(x: at.minX, y: at.minY - 4), in: added)
+            return
+        }
         guard project.frame.insetBy(dx: -4, dy: -4).contains(convert(e.locationInWindow, from: nil)),
               let m = projectMenu() else { return super.mouseDown(with: e) }
         m.popUp(positioning: nil, at: NSPoint(x: project.frame.minX, y: project.frame.minY - 4), in: self)
+    }
+
+    @objc private func remove(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { removeFolder(url) }
     }
 
     /// `dr-fred-head.png`: in the app's Resources, else the checkout's docs

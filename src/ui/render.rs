@@ -209,6 +209,7 @@ pub(crate) fn mode_name(m: &Mode) -> &'static str {
             Kind::Lines | Kind::AllLines => "LINES",
             Kind::Browse => "FILES",
             Kind::Recent => "RECENT",
+            Kind::Projects => "PROJECTS",
             Kind::Buffers => "BUFFERS",
             Kind::Def => "DEFINITION",
             Kind::Branches => "BRANCHES",
@@ -1994,7 +1995,7 @@ fn draw_picker(
     let rows = area.height as usize;
     let files = matches!(
         p.kind,
-        Kind::Files | Kind::Browse | Kind::Recent | Kind::Buffers
+        Kind::Files | Kind::Browse | Kind::Recent | Kind::Projects | Kind::Buffers
     );
     // The text area's highlighting ran first; don't lose its "not done".
     let mut incomplete = hl.incomplete();

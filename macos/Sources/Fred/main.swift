@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var sidebar: Sidebar?
     /// The open project (the core's working directory); nil until one is chosen.
     private var project: URL?
+    /// The folders added to the project (the title bar's +): the sidebar
+    /// lists them under it and the pickers search them too.
+    private var folders: [URL] = []
     /// The last frame's cwd: a change (a chosen folder, `:cd`) is a new project.
     private var lastCwd: String?
     /// The font config.toml names, as last applied: (name, size), ("", 0) for the default.
@@ -536,8 +539,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let content = withActivityBar(split)
         installToolbar()
         applyTheme()
-        installSidebar(project)
-        if let project { remember(project) }
+        if let project {
+            remember(project)
+            setFolders(savedFolders(project))
+        } else {
+            installSidebar(nil)
+        }
         // FRED_KEYS=… types keys once the core is up: screenshots of a state without focus.
         if let keys = ProcessInfo.processInfo.environment["FRED_KEYS"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [unowned self] in run(keys) }
@@ -574,7 +581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         view.apply(f)
         if window.title != f.title { window.title = f.title }
-        projectTitle.update(project: project, branch: f.windows.first(where: \.active)?.status.branch)
+        projectTitle.update(project: project, folders: folders, branch: f.windows.first(where: \.active)?.status.branch)
         if let cwd = f.cwd, cwd != lastCwd {
             // The first frame is where we started; a later change is a new project.
             if lastCwd != nil { setProject(URL(fileURLWithPath: cwd)) }
@@ -634,12 +641,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeFirstResponder(view)
     }
 
+    /// The title bar's +: more folders in the project, beside its own; with
+    /// no project yet, the first.
+    private func addFolder() {
+        guard project != nil else { return chooseFolder() }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Add folders to the project."
+        panel.beginSheetModal(for: window) { [weak self] r in
+            guard r == .OK else { return }
+            let urls = panel.urls
+            MainActor.assumeIsolated { self.map { $0.setFolders($0.folders + urls) } }
+        }
+    }
+
+    private static let foldersKey = "FredFolders"
+
+    /// The folders last added to `project` that still exist.
+    private func savedFolders(_ project: URL) -> [URL] {
+        ((UserDefaults.standard.dictionary(forKey: Self.foldersKey) as? [String: [String]])?[project.path] ?? [])
+            .filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+    }
+
+    /// The project's added folders are now `list` (less the project and
+    /// repeats): remembered, told to the core, shown in the sidebar and the
+    /// title bar.
+    private func setFolders(_ list: [URL]) {
+        guard let project else { return }
+        var seen: Set = [FileTree.canonical(project.path)]
+        let was = folders
+        folders = list.filter { seen.insert(FileTree.canonical($0.path)).inserted }
+        let paths = folders.map(\.path)
+        var all = UserDefaults.standard.dictionary(forKey: Self.foldersKey) as? [String: [String]] ?? [:]
+        all[project.path] = paths.isEmpty ? nil : paths
+        UserDefaults.standard.set(all, forKey: Self.foldersKey)
+        if !(was.isEmpty && paths.isEmpty) { view.transmit { .cd(seq: $0, path: project.path, folders: paths) } }
+        installSidebar(project)
+        window.makeFirstResponder(view)
+    }
+
+    /// `url` (as the sidebar or the title bar names it) leaves the project.
+    private func removeFolder(_ url: URL) {
+        setFolders(folders.filter { FileTree.canonical($0.path) != FileTree.canonical(url.path) })
+    }
+
     private func setProject(_ url: URL) {
         guard url != project else { return }
         project = url
+        folders = [] // the core's `cd` starts a project over
         view.root = url.path
         remember(url)
-        installSidebar(url)
+        setFolders(savedFolders(url))
     }
 
     private static let recentKey = "FredRecentFolders"
@@ -663,7 +718,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sidebar?.stop()
         sidebar = nil
         if let root {
-            let tree = Sidebar(root: root)
+            let tree = Sidebar(root: root, folders: folders)
+            tree.removeFolder = { [unowned self] in self.removeFolder($0) }
             tree.background = bg
             tree.open = { [unowned self] url, preview in
                 self.view.transmit { .open(seq: $0, path: url.path, preview: preview) }
@@ -837,6 +893,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         projectTitle.projectMenu = { [unowned self] in self.projectMenu() }
+        projectTitle.addFolder = { [unowned self] in self.addFolder() }
+        projectTitle.removeFolder = { [unowned self] in self.removeFolder($0) }
         projectTitle.update(project: project, branch: nil)
     }
 

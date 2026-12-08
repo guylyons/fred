@@ -454,6 +454,36 @@ fn enter_waits_for_the_search_before_making_a_new_file() {
 }
 
 #[test]
+fn space_shift_p_lists_recent_projects() {
+    let (d, mut ed) = setup(&[("a.rs", "")]);
+    let other = tempfile::tempdir().unwrap();
+    let gone = d.path().join("gone");
+    fs::create_dir(&gone).unwrap();
+    let rf = d.path().join("state/recent");
+    for p in [&gone, other.path(), d.path()] {
+        recent::record(&rf.with_file_name("projects"), p, None);
+    }
+    fs::remove_dir(&gone).unwrap();
+    let mut project = Project::new(Some(d.path().to_path_buf()), Some(rf));
+    let extra = tempfile::tempdir().unwrap();
+    project.folders = vec![extra.path().to_path_buf()];
+    ed.project = Arc::new(project);
+    keys(&mut ed, " P");
+    let p = picker(&ed);
+    assert_eq!(p.kind, Kind::Projects);
+    // Not the project being worked in, not a deleted one.
+    let paths: Vec<PathBuf> = p.rows.iter().map(|r| r.path.clone()).collect();
+    assert_eq!(paths, [other.path().to_path_buf()]);
+    keys(&mut ed, "<CR>");
+    assert_eq!(
+        ed.pending_effect,
+        Some(ExEffect::Cd(Some(other.path().display().to_string())))
+    );
+    // `cd` switches no buffer, so the picker closes itself.
+    assert!(matches!(ed.mode, Mode::Normal));
+}
+
+#[test]
 fn space_r_lists_recent_files() {
     let (d, mut ed) = setup(&[
         ("a.rs", ""),

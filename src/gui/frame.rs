@@ -357,7 +357,10 @@ fn palette(s: &mut Session, height: u16) -> Option<proto::Palette> {
         status: p.status.clone(),
         files: matches!(
             p.kind,
-            crate::pick::Kind::Files | crate::pick::Kind::Browse | crate::pick::Kind::Recent
+            crate::pick::Kind::Files
+                | crate::pick::Kind::Browse
+                | crate::pick::Kind::Recent
+                | crate::pick::Kind::Projects
         ),
     })
 }

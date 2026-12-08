@@ -186,6 +186,8 @@ pub enum Kind {
     Lines,
     Browse,
     Recent,
+    /// Projects lately worked in (`Space P`); Enter goes to one (`:cd`).
+    Projects,
     Buffers,
     Branches,
     MagitMenu,
@@ -351,6 +353,7 @@ impl Picker {
             Kind::Lines => "lines> ",
             Kind::Browse => "find file: ",
             Kind::Recent => "recent> ",
+            Kind::Projects => "project> ",
             Kind::Buffers => "buffer> ",
             Kind::Branches => "branch> ",
             Kind::MagitMenu => "Magit menu: ",
@@ -379,7 +382,7 @@ impl Picker {
     fn update(&mut self, project: &Project, buf: &Buffer, now: Instant) -> bool {
         match self.kind {
             Kind::MagitMenu | Kind::OrgMenu => false,
-            Kind::Recent | Kind::Buffers | Kind::Branches | Kind::OrgChoice => {
+            Kind::Recent | Kind::Projects | Kind::Buffers | Kind::Branches | Kind::OrgChoice => {
                 let q = &self.query.text;
                 if self.seen_files.as_ref().is_some_and(|s| s.0 == *q) {
                     return false;
@@ -892,6 +895,23 @@ pub fn open(ed: &mut Editor, kind: Kind) {
             .map(|f| (browse::tilde(&f), f, 0))
             .collect();
     }
+    if kind == Kind::Projects {
+        // Not the one being worked in, and not folders since deleted.
+        // (Not `files().root`: with more folders that is what holds them all.)
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let here = files::project_root(ed.project.dir.as_deref().unwrap_or(&cwd), &cwd);
+        let list = ed
+            .project
+            .state_file("projects")
+            .as_deref()
+            .map(recent::load)
+            .unwrap_or_default();
+        p.recent_files = list
+            .into_iter()
+            .filter(|d| *d != here && d.is_dir())
+            .map(|d| (format!("{}/", browse::tilde(&d)), d, 0))
+            .collect();
+    }
     if kind == Kind::Files {
         let root = ed.project.files().root.clone();
         let me = ed.path.as_deref().and_then(|p| std::path::absolute(p).ok());
@@ -1014,6 +1034,13 @@ pub fn pick_key(ed: &mut Editor, k: Key) {
             let typed = p.query.text.trim().to_owned();
             if row.is_some() || !typed.is_empty() {
                 ed.pending_effect = Some(ExEffect::Magit(crate::magit::Action::Switch(row, typed)));
+            }
+        }
+        KeyCode::Enter if p.kind == Kind::Projects => {
+            if let Some(dir) = p.rows.get(p.sel).map(|r| r.path.display().to_string()) {
+                // No buffer is switched to, which is what ends the others.
+                close(ed);
+                ed.pending_effect = Some(ExEffect::Cd(Some(dir)));
             }
         }
         KeyCode::Enter if p.kind == Kind::Buffers => {

@@ -42,8 +42,6 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
     /// The top folders: the project, then the added ones.
     let tops: [Node]
     private var multi: Bool { tops.count > 1 }
-    /// The big + in the header: add a folder to the project.
-    var addFolder: () -> Void = {}
     /// An added folder's "Remove Folder from Project".
     var removeFolder: (URL) -> Void = { _ in }
     /// Opens a file in the active Fred window; `true` as a preview tab.
@@ -154,26 +152,14 @@ final class Sidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDel
         // No scroller: the tree scrolls by trackpad and wheel, like the editor.
         scroll.hasVerticalScroller = false
 
-        let add = Pill(title: "")
-        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add Folder to Project")
-        add.toolTip = "Add Folder to Project…"
-        add.square = true
-        add.pointSize = 18
-        add.weight = .heavy
-        add.onClick = { [weak self] in self?.addFolder() }
-        add.setAccessibilityRole(.button)
-        add.setAccessibilityLabel("Add Folder to Project")
-
-        for s in [header, add, scroll, filterBox] as [NSView] {
+        for s in [header, scroll, filterBox] as [NSView] {
             s.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(s)
         }
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor, constant: 6),
             header.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: add.leadingAnchor, constant: -4),
-            add.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            add.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -8),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: v.trailingAnchor),
