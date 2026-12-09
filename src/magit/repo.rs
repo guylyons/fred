@@ -336,11 +336,40 @@ impl Repo {
         self.run(&args.iter().map(OsString::from).collect::<Vec<_>>(), None)
     }
     pub fn status(&self) -> Result<Snapshot, String> {
-        // magit-status-show-untracked-files: t (normal), all, or nil.
-        let untracked = match super::options::value("magit-status-show-untracked-files") {
-            Some(toml::Value::Boolean(false)) => "--untracked-files=no",
-            Some(toml::Value::String(s)) if s == "all" => "--untracked-files=all",
-            _ => "--untracked-files=normal",
+        // magit-status-show-untracked-files: repo-local git config
+        // `status.showUntrackedFiles` overrides the global option (magit-status.el:166-172).
+        let git_entry = self.root.join(".git");
+        let check_local = git_entry.is_file()
+            || std::fs::read_to_string(git_entry.join("config")).is_ok_and(|c| {
+                let lo = c.to_ascii_lowercase();
+                lo.contains("showuntrackedfiles") || lo.contains("[include")
+            });
+        let local_git = check_local
+            .then(|| {
+                self.read(&["config", "--local", "--get", "status.showUntrackedFiles"])
+                    .ok()
+                    .map(|o| String::from_utf8_lossy(&o).trim().to_ascii_lowercase())
+            })
+            .flatten();
+        let untracked = match local_git.as_deref() {
+            Some("no" | "off" | "false" | "0") => "--untracked-files=no",
+            Some("all") => "--untracked-files=all",
+            Some("normal" | "yes" | "on" | "true" | "1") => "--untracked-files=normal",
+            _ => match super::options::value("magit-status-show-untracked-files") {
+                Some(toml::Value::Boolean(false)) => "--untracked-files=no",
+                Some(toml::Value::String(s))
+                    if matches!(
+                        s.to_ascii_lowercase().as_str(),
+                        "no" | "off" | "false" | "0"
+                    ) =>
+                {
+                    "--untracked-files=no"
+                }
+                Some(toml::Value::String(s)) if s.eq_ignore_ascii_case("all") => {
+                    "--untracked-files=all"
+                }
+                _ => "--untracked-files=normal",
+            },
         };
         let data = self.read(&["status", "--porcelain=v2", "--branch", "-z", untracked])?;
         let mut snapshot = Self::parse_status(&data)?;
@@ -416,6 +445,7 @@ pub struct Hunk {
 pub struct Diff {
     pub path: PathBuf,
     pub staged: bool,
+    pub args: Vec<String>,
     pub bytes: Vec<u8>,
     pub hunks: Vec<Hunk>,
 }
@@ -446,7 +476,18 @@ impl Repo {
         }
     }
     pub fn diff(&self, path: &Path, staged: bool) -> Result<Diff, String> {
-        let mut a = vec![
+        self.diff_with_args(path, staged, &[])
+    }
+    pub fn diff_with_args(
+        &self,
+        path: &Path,
+        staged: bool,
+        extra: &[String],
+    ) -> Result<Diff, String> {
+        let has_unified = extra
+            .iter()
+            .any(|x| x.starts_with("-U") || x.starts_with("--unified="));
+        let mut a: Vec<&str> = vec![
             "-c",
             "diff.noprefix=false",
             "diff",
@@ -457,8 +498,20 @@ impl Repo {
             "--no-textconv",
             "--no-color",
             "--no-renames",
-            "--unified=3",
         ];
+        if !has_unified {
+            a.push("--unified=3");
+        }
+        for x in extra {
+            if !x.starts_with("-- ")
+                && x != "--stat"
+                && x != "--show-signature"
+                && x != "--no-ext-diff"
+                && x != "--cached"
+            {
+                a.push(x.as_str());
+            }
+        }
         if staged {
             a.push("--cached");
         }
@@ -490,6 +543,7 @@ impl Repo {
         Ok(Diff {
             path: path.to_path_buf(),
             staged,
+            args: extra.to_vec(),
             bytes,
             hunks,
         })
@@ -513,7 +567,7 @@ impl Repo {
         if entry.conflict || entry.old_path.is_some() {
             return Err("use whole-file staging for conflicts or renames".into());
         }
-        let current = self.diff(&diff.path, diff.staged)?;
+        let current = self.diff_with_args(&diff.path, diff.staged, &diff.args)?;
         if current != *diff {
             return Err("repository changed; refresh and select the hunk again".into());
         }
@@ -528,6 +582,9 @@ impl Repo {
             .iter()
             .map(OsString::from)
             .collect();
+        if diff.args.iter().any(|a| a == "-U0" || a == "--unified=0") {
+            args.push("--unidiff-zero".into());
+        }
         args.extend(mode.iter().map(OsString::from));
         let mut check = args.clone();
         check.push("--check".into());

@@ -111,6 +111,19 @@ impl Op {
             }
             (Kind::Discard, Some(Thing::Hunk(..))) => "Discard hunk? (y or n) ".into(),
             (Kind::Reverse, Some(Thing::Hunk(..))) => "Reverse hunk? (y or n) ".into(),
+            (
+                Kind::Discard,
+                Some(Thing::File(
+                    _,
+                    Section::Tracked | Section::AssumeUnchanged | Section::SkipWorktree,
+                    _,
+                )),
+            ) => {
+                return Err("Cannot discard a file from this section".into());
+            }
+            (Kind::Discard, Some(Thing::File(p, Section::Ignored, _))) => {
+                format!("Delete {}? (y or n) ", name(p))
+            }
             (Kind::Discard, Some(Thing::File(p, s, xy))) if deletes(*s, xy) => {
                 format!("Delete {}? (y or n) ", name(p))
             }
@@ -331,6 +344,20 @@ impl Repo {
                 }
                 self.apply_hunk_with(&diff, i, &["--reverse"])?;
                 done("Reversed hunk".into())
+            }
+            (Kind::Discard, Some(Thing::File(p, Section::Ignored, _))) => {
+                let full = self.root.join(&p);
+                if !full.exists() {
+                    return Err("File changed; refresh and select again".into());
+                }
+                if trash_enabled() {
+                    move_to_trash(&full)?;
+                } else if full.is_dir() {
+                    std::fs::remove_dir_all(&full).map_err(|e| e.to_string())?;
+                } else {
+                    std::fs::remove_file(&full).map_err(|e| e.to_string())?;
+                }
+                done(format!("Deleted {}", label(&p)))
             }
             (kind, Some(Thing::File(p, s, xy))) => {
                 let e = fresh(&p, s)?.ok_or("File changed; refresh and select again")?;

@@ -179,6 +179,14 @@ impl Session {
                 ('d' | 'D', Kind::Patch(_)) if !v.patch_args.is_empty() => {
                     Some(strip_diff_limits(&v.patch_args))
                 }
+                ('D', Kind::Status) => Some(
+                    v.status_diff_args
+                        .iter()
+                        .filter(|a| a.as_str() != "--cached")
+                        .cloned()
+                        .collect(),
+                ),
+                ('R', Kind::Status) => Some(v.status_log_args.clone()),
                 ('l' | 'R', Kind::Log(_, args)) => Some(
                     args.iter()
                         .filter(|a| !a.starts_with("-- "))
@@ -900,11 +908,31 @@ impl Session {
             return;
         }
         if let Action::Jump(name) = action {
-            // magit-jump-to-*: the section's heading row, by its title.
+            // magit-jump-to-*: match by Section variant for unpulled/unpushed
+            // (whose heading includes the concrete ref name), else by title prefix.
+            let target_section = match name {
+                "Unpulled from @{upstream}" => Some(Section::UnpulledUpstream),
+                "Unpulled from <push-remote>" => Some(Section::UnpulledPush),
+                "Unpushed to @{upstream}" => Some(Section::UnpushedUpstream),
+                "Unpushed to <push-remote>" => Some(Section::UnpushedPush),
+                "Tracked files" => Some(Section::Tracked),
+                "Untracked files" => Some(Section::Untracked),
+                "Ignored files" => Some(Section::Ignored),
+                "Unstaged changes" => Some(Section::Unstaged),
+                "Staged changes" => Some(Section::Staged),
+                "Assume-unchanged files" => Some(Section::AssumeUnchanged),
+                "Skip-worktree files" => Some(Section::SkipWorktree),
+                "Stashes" => Some(Section::Stashes),
+                _ => None,
+            };
             let row = self.ed.magit.as_ref().and_then(|v| {
-                v.rows.iter().position(|r| {
-                    matches!(r.action, Some(RowAction::Section(_))) && r.text.starts_with(name)
-                })
+                v.rows
+                    .iter()
+                    .position(|r| match (&r.action, target_section) {
+                        (Some(RowAction::Section(s)), Some(t)) => *s == t,
+                        (Some(RowAction::Section(_)), None) => r.text.starts_with(name),
+                        _ => false,
+                    })
             });
             match row {
                 Some(line) => self.ed.set_cursor(line, 0),
@@ -915,6 +943,16 @@ impl Session {
         if action == Action::ParentStatus {
             let origin = self.cur;
             let from = self.magit_from();
+            let prior: Vec<_> = (0..self.bufs.len())
+                .filter_map(|i| {
+                    let ed = self.ed_at(i);
+                    ed.magit
+                        .as_deref()
+                        .filter(|v| v.kind == Kind::Status)
+                        .cloned()
+                        .map(|view| (view, ed.cur.line))
+                })
+                .collect();
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 // A submodule's superproject, else the repository around it.
@@ -928,8 +966,17 @@ impl Session {
                         .map_err(|_| "No parent repository".to_owned())?
                         .root
                 } else {
-                    PathBuf::from(sup)
+                    Repo::discover(Path::new(&sup))
+                        .map(|r| r.root)
+                        .unwrap_or_else(|_| PathBuf::from(sup))
                 };
+                if let Some((mut view, line)) =
+                    prior.into_iter().find(|(v, _)| v.repo.root == parent)
+                {
+                    let selected = view.action_at(line);
+                    refresh_view(&mut view)?;
+                    return Ok(Outcome::View(Box::new(view), selected, line));
+                }
                 Ok(branch_outcome(
                     repo,
                     crate::magit::branch::Next::Status(parent),
@@ -1644,19 +1691,23 @@ impl Session {
         }
         if action == Action::LogRefresh {
             let args = crate::magit::menu_arguments(&self.ed, 'l');
-            match self.ed.magit.as_mut().map(|v| &mut v.kind) {
-                Some(Kind::Log(_, buffer_args)) => *buffer_args = args,
-                Some(Kind::Reflog(_)) => {
-                    return self
-                        .ed
-                        .set_err("Cannot change log arguments in reflog buffers");
-                }
-                Some(Kind::Cherry(..)) => {
-                    return self
-                        .ed
-                        .set_err("Cannot change log arguments in cherry buffers");
-                }
-                _ => return self.ed.set_err("Not in a log buffer"),
+            match self.ed.magit.as_mut() {
+                Some(view) if view.kind == Kind::Status => view.status_log_args = args,
+                Some(view) => match &mut view.kind {
+                    Kind::Log(_, buffer_args) => *buffer_args = args,
+                    Kind::Reflog(_) => {
+                        return self
+                            .ed
+                            .set_err("Cannot change log arguments in reflog buffers");
+                    }
+                    Kind::Cherry(..) => {
+                        return self
+                            .ed
+                            .set_err("Cannot change log arguments in cherry buffers");
+                    }
+                    _ => return self.ed.set_err("Not in a log buffer"),
+                },
+                None => return self.ed.set_err("Not in a log buffer"),
             }
             self.magit_action(Action::Refresh);
             return;
@@ -2299,7 +2350,9 @@ impl Session {
             }
             self.start_magit(move || {
                 for key in load {
-                    let diff = view.repo.diff(&key.0, key.1)?;
+                    let diff = view
+                        .repo
+                        .diff_with_args(&key.0, key.1, &view.status_diff_args)?;
                     let hunk_count = diff.hunks.len();
                     view.diffs.insert(key.clone(), diff);
                     view.expanded.insert(key.clone());
@@ -2369,6 +2422,23 @@ impl Session {
                                 Ok(())
                             }
                         }
+                        Kind::Status => {
+                            let current: Vec<String> = view
+                                .status_diff_args
+                                .iter()
+                                .filter(|a| a.starts_with("-- "))
+                                .cloned()
+                                .collect();
+                            if current.is_empty() && view.suspended.is_empty() {
+                                Err("No file filter to toggle; set one with -- in the diff menu")
+                            } else {
+                                view.status_diff_args.retain(|a| !a.starts_with("-- "));
+                                view.status_diff_args
+                                    .extend(std::mem::take(&mut view.suspended));
+                                view.suspended = current;
+                                Ok(())
+                            }
+                        }
                         _ => Err("Not in a diff buffer"),
                     },
                     None => Err("Not in a diff buffer"),
@@ -2380,24 +2450,31 @@ impl Session {
                 return;
             }
             let args = crate::magit::menu_arguments(&self.ed, 'd');
-            let changed = match self.ed.magit.as_mut().map(|v| &mut v.kind) {
-                Some(Kind::Diff(target, buffer_args)) => match how {
-                    Refresh::Buffer => {
-                        // --cached is part of what the buffer shows, not a menu option.
-                        let cached = buffer_args.iter().any(|a| a == "--cached");
-                        *buffer_args = args;
-                        if cached {
-                            buffer_args.push("--cached".into());
+            let changed = match self.ed.magit.as_mut() {
+                Some(view) => match &mut view.kind {
+                    Kind::Diff(target, buffer_args) => match how {
+                        Refresh::Buffer => {
+                            // --cached is part of what the buffer shows, not a menu option.
+                            let cached = buffer_args.iter().any(|a| a == "--cached");
+                            *buffer_args = args;
+                            if cached {
+                                buffer_args.push("--cached".into());
+                            }
+                            Ok(())
                         }
+                        how => target.refreshed(how).map(|t| *target = t),
+                    },
+                    Kind::StashPatch(_, buffer_args) if how == Refresh::Buffer => {
+                        *buffer_args = stash_diff_args(args);
                         Ok(())
                     }
-                    how => target.refreshed(how).map(|t| *target = t),
+                    Kind::Status if how == Refresh::Buffer => {
+                        view.status_diff_args = args;
+                        Ok(())
+                    }
+                    _ => Err("Not in a diff buffer".into()),
                 },
-                Some(Kind::StashPatch(_, buffer_args)) if how == Refresh::Buffer => {
-                    *buffer_args = stash_diff_args(args);
-                    Ok(())
-                }
-                _ => Err("Not in a diff buffer".into()),
+                None => Err("Not in a diff buffer".into()),
             };
             match changed {
                 Ok(()) => self.magit_action(Action::Refresh),
@@ -3710,9 +3787,12 @@ impl Session {
                     return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
                 }
                 let repo = Repo::discover(&dir)?;
-                let mut view = View::status(repo.clone(), repo.status()?);
+                let snapshot = repo.status()?;
+                let mut view = View::new_status(repo, snapshot);
                 view.return_to = origin;
-                Ok(Outcome::View(Box::new(view), None, 0))
+                view.load_stamps()?;
+                let line = view.initial_line(None, false);
+                Ok(Outcome::View(Box::new(view), None, line))
             });
             return;
         }
@@ -3886,6 +3966,15 @@ impl Session {
                 }
             }
             if matches!(action, Action::Visit | Action::VisitWorktree) && selected.is_none() {
+                if view.kind == Kind::Status
+                    && view
+                        .rows
+                        .get(self.ed.cur.line)
+                        .is_some_and(|r| r.text.starts_with("GitError!"))
+                {
+                    self.magit_action(Action::ProcessBuffer);
+                    return;
+                }
                 // magit-diff-visit-file / -worktree-file on a diff line.
                 match diff_visit(&view, self.ed.cur.line, action == Action::VisitWorktree) {
                     Some((rev, file, line)) => {
@@ -4044,7 +4133,7 @@ impl Session {
                         return;
                     }
                     Some(RowAction::File(path, s))
-                        if !matches!(s, Section::Conflicts | Section::Untracked) =>
+                        if matches!(s, Section::Unstaged | Section::Staged) =>
                     {
                         let key = (path.clone(), *s == Section::Staged);
                         if view.expanded.remove(&key) {
@@ -4053,7 +4142,9 @@ impl Session {
                             return;
                         }
                         self.start_magit(move || {
-                            let diff = view.repo.diff(&key.0, key.1)?;
+                            let diff =
+                                view.repo
+                                    .diff_with_args(&key.0, key.1, &view.status_diff_args)?;
                             view.diffs.insert(key.clone(), diff);
                             view.expanded.insert(key);
                             view.rebuild();
@@ -4144,14 +4235,76 @@ impl Session {
             });
             return;
         }
+        // magit-status-quick: if the repo's status buffer already exists and is
+        // NOT currently displayed in any window, display it without refreshing.
+        if action == Action::StatusQuick {
+            if let Ok(repo) = Repo::discover(&self.magit_from())
+                && let Some(i) = (0..self.bufs.len()).find(|&i| {
+                    i != self.cur
+                        && !self.windows.iter().any(|w| w.buf == i)
+                        && self
+                            .ed_at(i)
+                            .magit
+                            .as_ref()
+                            .is_some_and(|v| v.repo == repo && v.kind == Kind::Status)
+                })
+            {
+                let was_dirty = self.bufs[i]
+                    .as_mut()
+                    .and_then(|p| p.ed.magit.as_mut())
+                    .map(|v| std::mem::replace(&mut v.dirty, false))
+                    .unwrap_or(false);
+                let origin = self.cur;
+                self.show(i);
+                if let Some(v) = self.ed.magit.as_mut() {
+                    v.return_to = origin;
+                    v.dirty = was_dirty;
+                }
+                return;
+            }
+            return self.magit_action(Action::Status);
+        }
+        // magit-status-here: save all modified repository buffers without asking,
+        // then open status jumping to the visited file's position.
+        if action == Action::StatusHere
+            && let Ok(repo) = Repo::discover(&self.magit_from())
+        {
+            let modified: Vec<PathBuf> = (0..self.bufs.len())
+                .filter_map(|i| {
+                    let ed = self.ed_at(i);
+                    (ed.buf.modified
+                        && ed.magit.is_none()
+                        && !ed.generated()
+                        && ed.commit_repo.is_none())
+                    .then(|| ed.path.clone())
+                    .flatten()
+                    .filter(|p| swap::canonical(p).starts_with(&repo.root))
+                })
+                .collect();
+            if !modified.is_empty() {
+                let origin = self.cur;
+                for p in &modified {
+                    if let Some(i) =
+                        (0..self.bufs.len()).find(|&i| self.ed_at(i).path.as_ref() == Some(p))
+                    {
+                        self.show(i);
+                        self.write(None, false, None);
+                    }
+                }
+                if origin != self.cur && origin < self.bufs.len() {
+                    self.show(origin);
+                }
+            }
+        }
         let inherited = self.ed.magit.as_ref().and_then(|view| match &view.kind {
             Kind::FileLog(path, _) => Some(view.repo.root.join(path)),
             _ => None,
         });
+        let source_line = self.ed.cur.line;
         let file = if matches!(action, Action::Log | Action::LogHead) {
             inherited
-        } else if action == Action::Status {
-            // magit-status-goto-file-position: the visited file.
+        } else if matches!(action, Action::Status | Action::StatusHere) {
+            // magit-status-goto-file-position / magit-status-here: the visited file.
             self.ed
                 .path
                 .clone()
@@ -4210,29 +4363,87 @@ impl Session {
         };
         let from = self.magit_from();
         let origin = self.cur;
+        let use_status_args =
+            crate::magit::options::string("magit-status-use-buffer-arguments", Some("selected"))
+                .unwrap_or_else(|| "selected".into());
+        let last_err = if matches!(action, Action::Status | Action::StatusHere) {
+            if let Ok(r) = Repo::discover(&from)
+                && self
+                    .last_git_error
+                    .as_ref()
+                    .is_some_and(|(err_repo, _)| *err_repo == r.root)
+            {
+                self.last_git_error.take()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let prior: Vec<_> = (0..self.bufs.len())
             .filter_map(|i| {
                 let ed = self.ed_at(i);
-                ed.magit.as_deref().cloned().map(|view| (view, ed.cur.line))
+                let is_current = i == self.cur;
+                let is_selected = is_current || self.windows.iter().any(|w| w.buf == i);
+                ed.magit
+                    .as_deref()
+                    .cloned()
+                    .map(|view| (view, ed.cur.line, is_current, is_selected))
             })
             .collect();
         self.start_magit(move || {
             let repo = Repo::discover(&from)?;
             match action {
-                Action::Status => {
-                    if let Some((mut view, line)) = prior
+                Action::Status | Action::StatusHere => {
+                    let force_goto = action == Action::StatusHere;
+                    let repo_err = last_err
+                        .as_ref()
+                        .filter(|(r, _)| *r == repo.root)
+                        .map(|(_, e)| e.as_str());
+                    let rel = file.as_deref().and_then(|p| repo_relative(&repo, p).ok());
+                    if let Some((mut view, line, is_current, is_selected)) = prior
                         .into_iter()
-                        .find(|(v, _)| v.repo == repo && v.kind == Kind::Status)
+                        .find(|(v, ..)| v.repo == repo && v.kind == Kind::Status)
                     {
+                        let keep_args = match use_status_args.as_str() {
+                            "always" => true,
+                            "selected" => is_selected,
+                            "current" => is_current,
+                            "never" => false,
+                            _ => is_selected,
+                        };
+                        if !keep_args {
+                            view.status_diff_args = View::default_status_diff_args();
+                            view.status_log_args = View::default_status_log_args();
+                        }
                         let selected = view.action_at(line);
-                        refresh_view(&mut view)?;
+                        refresh_view_with_error(&mut view, repo_err)?;
+                        if let Some(rel) = rel.as_deref()
+                            && (force_goto
+                                || crate::magit::options::flag(
+                                    "magit-status-goto-file-position",
+                                    false,
+                                ))
+                            && let Some(goto_line) = view.goto_file_position(rel, source_line)
+                        {
+                            return Ok(Outcome::View(Box::new(view), None, goto_line));
+                        }
                         Ok(Outcome::View(Box::new(view), selected, line))
                     } else {
                         let snapshot = repo.status()?;
-                        let rel = file.as_deref().and_then(|p| repo_relative(&repo, p).ok());
-                        let mut view = View::new_status(repo, snapshot);
+                        let mut view = View::new_status_with(
+                            repo,
+                            snapshot,
+                            View::default_status_diff_args(),
+                            View::default_status_log_args(),
+                            repo_err,
+                        );
                         view.return_to = origin;
-                        let line = view.initial_line(rel.as_deref());
+                        view.load_stamps()?;
+                        let line = view.initial_line(
+                            rel.as_deref().map(|p| (p, source_line)),
+                            force_goto,
+                        );
                         Ok(Outcome::View(Box::new(view), None, line))
                     }
                 }
@@ -5869,24 +6080,37 @@ impl Session {
             }
         }
         self.refresh_gutters();
-        if let Err(e) = result {
+        if let Err(raw_err) = result {
             // magit-show-process-buffer-hint.
             let e = if crate::magit::options::flag("magit-show-process-buffer-hint", true) {
-                format!("{e} [Space m $ for details]")
+                format!("{raw_err} [Space m $ for details]")
             } else {
-                e
+                raw_err.clone()
             };
             if let Some(mut view) = self.ed.magit.as_deref().cloned() {
                 let selected = view.action_at(self.ed.cur.line);
                 let fallback = self.ed.cur.line;
+                let err_for_header =
+                    (view.kind == Kind::Status && view.repo == inv.repo).then_some(raw_err.clone());
+                if err_for_header.is_none() {
+                    self.last_git_error = Some((inv.repo.root.clone(), raw_err));
+                }
                 self.start_magit(move || {
-                    refresh_view(&mut view)?;
+                    refresh_view_with_error(&mut view, err_for_header.as_deref())?;
                     Ok(Outcome::ErrorView(Box::new(view), e, selected, fallback))
                 });
             } else {
+                self.last_git_error = Some((inv.repo.root.clone(), raw_err));
                 self.ed.set_err(e);
             }
             return;
+        }
+        if self
+            .last_git_error
+            .as_ref()
+            .is_some_and(|(r, _)| *r == inv.repo.root)
+        {
+            self.last_git_error = None;
         }
         if self.auto_revert {
             self.auto_revert_buffers(&inv.repo.root);
@@ -6023,12 +6247,14 @@ fn branch_outcome(repo: Repo, next: crate::magit::branch::Next, origin: usize) -
         Next::Status(dir) => {
             let view = Repo::discover(&dir).and_then(|repo| {
                 let snapshot = repo.status()?;
-                Ok(View::new_status(repo, snapshot))
+                let mut v = View::new_status(repo, snapshot);
+                v.load_stamps()?;
+                Ok(v)
             });
             match view {
                 Ok(mut view) => {
                     view.return_to = origin;
-                    let line = view.initial_line(None);
+                    let line = view.initial_line(None, false);
                     Outcome::View(Box::new(view), None, line)
                 }
                 Err(e) => Outcome::Saved(repo, Err(e)),
@@ -6296,10 +6522,16 @@ fn stash_view(
     Ok(Outcome::View(Box::new(view), None, 0))
 }
 pub(crate) fn refresh_view(view: &mut View) -> Result<(), String> {
-    refresh_rows(view)?;
+    refresh_view_with_error(view, None)
+}
+pub(crate) fn refresh_view_with_error(
+    view: &mut View,
+    last_error: Option<&str>,
+) -> Result<(), String> {
+    refresh_rows(view, last_error)?;
     view.load_stamps()
 }
-fn refresh_rows(view: &mut View) -> Result<(), String> {
+fn refresh_rows(view: &mut View, last_error: Option<&str>) -> Result<(), String> {
     view.dirty = false;
     if view.kind == Kind::Repos {
         // tabulated-list: a header line, then a marker column and the cells.
@@ -6516,7 +6748,9 @@ fn refresh_rows(view: &mut View) -> Result<(), String> {
         return Ok(());
     }
     view.snapshot = view.repo.status()?;
-    view.snapshot.extra = view.repo.status_extra();
+    view.snapshot.extra =
+        view.repo
+            .status_extra_with(&view.status_diff_args, &view.status_log_args, last_error);
     view.diffs.clear();
     for (path, staged) in view.expanded.clone() {
         if view
@@ -6525,8 +6759,11 @@ fn refresh_rows(view: &mut View) -> Result<(), String> {
             .iter()
             .any(|e| e.path == path && if staged { e.staged } else { e.unstaged })
         {
-            view.diffs
-                .insert((path.clone(), staged), view.repo.diff(&path, staged)?);
+            view.diffs.insert(
+                (path.clone(), staged),
+                view.repo
+                    .diff_with_args(&path, staged, &view.status_diff_args)?,
+            );
         } else {
             view.expanded.remove(&(path, staged));
         }

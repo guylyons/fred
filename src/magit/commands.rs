@@ -90,7 +90,9 @@ pub fn by_name(name: &str) -> Option<Action> {
 pub(super) fn explicit(name: &str) -> Option<Action> {
     let menu = |c| Some(Menu(c));
     match name {
-        "magit" | "magit-status" | "magit-status-quick" | "magit-status-here" => Some(Status),
+        "magit" | "magit-status" => Some(Status),
+        "magit-status-here" => Some(StatusHere),
+        "magit-status-quick" => Some(StatusQuick),
         "magit-dispatch" => menu('?'),
         "magit-branch" => menu('b'),
         "magit-branch-configure" => menu('c'),

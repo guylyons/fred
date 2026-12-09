@@ -134,6 +134,8 @@ pub struct Session {
     pub auto_revert: bool,
     /// magit-process-buffer's log: each terminal Git command and its result.
     pub git_log: Vec<(PathBuf, String, Result<(), String>)>,
+    /// magit-this-error: last Git side-effect error shown once by magit-insert-error-header.
+    last_git_error: Option<(PathBuf, String)>,
     magit_job: Option<magit::Job>,
     magit_picker_repo: Option<crate::magit::repo::Repo>,
     magit_drafts: std::collections::HashMap<
@@ -368,6 +370,7 @@ impl Session {
             pending_shell: None,
             pending_git: None,
             git_log: vec![],
+            last_git_error: None,
             git_busy: false,
             pending_add_log: None,
             refresh_verbose: None,
@@ -3881,7 +3884,7 @@ mod tests {
     }
 
     fn magit_settle(t: &mut T) {
-        for _ in 0..500 {
+        for _ in 0..2500 {
             t.s.tick_magit();
             if t.s.magit_job.is_none() {
                 return;

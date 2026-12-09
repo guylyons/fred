@@ -65,6 +65,10 @@ pub enum Action {
     Workflow(workflows::Operation),
     Submit(repo::Repo, workflows::Operation, String, Vec<String>),
     Status,
+    /// magit-status-here: save repo buffers and jump to the visited file's position.
+    StatusHere,
+    /// magit-status-quick: display an unshown status buffer without refreshing.
+    StatusQuick,
     Net(network::Op),
     Diff(diff::Op),
     Init,
@@ -329,10 +333,16 @@ pub enum Section {
     Untracked,
     Unstaged,
     Staged,
+    Tracked,
+    Ignored,
+    AssumeUnchanged,
+    SkipWorktree,
     Stashes,
     UnpushedPush,
     /// Unmerged into upstream, or recent commits.
     UnpushedUpstream,
+    /// Standalone `magit-insert-recent-commits` section.
+    Recent,
     UnpulledPush,
     UnpulledUpstream,
     /// magit-insert-merge-log, -rebase/-am/-sequencer-sequence and the
@@ -350,9 +360,14 @@ impl Section {
             Self::Untracked => "Untracked files",
             Self::Unstaged => "Unstaged changes",
             Self::Staged => "Staged changes",
+            Self::Tracked => "Tracked files",
+            Self::Ignored => "Ignored files",
+            Self::AssumeUnchanged => "Assume-unchanged files",
+            Self::SkipWorktree => "Skip-worktree files",
             Self::Stashes => "Stashes",
             Self::UnpushedPush => "Unpushed to <push-remote>",
             Self::UnpushedUpstream => "Unpushed to @{upstream}",
+            Self::Recent => "Recent commits",
             Self::UnpulledPush => "Unpulled from <push-remote>",
             Self::UnpulledUpstream => "Unpulled from @{upstream}",
             Self::Merging => "Merging",
@@ -475,6 +490,9 @@ pub struct View {
     pub text_mode: bool,
     /// Diff arguments used to render a `Kind::Patch` revision buffer.
     pub patch_args: Vec<String>,
+    /// Buffer-local diff/log arguments for `Kind::Status` (`magit-status-use-buffer-arguments`).
+    pub status_diff_args: Vec<String>,
+    pub status_log_args: Vec<String>,
 }
 /// magit-log-select's pick function: answer QUESTION with the commit, after
 /// the answers already given.
@@ -486,14 +504,44 @@ pub struct Select {
     pub message: String,
 }
 impl View {
+    /// Default `magit-status-mode` diff arguments (magit-status.el:475).
+    pub fn default_status_diff_args() -> Vec<String> {
+        vec!["--no-ext-diff".into(), "--ignore-submodules=none".into()]
+    }
+    /// Default `magit-status-mode` log arguments (magit-status.el:477).
+    pub fn default_status_log_args() -> Vec<String> {
+        vec!["-n256".into(), "--decorate".into()]
+    }
     /// A new status buffer: sections start hidden as upstream inserts them
     /// (magit-section-initial-visibility-alist and the log sections' HIDE).
-    pub fn new_status(repo: Repo, mut snapshot: Snapshot) -> Self {
-        snapshot.extra = repo.status_extra();
+    pub fn new_status(repo: Repo, snapshot: Snapshot) -> Self {
+        Self::new_status_with(
+            repo,
+            snapshot,
+            Self::default_status_diff_args(),
+            Self::default_status_log_args(),
+            None,
+        )
+    }
+    pub fn new_status_with(
+        repo: Repo,
+        mut snapshot: Snapshot,
+        diff_args: Vec<String>,
+        log_args: Vec<String>,
+        last_error: Option<&str>,
+    ) -> Self {
+        snapshot.extra = repo.status_extra_with(&diff_args, &log_args, last_error);
         let mut v = Self::status(repo, snapshot);
-        // magit-insert-files and magit-insert-stashes insert hidden.
+        v.status_diff_args = diff_args;
+        v.status_log_args = log_args;
+        // magit-insert-files, magit-insert-stashes and magit-insert-recent-commits insert hidden.
         v.closed.insert(Section::Untracked);
+        v.closed.insert(Section::Tracked);
+        v.closed.insert(Section::Ignored);
+        v.closed.insert(Section::AssumeUnchanged);
+        v.closed.insert(Section::SkipWorktree);
         v.closed.insert(Section::Stashes);
+        v.closed.insert(Section::Recent);
         for (section, heading, _) in &v.snapshot.extra.logs {
             if *section != Section::UnpushedUpstream || heading == "Recent commits" {
                 v.closed.insert(*section);
@@ -508,8 +556,13 @@ impl View {
                     "untracked" => &[Section::Untracked],
                     "unstaged" => &[Section::Unstaged],
                     "staged" => &[Section::Staged],
+                    "tracked" => &[Section::Tracked],
+                    "ignored" => &[Section::Ignored],
+                    "assume-unchanged" => &[Section::AssumeUnchanged],
+                    "skip-worktree" => &[Section::SkipWorktree],
                     "stashes" => &[Section::Stashes],
-                    "unpushed" | "recent" => &[Section::UnpushedPush, Section::UnpushedUpstream],
+                    "unpushed" => &[Section::UnpushedPush, Section::UnpushedUpstream],
+                    "recent" => &[Section::Recent, Section::UnpushedUpstream],
                     "unpulled" => &[Section::UnpulledPush, Section::UnpulledUpstream],
                     _ => &[],
                 };
@@ -529,39 +582,188 @@ impl View {
         v.rebuild();
         v
     }
+    /// Expand and locate `file` at 0-based `target_line` in Unstaged or Staged changes
+    /// (magit-status--goto-file-position & magit-diff--locate-file-position:
+    /// unstaged `+` > staged `+` > unstaged context > staged context >
+    /// unstaged past-last-hunk > staged past-last-hunk > unstaged file > staged file).
+    pub fn goto_file_position(
+        &mut self,
+        file: &std::path::Path,
+        target_line: usize,
+    ) -> Option<usize> {
+        #[derive(Clone, Copy)]
+        enum Target {
+            Line(usize),       // exact `+` or context line inside hunk_idx
+            HunkHeader(usize), // past last hunk -> land on hunk_idx's `@@` header
+            FileHeading,       // before/between hunks -> land on file heading
+        }
+        let has = |staged: bool| {
+            self.snapshot.entries.iter().any(|e| {
+                e.path == file && (if staged { e.staged } else { e.unstaged } || e.conflict)
+            })
+        };
+        let mut best: Option<(u8, bool, Target)> = None;
+        for staged in [false, true] {
+            if !has(staged) {
+                continue;
+            }
+            let diff = match self
+                .repo
+                .diff_with_args(file, staged, &self.status_diff_args)
+            {
+                Ok(d) => d,
+                Err(_) => continue,
+            };
+            let body = file_body(&diff, file, staged, &HashSet::new(), "");
+            let mut added_match = None;
+            let mut context_match = None;
+            let mut last_hunk: Option<(usize, usize)> = None; // (hunk_idx, max_line_in_hunk)
+            for r in &body {
+                let Some(RowAction::Hunk(_, _, h, l)) = &r.action else {
+                    continue;
+                };
+                if r.text.starts_with("@@") {
+                    last_hunk = Some((*h, *l));
+                    continue;
+                }
+                if r.text.starts_with('-') {
+                    continue;
+                }
+                if let Some((lh, max_l)) = &mut last_hunk
+                    && *lh == *h
+                    && *l > *max_l
+                {
+                    *max_l = *l;
+                }
+                if *l == target_line {
+                    if r.text.starts_with('+') && added_match.is_none() {
+                        added_match = Some(*h);
+                    } else if !r.text.starts_with('+') && context_match.is_none() {
+                        context_match = Some(*h);
+                    }
+                }
+            }
+            let candidate = if let Some(h) = added_match {
+                (if staged { 2 } else { 1 }, staged, Target::Line(h))
+            } else if let Some(h) = context_match {
+                (if staged { 4 } else { 3 }, staged, Target::Line(h))
+            } else if let Some((h, max_l)) = last_hunk
+                && target_line > max_l
+            {
+                (if staged { 6 } else { 5 }, staged, Target::HunkHeader(h))
+            } else {
+                (if staged { 8 } else { 7 }, staged, Target::FileHeading)
+            };
+            self.diffs.insert((file.to_path_buf(), staged), diff);
+            if best.is_none_or(|b| candidate.0 < b.0) {
+                best = Some(candidate);
+            }
+        }
+        let (_, staged, target) = best?;
+        let sec = if staged {
+            Section::Staged
+        } else {
+            Section::Unstaged
+        };
+        self.closed.remove(&sec);
+        match target {
+            Target::Line(h) => {
+                self.expanded.insert((file.to_path_buf(), staged));
+                self.closed_hunks.remove(&(file.to_path_buf(), staged, h));
+            }
+            Target::HunkHeader(h) => {
+                self.expanded.insert((file.to_path_buf(), staged));
+                self.closed_hunks.remove(&(file.to_path_buf(), staged, h));
+            }
+            Target::FileHeading => {}
+        }
+        self.rebuild();
+        // Search strictly within `sec` (bounded by the next Section heading).
+        let sec_start = self
+            .rows
+            .iter()
+            .position(|r| r.action == Some(RowAction::Section(sec)))?;
+        let sec_end = (sec_start + 1..self.rows.len())
+            .find(|&i| matches!(self.rows[i].action, Some(RowAction::Section(_))))
+            .unwrap_or(self.rows.len());
+        match target {
+            Target::Line(h) => (sec_start + 1..sec_end)
+                .find(|&i| {
+                    let r = &self.rows[i];
+                    !r.text.starts_with("@@")
+                        && !r.text.starts_with('-')
+                        && matches!(
+                            &r.action,
+                            Some(RowAction::Hunk(p, st, hi, l))
+                                if p == file && *st == staged && *hi == h && *l == target_line
+                        )
+                })
+                .or_else(|| {
+                    (sec_start + 1..sec_end).find(|&i| {
+                        matches!(&self.rows[i].action, Some(RowAction::File(p, _)) if p == file)
+                    })
+                }),
+            Target::HunkHeader(h) => (sec_start + 1..sec_end)
+                .find(|&i| {
+                    let r = &self.rows[i];
+                    r.text.starts_with("@@")
+                        && matches!(
+                            &r.action,
+                            Some(RowAction::Hunk(p, st, hi, _))
+                                if p == file && *st == staged && *hi == h
+                        )
+                })
+                .or_else(|| {
+                    (sec_start + 1..sec_end).find(|&i| {
+                        matches!(&self.rows[i].action, Some(RowAction::File(p, _)) if p == file)
+                    })
+                }),
+            Target::FileHeading => (sec_start + 1..sec_end).find(
+                |&i| matches!(&self.rows[i].action, Some(RowAction::File(p, _)) if p == file),
+            ),
+        }
+    }
     /// magit-status-goto-file-position (FILE's row), else
-    /// magit-status-initial-section: [N] for the Nth section, or section
-    /// names (untracked unstaged staged stashes unpushed unpulled recent).
-    pub fn initial_line(&self, file: Option<&std::path::Path>) -> usize {
-        if let Some(f) = file
-            && options::flag("magit-status-goto-file-position", false)
-            && let Some(i) = self
-                .rows
-                .iter()
-                .position(|r| matches!(&r.action, Some(RowAction::File(p, _)) if p == f))
+    /// magit-status-initial-section: [N] for the Nth section after headers
+    /// (`1` jumps over headers per upstream magit-status.el:102-103; `false`
+    /// stays on line 0), or section names (untracked unstaged staged tracked
+    /// ignored assume-unchanged skip-worktree stashes unpushed unpulled recent).
+    pub fn initial_line(
+        &mut self,
+        file: Option<(&std::path::Path, usize)>,
+        force_goto: bool,
+    ) -> usize {
+        if let Some((f, cur_line)) = file
+            && (force_goto || options::flag("magit-status-goto-file-position", false))
+            && let Some(i) = self.goto_file_position(f, cur_line)
         {
             return i;
         }
-        let headings: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| i == 0 || matches!(self.rows[i].action, Some(RowAction::Section(_))))
+        let sections_rows: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| matches!(self.rows[i].action, Some(RowAction::Section(_))))
             .collect();
         let wanted = match options::value("magit-status-initial-section") {
             Some(toml::Value::Array(a)) => a,
             Some(toml::Value::Boolean(false)) => return 0,
             _ => vec![toml::Value::Integer(1)],
         };
+        let mut target = None;
         for w in wanted {
             let found = match &w {
-                toml::Value::Integer(n) => headings.get((*n).max(1) as usize - 1).copied(),
+                toml::Value::Integer(n) if *n >= 1 => sections_rows.get(*n as usize - 1).copied(),
+                toml::Value::Integer(_) => Some(0),
                 toml::Value::String(name) => {
                     let sections: &[Section] = match name.as_str() {
                         "untracked" => &[Section::Untracked],
                         "unstaged" => &[Section::Unstaged],
                         "staged" => &[Section::Staged],
+                        "tracked" => &[Section::Tracked],
+                        "ignored" => &[Section::Ignored],
+                        "assume-unchanged" => &[Section::AssumeUnchanged],
+                        "skip-worktree" => &[Section::SkipWorktree],
                         "stashes" => &[Section::Stashes],
-                        "unpushed" | "recent" => {
-                            &[Section::UnpushedPush, Section::UnpushedUpstream]
-                        }
+                        "unpushed" => &[Section::UnpushedPush, Section::UnpushedUpstream],
+                        "recent" => &[Section::Recent, Section::UnpushedUpstream],
                         "unpulled" => &[Section::UnpulledPush, Section::UnpulledUpstream],
                         _ => &[],
                     };
@@ -572,10 +774,41 @@ impl View {
                 _ => None,
             };
             if let Some(i) = found {
-                return i;
+                target = Some(i);
+                break;
             }
         }
-        0
+        let Some(i) = target else {
+            return 0;
+        };
+        // magit-section-initial-visibility-alist: `magit-status-initial-section` entry.
+        if let Some(RowAction::Section(sec)) = self.rows.get(i).and_then(|r| r.action.clone())
+            && let Some(toml::Value::Table(t)) =
+                options::value("magit-section-initial-visibility-alist")
+            && let Some(vis) = t
+                .get("magit-status-initial-section")
+                .and_then(|v| v.as_str())
+        {
+            match vis {
+                "show" => {
+                    self.closed.remove(&sec);
+                    self.rebuild();
+                }
+                "hide" => {
+                    self.closed.insert(sec);
+                    self.rebuild();
+                }
+                _ => {}
+            }
+            if let Some(pos) = self
+                .rows
+                .iter()
+                .position(|r| r.action == Some(RowAction::Section(sec)))
+            {
+                return pos;
+            }
+        }
+        i
     }
     pub fn status(repo: Repo, snapshot: Snapshot) -> Self {
         let mut v = Self {
@@ -612,6 +845,8 @@ impl View {
             open_bisect_items: HashSet::new(),
             text_mode: false,
             patch_args: vec![],
+            status_diff_args: Self::default_status_diff_args(),
+            status_log_args: Self::default_status_log_args(),
         };
         v.rebuild();
         v
@@ -744,7 +979,7 @@ impl View {
         let Some(m) = self.margin.clone().filter(|m| m.shown) else {
             return Ok(());
         };
-        let ids: Vec<String> = self
+        let mut id_set: HashSet<String> = self
             .rows
             .iter()
             .filter_map(|r| match &r.action {
@@ -752,13 +987,27 @@ impl View {
                 Some(RowAction::Stash(s)) => Some(s.id.clone()),
                 _ => None,
             })
+            .collect();
+        if self.kind == Kind::Status {
+            for (_, _, commits) in &self.snapshot.extra.logs {
+                for c in commits {
+                    id_set.insert(c.id.clone());
+                }
+            }
+            for c in &self.snapshot.extra.recent_only {
+                id_set.insert(c.id.clone());
+            }
+            for s in &self.snapshot.extra.stashes {
+                id_set.insert(s.id.clone());
+            }
+        }
+        let ids: Vec<String> = id_set
+            .into_iter()
             .filter(|id| {
                 self.stamps
                     .get(id)
                     .is_none_or(|s| m.shortstat && s.stat.is_none())
             })
-            .collect::<HashSet<_>>()
-            .into_iter()
             .collect();
         // magit-refs--maybe-format-margin uses the committer.
         let committer = matches!(self.kind, Kind::Refs(..));
@@ -856,25 +1105,31 @@ impl View {
         if self.kind != Kind::Status {
             return;
         }
-        // magit-status-mode as a terminal shows it: the headers, a blank
-        // line, then each section's heading ("…" when collapsed) and, when
-        // expanded, its body and a blank line.
-        let mut rows: Vec<Row> = self
-            .snapshot
-            .extra
-            .headers
-            .iter()
-            .map(|h| Row {
-                text: h.clone(),
-                action: None,
-            })
-            .collect();
-        rows.push(Row {
-            text: String::new(),
-            action: None,
-        });
+        // magit-status-mode as a terminal shows it: render sections in
+        // `magit-status-sections-hook` order (default matches upstream).
+        let mut rows: Vec<Row> = vec![];
         let closed = &self.closed;
         let indicator = visibility_indicator();
+        let show_counts = options::flag("magit-section-show-child-count", true);
+        let file_filters: Vec<String> = self
+            .status_diff_args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|rest| status::split_filter_paths(&self.repo.root, rest))
+            .collect();
+        let matches_filter = |p: &std::path::Path| -> bool {
+            if file_filters.is_empty() {
+                return true;
+            }
+            let s = p.to_string_lossy();
+            file_filters.iter().any(|f| {
+                let f = f.trim_end_matches('/');
+                f.is_empty()
+                    || f == "."
+                    || s == f
+                    || s.strip_prefix(f).is_some_and(|r| r.starts_with('/'))
+            })
+        };
         let section = |rows: &mut Vec<Row>, section: Section, heading: String, body: Vec<Row>| {
             let shut = closed.contains(&section);
             rows.push(Row {
@@ -889,175 +1144,353 @@ impl View {
                 });
             }
         };
-        // The in-progress sections of magit-status-sections-hook.
-        for (s, heading, lines) in &self.snapshot.extra.sequences {
-            if *s == Section::BisectLog {
-                let mut body = vec![];
-                for (idx, (cmd, details)) in self.snapshot.extra.bisect_log.iter().enumerate() {
-                    let open = self.open_bisect_items.contains(&idx);
-                    let suffix = if !open && !details.is_empty() {
-                        indicator.as_str()
-                    } else {
-                        ""
-                    };
-                    body.push(Row {
-                        text: format!("{}{suffix}", label(std::path::Path::new(cmd))),
-                        action: Some(RowAction::BisectItem(idx)),
-                    });
-                    if open {
-                        for (line, commit) in details {
-                            body.push(Row {
-                                text: label(std::path::Path::new(line)),
-                                action: commit.clone().map(RowAction::Commit),
-                            });
-                        }
-                    }
-                }
-                for (line, commit) in &self.snapshot.extra.bisect_tail {
-                    body.push(Row {
-                        text: label(std::path::Path::new(line)),
-                        action: commit.clone().map(RowAction::Commit),
-                    });
-                }
-                let n = self.snapshot.extra.bisect_log.len();
-                let h = if options::flag("magit-section-show-child-count", true) {
-                    format!("Bisect Log ({n})")
-                } else {
-                    "Bisect Log".into()
-                };
-                section(&mut rows, *s, h, body);
-                continue;
+        let emit_file_list = |rows: &mut Vec<Row>, sec: Section, list: &[PathBuf]| {
+            if list.is_empty() {
+                return;
             }
-            let body = lines
+            let count = list.len();
+            let limit = options::int("magit-status-file-list-limit", 100).max(0) as usize;
+            let mut body: Vec<Row> = list
                 .iter()
-                .map(|(text, commit)| Row {
-                    text: label(std::path::Path::new(text)),
-                    action: commit.clone().map(RowAction::Commit),
+                .take(limit)
+                .map(|p| Row {
+                    text: label(p),
+                    action: Some(RowAction::File(p.clone(), sec)),
                 })
                 .collect();
-            section(&mut rows, *s, heading.clone(), body);
-        }
-        for s in [Section::Untracked, Section::Unstaged, Section::Staged] {
-            // Conflicted paths are "unmerged" in both change sections.
-            let entries: Vec<_> = self
-                .snapshot
-                .entries
-                .iter()
-                .filter(|e| s.contains(e) || e.conflict && s != Section::Untracked)
-                .collect();
-            if entries.is_empty() {
-                continue;
-            }
-            let count = entries.len();
-            // magit-status-file-list-limit for the untracked file list.
-            let limit = if s == Section::Untracked {
-                options::int("magit-status-file-list-limit", 100).max(0) as usize
-            } else {
-                usize::MAX
-            };
-            let mut body = vec![];
-            for e in entries.iter().take(limit) {
-                let name = e.old_path.as_ref().map_or_else(
-                    || label(&e.path),
-                    |old| format!("{} -> {}", label(old), label(&e.path)),
-                );
-                if s == Section::Untracked {
-                    body.push(Row {
-                        text: name,
-                        action: Some(RowAction::File(e.path.clone(), s)),
-                    });
-                    continue;
-                }
-                let staged = s == Section::Staged;
-                let key = (e.path.clone(), staged);
-                let expanded = self.expanded.contains(&key);
-                let xy = e.xy.as_bytes();
-                let word = if e.conflict {
-                    "unmerged"
-                } else {
-                    status_word(xy[usize::from(!staged)])
-                };
-                // A staged conflict has no diff to show.
-                let more = if expanded || e.conflict && staged {
-                    ""
-                } else {
-                    indicator.as_str()
-                };
-                body.push(Row {
-                    text: format!("{word:<11}{name}{more}"),
-                    action: Some(RowAction::File(
-                        e.path.clone(),
-                        if e.conflict { Section::Conflicts } else { s },
-                    )),
-                });
-                if expanded && let Some(d) = self.diffs.get(&key) {
-                    body.extend(file_body(
-                        d,
-                        &e.path,
-                        staged,
-                        &self.closed_hunks,
-                        &indicator,
-                    ));
-                }
-            }
             if count > limit {
                 body.push(Row {
                     text: format!("{} files not listed", count - limit),
                     action: None,
                 });
             }
-            section(&mut rows, s, format!("{} ({count})", s.name()), body);
-        }
-        // magit-insert-stashes and the log sections of magit-status-sections-hook.
-        if !self.snapshot.extra.stashes.is_empty() {
-            let body: Vec<Row> = self
-                .snapshot
-                .extra
-                .stashes
-                .iter()
-                .map(|stash| Row {
-                    text: format!(
-                        "{} {}",
-                        stash.selector,
-                        label(std::path::Path::new(&stash.subject))
-                    ),
-                    action: Some(RowAction::Stash(stash.clone())),
-                })
-                .collect();
-            let n = body.len();
-            let heading = if options::flag("magit-section-show-child-count", true) {
-                format!("Stashes ({n})")
+            let heading = if show_counts {
+                format!("{} ({count})", sec.name())
             } else {
-                "Stashes".into()
+                sec.name().to_owned()
             };
-            section(&mut rows, Section::Stashes, heading, body);
-        }
-        for (s, heading, commits) in &self.snapshot.extra.logs {
-            let body: Vec<Row> = commits
-                .iter()
-                .map(|c| Row {
-                    text: [
-                        &c.id[..c.id.len().min(7)],
-                        &c.refs,
-                        &label(std::path::Path::new(&c.subject)),
-                    ]
+            section(rows, sec, heading, body);
+        };
+        let emit_log =
+            |rows: &mut Vec<Row>, s: Section, heading: &str, commits: &[repo::Commit]| {
+                if commits.is_empty() {
+                    return;
+                }
+                let body: Vec<Row> = commits
                     .iter()
-                    .filter(|p| !p.is_empty())
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                    action: Some(RowAction::Commit(c.id.clone())),
-                })
-                .collect();
-            // magit-section-show-child-count, except for recent commits.
-            let count = if heading == "Recent commits" {
-                String::new()
-            } else if body.len() >= status::LIMIT {
-                format!(" ({}+)", body.len())
-            } else {
-                format!(" ({})", body.len())
+                    .map(|c| Row {
+                        text: [
+                            &c.id[..c.id.len().min(7)],
+                            &c.refs,
+                            &label(std::path::Path::new(&c.subject)),
+                        ]
+                        .iter()
+                        .filter(|p| !p.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                        action: Some(RowAction::Commit(c.id.clone())),
+                    })
+                    .collect();
+                // magit-section-show-child-count, except for recent commits.
+                let count = if heading == "Recent commits" || !show_counts {
+                    String::new()
+                } else if body.len() >= status::LIMIT {
+                    format!(" ({}+)", body.len())
+                } else {
+                    format!(" ({})", body.len())
+                };
+                section(rows, s, format!("{heading}{count}"), body);
             };
-            section(&mut rows, *s, format!("{heading}{count}"), body);
+        let mut emitted_sequence = false;
+        for hook_fn in status::sections_hook() {
+            match hook_fn.as_str() {
+                "magit-insert-status-headers" => {
+                    rows.extend(self.snapshot.extra.headers.iter().map(|h| Row {
+                        text: h.clone(),
+                        action: None,
+                    }));
+                    rows.push(Row {
+                        text: String::new(),
+                        action: None,
+                    });
+                }
+                "magit-insert-merge-log" => {
+                    for (s, heading, lines) in &self.snapshot.extra.sequences {
+                        if *s == Section::Merging {
+                            let body = lines
+                                .iter()
+                                .map(|(text, commit)| Row {
+                                    text: label(std::path::Path::new(text)),
+                                    action: commit.clone().map(RowAction::Commit),
+                                })
+                                .collect();
+                            section(&mut rows, *s, heading.clone(), body);
+                        }
+                    }
+                }
+                "magit-insert-rebase-sequence"
+                | "magit-insert-am-sequence"
+                | "magit-insert-sequencer-sequence" => {
+                    if !emitted_sequence {
+                        emitted_sequence = true;
+                        for (s, heading, lines) in &self.snapshot.extra.sequences {
+                            if *s == Section::Sequence {
+                                let body = lines
+                                    .iter()
+                                    .map(|(text, commit)| Row {
+                                        text: label(std::path::Path::new(text)),
+                                        action: commit.clone().map(RowAction::Commit),
+                                    })
+                                    .collect();
+                                section(&mut rows, *s, heading.clone(), body);
+                            }
+                        }
+                    }
+                }
+                "magit-insert-bisect-output" => {
+                    for (s, heading, lines) in &self.snapshot.extra.sequences {
+                        if *s == Section::BisectOutput {
+                            let body = lines
+                                .iter()
+                                .map(|(text, commit)| Row {
+                                    text: label(std::path::Path::new(text)),
+                                    action: commit.clone().map(RowAction::Commit),
+                                })
+                                .collect();
+                            section(&mut rows, *s, heading.clone(), body);
+                        }
+                    }
+                }
+                "magit-insert-bisect-rest" => {
+                    for (s, heading, lines) in &self.snapshot.extra.sequences {
+                        if *s == Section::BisectRest {
+                            let body = lines
+                                .iter()
+                                .map(|(text, commit)| Row {
+                                    text: label(std::path::Path::new(text)),
+                                    action: commit.clone().map(RowAction::Commit),
+                                })
+                                .collect();
+                            section(&mut rows, *s, heading.clone(), body);
+                        }
+                    }
+                }
+                "magit-insert-bisect-log" => {
+                    for (s, _, _) in &self.snapshot.extra.sequences {
+                        if *s != Section::BisectLog {
+                            continue;
+                        }
+                        let mut body = vec![];
+                        for (idx, (cmd, details)) in
+                            self.snapshot.extra.bisect_log.iter().enumerate()
+                        {
+                            let open = self.open_bisect_items.contains(&idx);
+                            let suffix = if !open && !details.is_empty() {
+                                indicator.as_str()
+                            } else {
+                                ""
+                            };
+                            body.push(Row {
+                                text: format!("{}{suffix}", label(std::path::Path::new(cmd))),
+                                action: Some(RowAction::BisectItem(idx)),
+                            });
+                            if open {
+                                for (line, commit) in details {
+                                    body.push(Row {
+                                        text: label(std::path::Path::new(line)),
+                                        action: commit.clone().map(RowAction::Commit),
+                                    });
+                                }
+                            }
+                        }
+                        for (line, commit) in &self.snapshot.extra.bisect_tail {
+                            body.push(Row {
+                                text: label(std::path::Path::new(line)),
+                                action: commit.clone().map(RowAction::Commit),
+                            });
+                        }
+                        let n = self.snapshot.extra.bisect_log.len();
+                        let h = if show_counts {
+                            format!("Bisect Log ({n})")
+                        } else {
+                            "Bisect Log".into()
+                        };
+                        section(&mut rows, *s, h, body);
+                    }
+                }
+                "magit-insert-untracked-files"
+                | "magit-insert-unstaged-changes"
+                | "magit-insert-staged-changes" => {
+                    let s = match hook_fn.as_str() {
+                        "magit-insert-untracked-files" => Section::Untracked,
+                        "magit-insert-unstaged-changes" => Section::Unstaged,
+                        _ => Section::Staged,
+                    };
+                    // Conflicted paths are "unmerged" in both change sections.
+                    let entries: Vec<_> = self
+                        .snapshot
+                        .entries
+                        .iter()
+                        .filter(|e| {
+                            (s.contains(e) || e.conflict && s != Section::Untracked)
+                                && matches_filter(&e.path)
+                        })
+                        .collect();
+                    if entries.is_empty() {
+                        continue;
+                    }
+                    let count = entries.len();
+                    let limit = if s == Section::Untracked {
+                        options::int("magit-status-file-list-limit", 100).max(0) as usize
+                    } else {
+                        usize::MAX
+                    };
+                    let mut body = vec![];
+                    for e in entries.iter().take(limit) {
+                        let name = e.old_path.as_ref().map_or_else(
+                            || label(&e.path),
+                            |old| format!("{} -> {}", label(old), label(&e.path)),
+                        );
+                        if s == Section::Untracked {
+                            body.push(Row {
+                                text: name,
+                                action: Some(RowAction::File(e.path.clone(), s)),
+                            });
+                            continue;
+                        }
+                        let staged = s == Section::Staged;
+                        let key = (e.path.clone(), staged);
+                        let expanded = self.expanded.contains(&key);
+                        let xy = e.xy.as_bytes();
+                        let word = if e.conflict {
+                            "unmerged"
+                        } else {
+                            status_word(xy[usize::from(!staged)])
+                        };
+                        // A staged conflict has no diff to show.
+                        let more = if expanded || e.conflict && staged {
+                            ""
+                        } else {
+                            indicator.as_str()
+                        };
+                        body.push(Row {
+                            text: format!("{word:<11}{name}{more}"),
+                            action: Some(RowAction::File(
+                                e.path.clone(),
+                                if e.conflict { Section::Conflicts } else { s },
+                            )),
+                        });
+                        if expanded && let Some(d) = self.diffs.get(&key) {
+                            body.extend(file_body(
+                                d,
+                                &e.path,
+                                staged,
+                                &self.closed_hunks,
+                                &indicator,
+                            ));
+                        }
+                    }
+                    if count > limit {
+                        body.push(Row {
+                            text: format!("{} files not listed", count - limit),
+                            action: None,
+                        });
+                    }
+                    let heading = if show_counts {
+                        format!("{} ({count})", s.name())
+                    } else {
+                        s.name().to_owned()
+                    };
+                    section(&mut rows, s, heading, body);
+                }
+                "magit-insert-tracked-files" => {
+                    emit_file_list(&mut rows, Section::Tracked, &self.snapshot.extra.tracked);
+                }
+                "magit-insert-ignored-files" => {
+                    emit_file_list(&mut rows, Section::Ignored, &self.snapshot.extra.ignored);
+                }
+                "magit-insert-assume-unchanged-files" => {
+                    emit_file_list(
+                        &mut rows,
+                        Section::AssumeUnchanged,
+                        &self.snapshot.extra.assume_unchanged,
+                    );
+                }
+                "magit-insert-skip-worktree-files" => {
+                    emit_file_list(
+                        &mut rows,
+                        Section::SkipWorktree,
+                        &self.snapshot.extra.skip_worktree,
+                    );
+                }
+                "magit-insert-stashes" => {
+                    if !self.snapshot.extra.stashes.is_empty() {
+                        let body: Vec<Row> = self
+                            .snapshot
+                            .extra
+                            .stashes
+                            .iter()
+                            .map(|stash| Row {
+                                text: format!(
+                                    "{} {}",
+                                    stash.selector,
+                                    label(std::path::Path::new(&stash.subject))
+                                ),
+                                action: Some(RowAction::Stash(stash.clone())),
+                            })
+                            .collect();
+                        let n = body.len();
+                        let heading = if show_counts {
+                            format!("Stashes ({n})")
+                        } else {
+                            "Stashes".into()
+                        };
+                        section(&mut rows, Section::Stashes, heading, body);
+                    }
+                }
+                "magit-insert-unpushed-to-pushremote" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpushedPush {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                "magit-insert-unpushed-to-upstream-or-recent"
+                | "magit-insert-unpushed-to-upstream" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpushedUpstream
+                            && (hook_fn == "magit-insert-unpushed-to-upstream-or-recent"
+                                || heading != "Recent commits")
+                        {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                "magit-insert-recent-commits" => {
+                    emit_log(
+                        &mut rows,
+                        Section::Recent,
+                        "Recent commits",
+                        &self.snapshot.extra.recent_only,
+                    );
+                }
+                "magit-insert-unpulled-from-pushremote" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpulledPush {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                "magit-insert-unpulled-from-upstream" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpulledUpstream {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         self.rows = rows;
     }
@@ -2794,6 +3227,23 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
                     set_menu_arguments(ed, 'd', &args);
                 }
             }
+            Some(Kind::Status) if menu == 'D' => {
+                if let Some(v) = ed.magit.as_ref() {
+                    let args: Vec<String> = v
+                        .status_diff_args
+                        .iter()
+                        .filter(|a| *a != "--cached")
+                        .cloned()
+                        .collect();
+                    set_menu_arguments(ed, 'd', &args);
+                }
+            }
+            Some(Kind::Status) if menu == 'R' => {
+                if let Some(v) = ed.magit.as_ref() {
+                    let args = v.status_log_args.clone();
+                    set_menu_arguments(ed, 'l', &args);
+                }
+            }
             _ => {}
         }
     }
@@ -3121,7 +3571,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
             ("i", "Transient commands", "Ignore", Menu('g')),
             ("I", "Transient commands", "Init", Init),
             ("j", "Transient commands", "Jump to section", Menu('h')),
-            ("J", "Transient commands", "Display buffer", Status),
+            ("J", "Transient commands", "Display buffer", StatusQuick),
             ("l", "Transient commands", "Log", Menu('l')),
             ("L", "Transient commands", "Log (change)", Menu('R')),
             ("m", "Transient commands", "Merge", Menu('M')),

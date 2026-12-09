@@ -903,27 +903,27 @@ magit-stash.el,,command,transient:magit-stash-push:--no-keep-index,done,-K in ma
 magit-stash.el,,command,transient:magit-stash:--all,done,-a in magit-stash menu (mutually exclusive with -u),runtime
 magit-stash.el,,command,transient:magit-stash:--include-untracked,done,-u in magit-stash menu (mutually exclusive with -a),runtime
 magit-status.el,40,option,magit-status-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-magit-status.el,45,option,magit-status-headers-hook,partial,default hook order except error/diff-filter headers; not configurable,explicit
-magit-status.el,69,option,magit-status-sections-hook,partial,"upstream's default sections in order: headers, merge log, rebase/am/sequencer sequences, bisect output/rest/log, files, stashes, log sections (a Lisp list cannot be customized)",explicit
-magit-status.el,91,option,magit-status-initial-section,partial,[N] or section names,explicit
-magit-status.el,118,option,magit-status-goto-file-position,partial,status from a file buffer starts on that file's row (not its hunk line),explicit
-magit-status.el,137,option,magit-status-show-hashes-in-headers,partial,default nil behavior; not configurable,explicit
-magit-status.el,147,option,magit-status-show-untracked-files,partial,"true / ""all"" / false",explicit
-magit-status.el,184,option,magit-status-file-list-limit,partial,"untracked files listed, then ""N files not listed""",explicit
-magit-status.el,192,option,magit-status-margin,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-status.el,222,option,magit-status-use-buffer-arguments,partial,selected behavior for status refreshes,explicit
-magit-status.el,252,command,magit-init,partial,"Space m i; directory prompt (default current, ~ expansion), nested/reinitialize y-or-n confirmation, status after init; directory completion missing",explicit
-magit-status.el,280,command,magit-status,partial,"Space m s; headers (Head/Merge|Rebase/Push/Tags), file sections, stashes, unpushed/recent and unpulled log sections, jumpers; sequence/bisect sections and options missing",explicit
-magit-status.el,350,command,magit-status-here,partial,:Magit magit-status-here (status; point not moved to the file),explicit
-magit-status.el,363,command,magit-status-quick,partial,":Magit magit-status-quick (status, reusing the buffer)",explicit
-magit-status.el,397,command,magit-parent-status,partial,":Magit magit-parent-status: superproject, else the enclosing repository",explicit
-magit-status.el,425,command,magit-status-jump,partial,Space m j in status: z t n i u s fu fp pu pp a w (no Imenu),explicit
-magit-status.el,,command,magit,partial,:Magit magit (status),runtime
-magit-status.el,,command,magit-jump-to-assume-unchanged,partial,j a: no such section,runtime
-magit-status.el,,command,magit-jump-to-ignored,partial,j i: no ignored-files section,runtime
-magit-status.el,,command,magit-jump-to-skip-worktree,partial,j w: no such section,runtime
-magit-status.el,,command,magit-jump-to-tracked,partial,j t / :Magit: Fred's status has no tracked-files section (upstream's is optional too),runtime
-magit-status.el,,command,magit-jump-to-untracked,partial,gn in status,runtime
+magit-status.el,45,option,magit-status-headers-hook,done,"[magit] TOML list of upstream header inserters in order: error, diff-filter, head-branch, upstream-branch, push-branch, tags, user, repo, remote",explicit
+magit-status.el,69,option,magit-status-sections-hook,done,"[magit] TOML list of upstream section inserters in order: headers, merge-log, rebase/am/sequencer, bisect output/rest/log, untracked/unstaged/staged/tracked/ignored/assume-unchanged/skip-worktree, stashes, unpushed/unpulled logs, recent commits",explicit
+magit-status.el,91,option,magit-status-initial-section,done,"[N] (1-based section index jumping past headers), section name(s), or false (stay on row 0); honors magit-status-initial-section entry in magit-section-initial-visibility-alist",explicit
+magit-status.el,118,option,magit-status-goto-file-position,done,"status from a file buffer jumps to the corresponding unstaged/staged diff hunk line (+ over context, past-last-hunk, or file heading) bounded to that file's section",explicit
+magit-status.el,137,option,magit-status-show-hashes-in-headers,done,"[magit] boolean; inserts abbreviated commit hashes in Head:, Merge:/Rebase:, and Push: status headers",explicit
+magit-status.el,147,option,magit-status-show-untracked-files,done,"true / ""all"" / false; overridden by repo-local git config status.showUntrackedFiles (no/off/false/0, yes/on/true/1/normal, all)",explicit
+magit-status.el,184,option,magit-status-file-list-limit,done,"caps untracked/tracked/ignored/assume-unchanged/skip-worktree listings with ""N files not listed""",explicit
+magit-status.el,192,option,magit-status-margin,done,"[magit] TOML configuration; loads commit/stash author-and-age margin stamps on open including collapsed status log/stash sections",explicit
+magit-status.el,222,option,magit-status-use-buffer-arguments,done,"always / selected / current / never for status diff (D) and log (R/L) arguments, stripping --cached and preserving -- <file> filters across status refreshes",explicit
+magit-status.el,252,command,magit-init,done,"Space m i; directory prompt with Tab/BackTab completion (~, relative/absolute, symlinked dirs), nested/reinitialize y-or-n confirmation, opens full status via View::new_status",explicit
+magit-status.el,280,command,magit-status,done,"Space m s; configurable headers/sections hooks, error and diff-filter headers (including -- <file> and diff.ignoreSubmodules), status diff/log args (D/R/L) with -U0 hunk apply, jumpers, margin stamps, sequence/bisect sections",explicit
+magit-status.el,350,command,magit-status-here,done,":Magit magit-status-here; saves modified repo buffers per magit-save-repository-buffers and jumps to the current file and line in status",explicit
+magit-status.el,363,command,magit-status-quick,done,":Magit magit-status-quick / dispatch J; displays existing status buffer without refreshing while preserving dirty state",explicit
+magit-status.el,397,command,magit-parent-status,done,":Magit magit-parent-status; opens or reuses status for superproject or enclosing repository",explicit
+magit-status.el,425,command,magit-status-jump,done,"Space m j / j in status: jumps to z stashes, t tracked, n untracked, i ignored, u unstaged, s staged, fu/fp unpushed, pu/pp unpulled, a assume-unchanged, w skip-worktree",explicit
+magit-status.el,,command,magit,done,:Magit magit (alias of magit-status),runtime
+magit-status.el,,command,magit-jump-to-assume-unchanged,done,"j a / :Magit magit-jump-to-assume-unchanged; jumps to Assume unchanged files section when enabled in magit-status-sections-hook",runtime
+magit-status.el,,command,magit-jump-to-ignored,done,"j i / :Magit magit-jump-to-ignored; jumps to Ignored files section when enabled in magit-status-sections-hook (with x discard support)",runtime
+magit-status.el,,command,magit-jump-to-skip-worktree,done,"j w / :Magit magit-jump-to-skip-worktree; jumps to Skip-worktree files section when enabled in magit-status-sections-hook",runtime
+magit-status.el,,command,magit-jump-to-tracked,done,"j t / :Magit magit-jump-to-tracked; jumps to Tracked files section when enabled in magit-status-sections-hook",runtime
+magit-status.el,,command,magit-jump-to-untracked,done,"j n / gn / :Magit magit-jump-to-untracked; jumps to Untracked files section",runtime
 magit-submodule.el,35,option,magit-module-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
 magit-submodule.el,50,option,magit-module-sections-nested,n/a,"only for magit-insert-modules, which is not in the default status sections hook (a Lisp list Fred does not customize)",explicit
 magit-submodule.el,60,option,magit-submodule-list-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit

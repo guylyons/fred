@@ -2,7 +2,7 @@
 use super::Section;
 use super::repo::{Commit, Repo, label};
 use super::workflows::Stash;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A row with display text and optional commit hash to visit.
 pub type BisectRow = (String, Option<String>);
@@ -24,6 +24,51 @@ pub struct Extra {
     pub bisect_log: Vec<BisectItem>,
     /// Trailing bisect log commits (e.g. "# first bad commit: [HASH]").
     pub bisect_tail: Vec<BisectRow>,
+    /// Optional status file sections when enabled in `magit-status-sections-hook`.
+    pub tracked: Vec<PathBuf>,
+    pub ignored: Vec<PathBuf>,
+    pub assume_unchanged: Vec<PathBuf>,
+    pub skip_worktree: Vec<PathBuf>,
+    /// Dedicated recent commits when `magit-insert-recent-commits` is in the hook.
+    pub recent_only: Vec<Commit>,
+}
+
+/// Default `magit-status-headers-hook` (magit-status.el:45-51).
+pub const DEFAULT_HEADERS_HOOK: &[&str] = &[
+    "magit-insert-error-header",
+    "magit-insert-diff-filter-header",
+    "magit-insert-head-branch-header",
+    "magit-insert-upstream-branch-header",
+    "magit-insert-push-branch-header",
+    "magit-insert-tags-header",
+];
+
+/// Default `magit-status-sections-hook` (magit-status.el:69-85).
+pub const DEFAULT_SECTIONS_HOOK: &[&str] = &[
+    "magit-insert-status-headers",
+    "magit-insert-merge-log",
+    "magit-insert-rebase-sequence",
+    "magit-insert-am-sequence",
+    "magit-insert-sequencer-sequence",
+    "magit-insert-bisect-output",
+    "magit-insert-bisect-rest",
+    "magit-insert-bisect-log",
+    "magit-insert-untracked-files",
+    "magit-insert-unstaged-changes",
+    "magit-insert-staged-changes",
+    "magit-insert-stashes",
+    "magit-insert-unpushed-to-pushremote",
+    "magit-insert-unpushed-to-upstream-or-recent",
+    "magit-insert-unpulled-from-pushremote",
+    "magit-insert-unpulled-from-upstream",
+];
+
+pub fn headers_hook() -> Vec<String> {
+    super::options::strings("magit-status-headers-hook", DEFAULT_HEADERS_HOOK)
+}
+
+pub fn sections_hook() -> Vec<String> {
+    super::options::strings("magit-status-sections-hook", DEFAULT_SECTIONS_HOOK)
 }
 
 /// magit-log-section-commit-count.
@@ -414,14 +459,77 @@ impl Repo {
     }
     /// Commits of a range for a status section (`git log RANGE`).
     pub fn log_range(&self, range: &str, limit: Option<usize>) -> Vec<Commit> {
-        let limit = limit.map(|n| format!("-{n}"));
-        let mut args = vec![
-            "log",
-            "--format=%H%x00%s%x00%an%x00%ad%x00%D%x00",
-            "--date=short",
+        self.log_range_with_args(range, limit, &[])
+    }
+    /// Commits of a range with `magit-buffer-log-args` (magit-log.el:2052-2085).
+    pub fn log_range_with_args(
+        &self,
+        range: &str,
+        default_limit: Option<usize>,
+        log_args: &[String],
+    ) -> Vec<Commit> {
+        self.log_range_inner(range, default_limit, false, log_args)
+    }
+    fn log_range_inner(
+        &self,
+        range: &str,
+        limit: Option<usize>,
+        force_limit: bool,
+        log_args: &[String],
+    ) -> Vec<Commit> {
+        let mut owned: Vec<String> = vec![
+            "log".into(),
+            "--format=%H%x00%s%x00%an%x00%ad%x00%D%x00".into(),
+            "--date=short".into(),
         ];
-        args.extend(limit.as_deref());
-        args.extend(["--end-of-options", range, "--"]);
+        let mut has_n = false;
+        let mut files: Vec<String> = vec![];
+        for arg in log_args {
+            if let Some(rest) = arg.strip_prefix("-- ") {
+                files.extend(split_filter_paths(&self.root, rest));
+                continue;
+            }
+            if arg.starts_with("-n") || arg.starts_with("--max-count=") {
+                if !force_limit {
+                    has_n = true;
+                    owned.push(arg.clone());
+                }
+                continue;
+            }
+            if matches!(
+                arg.as_str(),
+                "--graph"
+                    | "--stat"
+                    | "-p"
+                    | "--patch"
+                    | "--decorate"
+                    | "--color"
+                    | "++header"
+                    | "++order=topo"
+            ) {
+                if arg == "++order=topo" {
+                    owned.push("--topo-order".into());
+                }
+                continue;
+            }
+            if let Some(order) = arg.strip_prefix("++order=") {
+                owned.push(format!("--{order}-order"));
+                continue;
+            }
+            if !arg.starts_with("++") {
+                owned.push(arg.clone());
+            }
+        }
+        if !has_n && let Some(n) = limit {
+            owned.push(format!("-{n}"));
+        }
+        owned.push("--end-of-options".into());
+        owned.push(range.to_owned());
+        owned.push("--".into());
+        for f in files {
+            owned.push(format!(":(literal){f}"));
+        }
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
         let Ok(bytes) = self.read(&args) else {
             return vec![];
         };
@@ -440,151 +548,317 @@ impl Repo {
             .collect()
     }
 
-    /// magit-status-headers-hook: head, upstream, push and tags.
-    fn status_headers(&self, branch: Option<&str>) -> Vec<String> {
-        let mut out = vec![];
-        let born = self.verify("HEAD");
-        out.push(match (branch, born) {
-            (Some(b), true) => header(
-                "Head:",
-                &format!(
-                    "{} {}",
-                    label(Path::new(b)),
-                    self.summary("HEAD").unwrap_or_default()
-                ),
-            ),
-            // magit-insert-error-header... and the unborn branch's line.
-            (Some(_), false) => "In the beginning there was darkness".into(),
-            (None, _) => {
-                let hash = self.short_ref("HEAD").and_then(|_| {
-                    self.read(&["rev-parse", "--short", "HEAD"])
-                        .ok()
-                        .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
-                });
-                header(
-                    "Head:",
-                    &format!(
-                        "{} {}",
-                        hash.unwrap_or_default(),
-                        self.summary("HEAD").unwrap_or_default()
-                    ),
-                )
-            }
-        });
-        let Some(branch) = branch else {
-            return out;
+    fn short_hash(&self, rev: &str) -> Option<String> {
+        self.read(&[
+            "rev-parse",
+            "--short",
+            "--verify",
+            "-q",
+            "--end-of-options",
+            rev,
+        ])
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+        .filter(|s| !s.is_empty())
+    }
+
+    fn ls_files(&self, extra_args: &[&str], filters: &[&str]) -> Vec<Vec<u8>> {
+        let mut argv: Vec<String> = vec!["ls-files".into(), "-z".into()];
+        argv.extend(extra_args.iter().map(|s| (*s).to_owned()));
+        argv.push("--".into());
+        for f in filters {
+            argv.push(format!(":(literal){f}"));
+        }
+        let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let Ok(out) = self.read(&refs) else {
+            return vec![];
         };
-        // magit-insert-upstream-branch-header.
-        let remote = self.config(&format!("branch.{branch}.remote"));
-        let merge = self.config(&format!("branch.{branch}.merge"));
-        if remote.is_some() || merge.is_some() {
-            // Upstream's pcase: only "true"/"false" decide; anything else falls back to
-            // pull.rebase read as a boolean (magit-get-boolean).
-            let rebase = match self.config(&format!("branch.{branch}.rebase")).as_deref() {
-                Some("true") => true,
-                Some("false") => false,
-                _ => self
-                    .read(&["config", "--bool", "--get", "pull.rebase"])
-                    .is_ok_and(|o| o.starts_with(b"true")),
-            };
-            let keyword = if rebase { "Rebase:" } else { "Merge:" };
-            let remotes = self.remotes().unwrap_or_default();
-            let upstream = self
-                .verify(&format!("{branch}@{{upstream}}"))
-                .then(|| self.short_ref(&format!("{branch}@{{upstream}}")))
-                .flatten();
-            // magit--unnamed-upstream-p and magit--valid-upstream-p; config values are
-            // labelled so an embedded newline cannot split the row.
-            let unnamed = |r: &str| {
-                r.starts_with('/')
-                    || r.starts_with("./")
-                    || r.starts_with("../")
-                    || r.contains([':', '@'])
-            };
-            let text = match (&upstream, &remote, &merge) {
-                (Some(u), _, _) => format!(
-                    "{} {}",
-                    label(Path::new(u)),
-                    self.summary(u).unwrap_or_default()
-                ),
-                (None, Some(r), Some(m)) if unnamed(r) && m.starts_with("refs/") => {
-                    format!("{} from {}", label(Path::new(m)), label(Path::new(r)))
-                }
-                (None, Some(r), Some(m))
-                    if (r == "." || remotes.contains(r)) && m.starts_with("refs/") =>
-                {
-                    if r == "." {
-                        format!("{} does not exist", label(Path::new(m)))
-                    } else {
-                        format!(
-                            "{} does not exist on {}",
-                            label(Path::new(m)),
-                            label(Path::new(r))
-                        )
+        out.split(|b| *b == 0)
+            .filter(|rec| !rec.is_empty())
+            .map(|rec| rec.to_vec())
+            .collect()
+    }
+
+    /// magit-status-headers-hook: configurable header list, honoring
+    /// `magit-status-show-hashes-in-headers`, `magit-this-error`, and diff filters.
+    fn status_headers(
+        &self,
+        branch: Option<&str>,
+        diff_args: &[String],
+        last_error: Option<&str>,
+    ) -> Vec<String> {
+        let born = self.verify("HEAD");
+        if !born {
+            return vec!["In the beginning there was darkness".into()];
+        }
+        let show_hash = super::options::flag("magit-status-show-hashes-in-headers", false);
+        let mut out = vec![];
+        for func in headers_hook() {
+            match func.as_str() {
+                "magit-insert-error-header" => {
+                    if let Some(err) = last_error.filter(|e| !e.is_empty()) {
+                        let hint = if super::options::flag("magit-show-process-buffer-hint", true) {
+                            "  [Type ` for details]"
+                        } else {
+                            ""
+                        };
+                        out.push(header(
+                            "GitError!",
+                            &format!("{}{hint}", label(Path::new(err))),
+                        ));
                     }
                 }
-                _ => "invalid upstream configuration".into(),
-            };
-            out.push(header(keyword, &text));
-        }
-        // magit-insert-push-branch-header.
-        let push = self
-            .config(&format!("branch.{branch}.pushRemote"))
-            .or_else(|| self.config("remote.pushDefault"));
-        if let Some(remote) = push {
-            let target = format!("{remote}/{branch}");
-            let text = if self.verify(&format!("refs/remotes/{target}")) {
-                format!(
-                    "{} {}",
-                    label(Path::new(&target)),
-                    self.summary(&format!("refs/remotes/{target}"))
-                        .unwrap_or_default()
-                )
-            } else if self.remotes().unwrap_or_default().contains(&remote) {
-                format!("{} does not exist", label(Path::new(&target)))
-            } else {
-                format!("{} remote does not exist", label(Path::new(&remote)))
-            };
-            out.push(header("Push:", &text));
-        }
-        // magit-insert-tags-header.
-        if born {
-            let this = self
-                .read(&["describe", "--long", "--tags", "HEAD"])
-                .ok()
-                .and_then(|o| {
-                    let s = String::from_utf8_lossy(&o).trim().to_owned();
-                    let (rest, _hash) = s.rsplit_once('-')?;
-                    let (tag, count) = rest.rsplit_once('-')?;
-                    Some((tag.to_owned(), count.parse::<usize>().unwrap_or(0)))
-                });
-            let next = self
-                .read(&["describe", "--contains", "HEAD"])
-                .ok()
-                .and_then(|o| {
-                    let s = String::from_utf8_lossy(&o).trim().to_owned();
-                    let tag = s.split(['~', '^']).next()?.to_owned();
-                    if this.as_ref().is_some_and(|(t, _)| *t == tag) {
-                        return None;
+                "magit-insert-diff-filter-header" => {
+                    let files: Vec<String> = diff_args
+                        .iter()
+                        .filter_map(|a| a.strip_prefix("-- "))
+                        .flat_map(|rest| split_filter_paths(&self.root, rest))
+                        .collect();
+                    let ignore_modules = diff_args
+                        .iter()
+                        .find_map(|a| {
+                            if a == "--ignore-submodules" {
+                                Some("--ignore-submodules".to_owned())
+                            } else {
+                                a.strip_prefix("--ignore-submodules=")
+                                    .filter(|v| *v != "none")
+                                    .map(|v| format!("--ignore-submodules={v}"))
+                            }
+                        })
+                        .or_else(|| {
+                            // Upstream magit-ignore-submodules-p: fall back to
+                            // diff.ignoreSubmodules even when --ignore-submodules=none is default.
+                            self.config("diff.ignoreSubmodules")
+                                .filter(|v| !v.is_empty() && v != "none")
+                                .map(|v| format!("diff.ignoreSubmodules={v}"))
+                        });
+                    if ignore_modules.is_some() || !files.is_empty() {
+                        let mut parts = String::new();
+                        if let Some(im) = &ignore_modules {
+                            parts.push_str(im);
+                            if !files.is_empty() {
+                                parts.push_str(" -- ");
+                            }
+                        }
+                        if !files.is_empty() {
+                            parts.push_str(&files.join(" "));
+                        }
+                        out.push(header(
+                            "Filter!",
+                            &format!("{parts} [D to change, H for help]"),
+                        ));
                     }
-                    let count = self
-                        .read(&["rev-list", "--count", &format!("HEAD..{tag}"), "--"])
+                }
+                "magit-insert-head-branch-header" => {
+                    let line = match branch {
+                        Some(b) => {
+                            let h = show_hash
+                                .then(|| self.short_hash("HEAD"))
+                                .flatten()
+                                .map(|h| format!("{h} "))
+                                .unwrap_or_default();
+                            header(
+                                "Head:",
+                                &format!(
+                                    "{h}{} {}",
+                                    label(Path::new(b)),
+                                    self.summary("HEAD").unwrap_or_default()
+                                ),
+                            )
+                        }
+                        None => {
+                            let hash = self.short_hash("HEAD").unwrap_or_default();
+                            header(
+                                "Head:",
+                                &format!("{hash} {}", self.summary("HEAD").unwrap_or_default()),
+                            )
+                        }
+                    };
+                    out.push(line);
+                }
+                "magit-insert-upstream-branch-header" => {
+                    let Some(branch) = branch else { continue };
+                    let remote = self.config(&format!("branch.{branch}.remote"));
+                    let merge = self.config(&format!("branch.{branch}.merge"));
+                    if remote.is_some() || merge.is_some() {
+                        let rebase =
+                            match self.config(&format!("branch.{branch}.rebase")).as_deref() {
+                                Some("true") => true,
+                                Some("false") => false,
+                                _ => self
+                                    .read(&["config", "--bool", "--get", "pull.rebase"])
+                                    .is_ok_and(|o| o.starts_with(b"true")),
+                            };
+                        let keyword = if rebase { "Rebase:" } else { "Merge:" };
+                        let remotes = self.remotes().unwrap_or_default();
+                        let upstream = self
+                            .verify(&format!("{branch}@{{upstream}}"))
+                            .then(|| self.short_ref(&format!("{branch}@{{upstream}}")))
+                            .flatten();
+                        let unnamed = |r: &str| {
+                            r.starts_with('/')
+                                || r.starts_with("./")
+                                || r.starts_with("../")
+                                || r.contains([':', '@'])
+                        };
+                        let text = match (&upstream, &remote, &merge) {
+                            (Some(u), _, _) => {
+                                let h = show_hash
+                                    .then(|| self.short_hash(u))
+                                    .flatten()
+                                    .map(|h| format!("{h} "))
+                                    .unwrap_or_default();
+                                format!(
+                                    "{h}{} {}",
+                                    label(Path::new(u)),
+                                    self.summary(u).unwrap_or_default()
+                                )
+                            }
+                            (None, Some(r), Some(m)) if unnamed(r) && m.starts_with("refs/") => {
+                                format!("{} from {}", label(Path::new(m)), label(Path::new(r)))
+                            }
+                            (None, Some(r), Some(m))
+                                if (r == "." || remotes.contains(r)) && m.starts_with("refs/") =>
+                            {
+                                if r == "." {
+                                    format!("{} does not exist", label(Path::new(m)))
+                                } else {
+                                    format!(
+                                        "{} does not exist on {}",
+                                        label(Path::new(m)),
+                                        label(Path::new(r))
+                                    )
+                                }
+                            }
+                            _ => "invalid upstream configuration".into(),
+                        };
+                        out.push(header(keyword, &text));
+                    }
+                }
+                "magit-insert-push-branch-header" => {
+                    let Some(branch) = branch else { continue };
+                    let push = self
+                        .config(&format!("branch.{branch}.pushRemote"))
+                        .or_else(|| self.config("remote.pushDefault"));
+                    if let Some(remote) = push {
+                        let target = format!("{remote}/{branch}");
+                        let full_ref = format!("refs/remotes/{target}");
+                        let text = if self.verify(&full_ref) {
+                            let h = show_hash
+                                .then(|| self.short_hash(&full_ref))
+                                .flatten()
+                                .map(|h| format!("{h} "))
+                                .unwrap_or_default();
+                            format!(
+                                "{h}{} {}",
+                                label(Path::new(&target)),
+                                self.summary(&full_ref).unwrap_or_default()
+                            )
+                        } else if self.remotes().unwrap_or_default().contains(&remote) {
+                            format!("{} does not exist", label(Path::new(&target)))
+                        } else {
+                            format!("{} remote does not exist", label(Path::new(&remote)))
+                        };
+                        out.push(header("Push:", &text));
+                    }
+                }
+                "magit-insert-tags-header" => {
+                    let this = self
+                        .read(&["describe", "--long", "--tags", "HEAD"])
                         .ok()
-                        .and_then(|o| String::from_utf8_lossy(&o).trim().parse().ok())
-                        .unwrap_or(0usize);
-                    Some((tag, count))
-                });
-            let fmt = |(t, n): &(String, usize)| {
-                if *n > 0 {
-                    format!("{} ({n})", label(Path::new(t)))
-                } else {
-                    label(Path::new(t))
+                        .and_then(|o| {
+                            let s = String::from_utf8_lossy(&o).trim().to_owned();
+                            let (rest, _hash) = s.rsplit_once('-')?;
+                            let (tag, count) = rest.rsplit_once('-')?;
+                            Some((tag.to_owned(), count.parse::<usize>().unwrap_or(0)))
+                        });
+                    let next = self
+                        .read(&["describe", "--contains", "HEAD"])
+                        .ok()
+                        .and_then(|o| {
+                            let s = String::from_utf8_lossy(&o).trim().to_owned();
+                            let tag = s.split(['~', '^']).next()?.to_owned();
+                            if this.as_ref().is_some_and(|(t, _)| *t == tag) {
+                                return None;
+                            }
+                            let count = self
+                                .read(&["rev-list", "--count", &format!("HEAD..{tag}"), "--"])
+                                .ok()
+                                .and_then(|o| String::from_utf8_lossy(&o).trim().parse().ok())
+                                .unwrap_or(0usize);
+                            Some((tag, count))
+                        });
+                    let fmt = |(t, n): &(String, usize)| {
+                        if *n > 0 {
+                            format!("{} ({n})", label(Path::new(t)))
+                        } else {
+                            label(Path::new(t))
+                        }
+                    };
+                    match (&this, &next) {
+                        (Some(a), Some(b)) => {
+                            out.push(header("Tags:", &format!("{}, {}", fmt(a), fmt(b))))
+                        }
+                        (Some(a), None) | (None, Some(a)) => out.push(header("Tag:", &fmt(a))),
+                        (None, None) => (),
+                    }
                 }
-            };
-            match (&this, &next) {
-                (Some(a), Some(b)) => out.push(header("Tags:", &format!("{}, {}", fmt(a), fmt(b)))),
-                (Some(a), None) | (None, Some(a)) => out.push(header("Tag:", &fmt(a))),
-                (None, None) => (),
+                "magit-insert-user-header" => {
+                    if let (Some(name), Some(email)) =
+                        (self.config("user.name"), self.config("user.email"))
+                    {
+                        out.push(header(
+                            "User:",
+                            &format!("{} <{}>", label(Path::new(&name)), label(Path::new(&email))),
+                        ));
+                    }
+                }
+                "magit-insert-repo-header" => {
+                    let display = std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .and_then(|home| {
+                            let canon = home.canonicalize().unwrap_or_else(|_| home.clone());
+                            self.root
+                                .strip_prefix(&canon)
+                                .or_else(|_| self.root.strip_prefix(&home))
+                                .ok()
+                                .map(|rel| format!("~/{}", rel.display()))
+                        })
+                        .unwrap_or_else(|| self.root.display().to_string());
+                    out.push(header("Repo:", &label(Path::new(&display))));
+                }
+                "magit-insert-remote-header" => {
+                    // Upstream magit-get-some-remote: branch remote (excluding "."),
+                    // else magit.primaryRemote, else "upstream", else "origin",
+                    // else first remote alphabetically.
+                    let remote = branch
+                        .and_then(|b| self.config(&format!("branch.{b}.remote")))
+                        .filter(|r| r != ".")
+                        .or_else(|| {
+                            let mut remotes = self.remotes().unwrap_or_default();
+                            remotes.sort();
+                            if let Some(primary) = self.config("magit.primaryRemote")
+                                && remotes.iter().any(|r| r == &primary)
+                            {
+                                return Some(primary);
+                            }
+                            for preferred in ["upstream", "origin"] {
+                                if remotes.iter().any(|r| r == preferred) {
+                                    return Some(preferred.to_owned());
+                                }
+                            }
+                            remotes.into_iter().next()
+                        });
+                    if let Some(name) = remote
+                        && let Some(url) = self.config(&format!("remote.{name}.url"))
+                    {
+                        out.push(header(
+                            "Remote:",
+                            &format!("{} {}", label(Path::new(&name)), label(Path::new(&url))),
+                        ));
+                    }
+                }
+                _ => {}
             }
         }
         out
@@ -592,6 +866,27 @@ impl Repo {
 
     /// magit-status-sections-hook after the file sections.
     pub fn status_extra(&self) -> Extra {
+        let defaults = super::View::default_status_diff_args();
+        let log_defaults = super::View::default_status_log_args();
+        self.status_extra_with(&defaults, &log_defaults, None)
+    }
+
+    /// Like `status_extra`, applying status buffer `diff_args` (filters),
+    /// `log_args`, and `last_error` (`magit-this-error`).
+    pub fn status_extra_with(
+        &self,
+        diff_args: &[String],
+        log_args: &[String],
+        last_error: Option<&str>,
+    ) -> Extra {
+        let hook = sections_hook();
+        let has_hook = |name: &str| hook.iter().any(|h| h == name);
+        let filter_owned: Vec<String> = diff_args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|rest| split_filter_paths(&self.root, rest))
+            .collect();
+        let filters: Vec<&str> = filter_owned.iter().map(String::as_str).collect();
         let branch = self.current_branch().ok();
         let mut stashes = Vec::new();
         if let Some(auto) = self.autostash() {
@@ -599,17 +894,66 @@ impl Repo {
         }
         stashes.extend(self.stashes().unwrap_or_default());
         let (bisect_log, bisect_tail) = self.bisect_log_items();
+        let tracked = if has_hook("magit-insert-tracked-files") {
+            self.ls_files(&[], &filters)
+                .into_iter()
+                .map(|b| PathBuf::from(String::from_utf8_lossy(&b).into_owned()))
+                .collect()
+        } else {
+            vec![]
+        };
+        let ignored = if has_hook("magit-insert-ignored-files") {
+            self.ls_files(
+                &["--others", "--ignored", "--exclude-standard", "--directory"],
+                &filters,
+            )
+            .into_iter()
+            .map(|b| PathBuf::from(String::from_utf8_lossy(&b).into_owned()))
+            .collect()
+        } else {
+            vec![]
+        };
+        let assume_unchanged = if has_hook("magit-insert-assume-unchanged-files") {
+            self.ls_files(&["-v"], &filters)
+                .into_iter()
+                .filter(|b| {
+                    b.len() > 2
+                        && matches!(b[0], b'h' | b's' | b'm' | b'r' | b'c' | b'k')
+                        && b[1] == b' '
+                })
+                .map(|b| PathBuf::from(String::from_utf8_lossy(&b[2..]).into_owned()))
+                .collect()
+        } else {
+            vec![]
+        };
+        let skip_worktree = if has_hook("magit-insert-skip-worktree-files") {
+            self.ls_files(&["-t"], &filters)
+                .into_iter()
+                .filter(|b| b.len() > 2 && b[0] == b'S' && b[1] == b' ')
+                .map(|b| PathBuf::from(String::from_utf8_lossy(&b[2..]).into_owned()))
+                .collect()
+        } else {
+            vec![]
+        };
         let mut extra = Extra {
-            headers: self.status_headers(branch.as_deref()),
+            headers: self.status_headers(branch.as_deref(), diff_args, last_error),
             stashes,
             logs: vec![],
             sequences: vec![],
             bisect_log,
             bisect_tail,
+            tracked,
+            ignored,
+            assume_unchanged,
+            skip_worktree,
+            recent_only: vec![],
         };
         extra.sequences = self.sequence_sections(&extra.bisect_log, &extra.bisect_tail);
         if !self.verify("HEAD") {
             return extra;
+        }
+        if has_hook("magit-insert-recent-commits") {
+            extra.recent_only = self.log_range_inner("HEAD", Some(recent()), true, log_args);
         }
         let upstream = branch
             .as_ref()
@@ -632,7 +976,7 @@ impl Repo {
             add(
                 Section::UnpushedPush,
                 format!("Unpushed to {p}"),
-                self.log_range(&format!("refs/remotes/{p}..HEAD"), Some(LIMIT)),
+                self.log_range_with_args(&format!("refs/remotes/{p}..HEAD"), Some(LIMIT), log_args),
             );
         }
         // magit-insert-unpushed-to-upstream-or-recent.
@@ -645,29 +989,42 @@ impl Repo {
                 add(
                     Section::UnpushedUpstream,
                     format!("Unmerged into {u}"),
-                    self.log_range("@{upstream}..HEAD", Some(LIMIT)),
+                    self.log_range_with_args("@{upstream}..HEAD", Some(LIMIT), log_args),
                 );
             }
             _ => add(
                 Section::UnpushedUpstream,
                 "Recent commits".into(),
-                self.log_range("HEAD", Some(recent())),
+                self.log_range_inner("HEAD", Some(recent()), true, log_args),
             ),
         }
         if let Some(p) = &push {
             add(
                 Section::UnpulledPush,
                 format!("Unpulled from {p}"),
-                self.log_range(&format!("HEAD..refs/remotes/{p}"), Some(LIMIT)),
+                self.log_range_with_args(&format!("HEAD..refs/remotes/{p}"), Some(LIMIT), log_args),
             );
         }
         if let Some(u) = &upstream {
             add(
                 Section::UnpulledUpstream,
                 format!("Unpulled from {u}"),
-                self.log_range("HEAD..@{upstream}", Some(LIMIT)),
+                self.log_range_with_args("HEAD..@{upstream}", Some(LIMIT), log_args),
             );
         }
         extra
     }
+}
+
+/// Split a `-- <paths>` filter value: keep verbatim if it names an existing path
+/// in `root` (preserving spaces in filenames), else split on whitespace.
+pub(crate) fn split_filter_paths(root: &Path, raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return vec![];
+    }
+    if root.join(trimmed).exists() || !trimmed.contains(char::is_whitespace) {
+        return vec![trimmed.to_owned()];
+    }
+    trimmed.split_whitespace().map(str::to_owned).collect()
 }

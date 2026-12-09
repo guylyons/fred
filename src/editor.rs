@@ -1287,7 +1287,15 @@ impl Editor {
         let Mode::Command(cl) = &mut self.mode else {
             return;
         };
-        if cl.kind != ':' {
+        let init_base = if cl.kind == '=' {
+            match &self.magit_prompt {
+                Some(crate::magit::Prompt::InitDir(base)) => Some(base.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if cl.kind != ':' && init_base.is_none() {
             return;
         }
         let (items, i, base) = match cl.comp.take() {
@@ -1300,8 +1308,40 @@ impl Editor {
                 (items, next, base)
             }
             None => {
-                let cwd = std::env::current_dir().unwrap_or_default();
-                let items = complete::cmdline_candidates(&cl.text, &cwd);
+                let items = if let Some(dir_base) = init_base {
+                    let typed = cl.text.as_str();
+                    let (dir_prefix, leaf_prefix) = if typed == "~" {
+                        ("~/", "")
+                    } else {
+                        match typed.rfind('/') {
+                            Some(pos) => (&typed[..=pos], &typed[pos + 1..]),
+                            None => ("", typed),
+                        }
+                    };
+                    let search_dir = match dir_prefix.strip_prefix("~/") {
+                        Some(rest) => std::env::var_os("HOME")
+                            .map(PathBuf::from)
+                            .unwrap_or_default()
+                            .join(rest),
+                        None if dir_prefix.is_empty() => dir_base,
+                        None => dir_base.join(dir_prefix),
+                    };
+                    let mut dirs: Vec<String> = std::fs::read_dir(&search_dir)
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|e| e.path().is_dir())
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .filter(|name| name.starts_with(leaf_prefix))
+                        .map(|name| format!("{dir_prefix}{name}/"))
+                        .collect();
+                    dirs.sort();
+                    dirs
+                } else {
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    complete::cmdline_candidates(&cl.text, &cwd)
+                };
                 if items.is_empty() {
                     return;
                 }

@@ -6,7 +6,7 @@ Nothing below is excluded from the port.
 
 ## Percentage and accounting
 
-**Verified roadmap completion: 18 / 100 points = 18%. Remaining: 82%.**
+**Verified roadmap completion: 25 / 100 points = 25%. Remaining: 75%.**
 This deliberately measures accepted deliverables, not elapsed effort, lines of
 code, or how many familiar Git verbs run. Existing partial functionality is
 listed below but earns no full-family credit. This is a conservative completion
@@ -30,7 +30,7 @@ additional behavior reopens its row and lowers the score until it is covered.
 | --- | --- | ---: | ---: | --- |
 | 1 | Source and acceptance baseline | 5 | 5 | Pin, inventories, menu/key/section maps (guarded) and the coverage-generated scenario matrix |
 | 2 | Transient menus and section framework | 7 | 7 | Accepted: per-suffix `C-x l` levels & persistence, `C-h` suffix help, `M-p`/`M-n` & `C-x p`/`n` argument history, `C-t`/`\` text-mode toggle, hunk-level folding & 3-state `C-Tab`/`S-Tab` cycles, `magit-section-show-headings`, collapsible `BisectLog` items, buffer lock & `magit-prefix/direct-use-buffer-arguments`, Gate 5 reviewed |
-| 3 | Status and refresh | 7 | 0 | Basic status/conflicts; all upstream sections, hooks, contextual operations, auto-refresh |
+| 3 | Status and refresh | 7 | 7 | Accepted: configurable headers/sections hooks, error/diff-filter/user/repo/remote/hash headers, optional file sections & jumpers, `status-here`/`status-quick`/`parent-status`, hunk-level goto-file-position, `status.showUntrackedFiles`, status `D`/`R`/`L` args + `-U0` hunk apply, `init` dir completion, Gate 5 reviewed |
 | 4 | Diff, staging, discard, reset and blobs | 10 | 0 | File/hunk stage/unstage; region operations, diff variants/options, reverse/discard/reset, revision/blob navigation |
 | 5 | Commit and message editing | 8 | 0 | Create/amend/reword/fixup; remaining modes/options, editor integrations, trailers, crash metadata |
 | 6 | Stash and snapshots | 6 | 6 | Accepted: plumbing creation/snapshots, merge guard, read-stash prompts, 3way/reject fallback, Visual multi-drop, AUTOSTASH, stashes margin, diff-arg stash show, Gate 5 reviewed |
@@ -44,9 +44,19 @@ additional behavior reopens its row and lowers the score until it is covered.
 | 14 | Repository/file dispatch and maintenance | 3 | 0 | Clone/init, repository lists, ignore, sparse checkout, file actions and maintenance |
 | 15 | Patches, mail and bundles | 3 | 0 | Format/apply/export, mail-related editor equivalents, bundles and interruption handling |
 | 16 | Configuration, process UI and integrations | 5 | 0 | 237 options plus hooks; process/history diagnostics, companion modes, WIP, autorevert and Fred equivalents |
-| | Total | 100 | 18 | |
+| | Total | 100 | 25 | |
 
 ## Execution queue
+
+December 9 Track 3 (Status and refresh) accepted: **25 / 100 points (25%)**.
+Completed `magit-status.el` parity across all five gates:
+- Configurable `magit-status-headers-hook` (error `GitError!` opening process buffer on `<Enter>`, `Filter!` showing `-- <file>` / `--ignore-submodules` / `diff.ignoreSubmodules`, `Head:`/`Merge:`/`Rebase:`/`Push:` with `magit-status-show-hashes-in-headers`, `Tags:`, `User:`, `Repo:` with canonicalized `~/` home abbreviation, `Remote:` honoring `magit.primaryRemote`/upstream/origin while skipping `.`).
+- Configurable `magit-status-sections-hook` with on-demand optional file sections (`Tracked files`, `Ignored files` with `x` discard support, `Assume unchanged files`, `Skip-worktree files`), distinct `Section::Recent`, `-- <file>` filtering, `magit-status-file-list-limit`, `magit-section-show-child-count`, and full `magit-status-jump` (`j` / `Space m j` + individual `magit-jump-to-*` commands).
+- `magit-status-here` (saving repo buffers and forcing hunk-level `goto_file_position` with upstream unstaged/staged `+` > context > past-last-hunk > file priority bounded to the file's section), `magit-status-quick` (bound on dispatch `J`, showing existing status without refreshing while preserving `dirty`), `magit-parent-status` (reusing open parent status buffer), `magit-status-initial-section` (`[1]` jumping past headers to the 1st section, `false` staying on row 0, honoring `magit-section-initial-visibility-alist`), and `magit-init` Tab/BackTab directory completion (`~`, relative/absolute, symlinks) opening via `View::new_status`.
+- Status buffer arguments (`magit-status-use-buffer-arguments` `always`/`selected`/`current`/`never`), `D`/`R`/`L` diff and log argument refresh inside Status (including `--unidiff-zero` for `-U0` hunk apply and passing `status_log_args` to all status log sections), `magit-status-margin` stamps loaded for collapsed log/stash sections on open, and repo-local `git config --local status.showUntrackedFiles` precedence over `magit-status-show-untracked-files`.
+- Independent Gate 5 review caught 5 Critical, 7 Important, and 6 Minor findings (Status `L`/`R` & `status_log_args`, `-U0`/`-w` hunk staging, `goto_file_position` folded-hunk overshoot & priority, `InitDir` constructor, `diff.ignoreSubmodules`, `Section::Recent` collision, optional section `<Tab>`/`x` guards, `[1]` initial-section indexing, repo-scoped `last_git_error`, menu seeding vs Status `D`/`R`, `status.showUntrackedFiles` falsy booleans, `Remote: .`, `StatusQuick` dirty state, `ParentStatus` reuse, `InitDir` `~<Tab>`/symlinks, `Repo:` canonical home, multi-file `-- ` filters); all 18 fixed and regression-tested across 5 tests in `src/session/tests/magit_t03_status.rs`.
+- Verification: 854 library tests passed (0 failed, 10 ignored), all 21 ported `magit-status.el` rows in `docs/magit-scenarios.md` `exercised`/`configured` (0 `none`, 0 `default only`) and marked `done` in `docs/magit-parity.csv`, all 5 guard tests (`ui_map_is_current`, `key_map_is_current`, `menu_names_are_current`, `menu_levels_are_current`, `renders_match_upstream`) green, zero Clippy warnings in touched files.
+- Next: Track 4 (Diff, staging, discard, reset and blobs: `magit-diff.el`, `magit-apply.el`, `magit-reset.el`, `magit-files.el`).
 
 December 8 Track 2 (Transient menus and section framework) accepted: **18 / 100 points (18%)**.
 Completed `magit-section.el`, `magit-mode.el`, and transient framework parity across all five gates:
