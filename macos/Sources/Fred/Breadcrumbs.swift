@@ -4,8 +4,9 @@ import FredKit
 /// VS Code's breadcrumbs under a window's tabs: `src › gui › frame.rs › ƒ build`.
 /// A path crumb drops down its folder's entries (folders expand, a file
 /// opens in that window); the symbol crumb lists the file's symbols.
-final class Breadcrumbs: NSView, NSMenuDelegate {
+final class Breadcrumbs: NSView {
     var open: (String) -> Void = { _ in }
+    private let files = FolderMenu()
     var reveal: (String) -> Void = { _ in }
     var symbols: () -> Void = {}
     var editorBg = NSColor.black
@@ -92,9 +93,8 @@ final class Breadcrumbs: NSView, NSMenuDelegate {
     override func mouseUp(with e: NSEvent) {
         guard let i = index(e) else { return }
         guard i < crumbs.count else { return symbols() }
-        let menu = NSMenu()
-        menu.delegate = self
-        fill(menu, dir: (crumbs[i].path as NSString).deletingLastPathComponent, current: crumbs[i].path)
+        files.open = open
+        let menu = files.menu(dir: (crumbs[i].path as NSString).deletingLastPathComponent, current: crumbs[i].path)
         menu.popUp(positioning: nil, at: NSPoint(x: frames[i].minX, y: bounds.maxY), in: self)
     }
 
@@ -110,17 +110,34 @@ final class Breadcrumbs: NSView, NSMenuDelegate {
         let i = NSImage(systemSymbolName: name, accessibilityDescription: kind)
         return i?.withSymbolConfiguration(.init(paletteColors: [.systemPurple]))
     }
+}
 
-    /// `dir`'s entries, folders first; `current` checked. A folder's entries load when it opens.
+/// A folder's entries as a native menu, folders first, hiding what the
+/// sidebar hides. A folder's own entries load when it opens; a file calls
+/// `open`. The breadcrumbs and the title bar's folders show it.
+@MainActor
+final class FolderMenu: NSObject, NSMenuDelegate {
+    var open: (String) -> Void = { _ in }
+
+    /// `dir`'s entries; `current` checked.
+    func menu(dir: String, current: String? = nil) -> NSMenu {
+        let menu = NSMenu(title: dir)
+        menu.delegate = self
+        fill(menu, dir: dir, current: current)
+        return menu
+    }
+
     private func fill(_ menu: NSMenu, dir: String, current: String?) {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+        let cargo = names.contains("Cargo.toml")
         let entries = names.map { n -> (String, String, Bool) in
             let p = (dir as NSString).appendingPathComponent(n)
             var isDir: ObjCBool = false
             fm.fileExists(atPath: p, isDirectory: &isDir)
             return (n, p, isDir.boolValue)
-        }.sorted { ($0.2 ? 0 : 1, $0.0.lowercased()) < ($1.2 ? 0 : 1, $1.0.lowercased()) }
+        }.filter { !FileTree.isHidden($0.0, isDir: $0.2, cargo: cargo) }
+            .sorted { ($0.2 ? 0 : 1, $0.0.lowercased()) < ($1.2 ? 0 : 1, $1.0.lowercased()) }
         for (n, p, isDir) in entries {
             let item = NSMenuItem(title: n, action: isDir ? nil : #selector(pick(_:)), keyEquivalent: "")
             item.target = self
@@ -138,8 +155,7 @@ final class Breadcrumbs: NSView, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu.items.isEmpty, menu.supermenu != nil else { return }
-        fill(menu, dir: menu.title, current: nil)
+        if menu.items.isEmpty { fill(menu, dir: menu.title, current: nil) }
     }
 
     @objc private func pick(_ item: NSMenuItem) {

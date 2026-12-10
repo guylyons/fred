@@ -694,3 +694,14 @@ fn zap_labels_sidebar_rows_and_opens_the_one_picked() {
         f["windows"][0]["path"]
     );
 }
+
+#[test]
+fn gd_jumps_to_the_one_definition() {
+    let mut g = Gui::spawn("main.rs", "run();\n");
+    std::fs::write(g.path("a.rs"), "// first\nfn run() {}\n").unwrap();
+    g.send(r#"{"t":"resize","cols":60,"rows":20}"#);
+    g.send(r#"{"t":"keys","seq":1,"keys":"gd"}"#);
+    let f = g.frame_until(|f| f["windows"][0]["status"]["name"] == "a.rs");
+    assert!(f.get("palette").is_none(), "{f}");
+    assert_eq!(f["windows"][0]["status"]["pos"], "2:1", "{f}");
+}

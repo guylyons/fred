@@ -1,4 +1,5 @@
 import AppKit
+import FredKit
 import SwiftUI
 
 /// Fred ▸ Settings…: the theme, background and editor font, live. The app
@@ -26,6 +27,19 @@ final class SettingsModel: ObservableObject {
     @Published var opacity = 0.75
     @Published var blur = 0.0
     @Published var brightness = 0.0
+    /// `Glitch.Kinds` allowed in a burst; 0 is off.
+    @Published var glitch = 0 { didSet { if !quiet, glitch != oldValue { hooks.background("FredGlitchKinds", Double(glitch), true) } } }
+    @Published var glitchInterval = 11.0
+    @Published var glitchIntensity = 100.0
+    /// The CRT: 0 off, 1 the background image, 2 the whole window.
+    @Published var crt = 0 { didSet { if !quiet, crt != oldValue { hooks.background("FredCRT", Double(crt), true) } } }
+    /// 0 CRT-Royale, 1 CRT-Lottes, 2 NewPixie.
+    @Published var crtLook = 0 { didSet { if !quiet, crtLook != oldValue { hooks.background("FredCRTLook", Double(crtLook), true) } } }
+    /// 0 aperture grille, 1 slot, 2 shadow.
+    @Published var crtMask = 1 { didSet { if !quiet, crtMask != oldValue { hooks.background("FredCRTMask", Double(crtMask), true) } } }
+    @Published var crtIntensity = 100.0
+    @Published var crtScanline = 4.0
+    @Published var crtCurve = 0.0
     @Published var family = "" {
         didSet {
             guard !quiet, family != oldValue else { return }
@@ -63,6 +77,15 @@ final class SettingsModel: ObservableObject {
         opacity = d.double(forKey: "FredOpacity")
         blur = d.double(forKey: "FredImageBlur")
         brightness = d.double(forKey: "FredImageBrightness")
+        glitch = d.integer(forKey: "FredGlitchKinds")
+        glitchInterval = d.double(forKey: "FredGlitchInterval")
+        glitchIntensity = d.double(forKey: "FredGlitchIntensity")
+        crt = d.integer(forKey: "FredCRT")
+        crtLook = d.integer(forKey: "FredCRTLook")
+        crtMask = d.integer(forKey: "FredCRTMask")
+        crtIntensity = d.double(forKey: "FredCRTIntensity")
+        crtScanline = d.double(forKey: "FredCRTScanline")
+        crtCurve = d.double(forKey: "FredCRTCurve")
         family = font.familyName ?? ""
         styles = SettingsModel.styles(of: family)
         fontName = font.fontName
@@ -76,6 +99,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             appearance.tabItem { Label("Appearance", systemImage: "paintpalette") }
+            effects.tabItem { Label("Effects", systemImage: "sparkles.tv") }
             editor.tabItem { Label("Editor", systemImage: "textformat") }
         }
         .padding(.top, 8)
@@ -118,6 +142,64 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// emacs-tuned's `ns-background-glitch`: its styles, interval and intensity.
+    private var effects: some View {
+        Form {
+            Section {
+                kind("Drift out of focus", .drift)
+                kind("Break up like damaged video", .hard)
+                kind("Zoom in on a point", .zoom)
+                kind("Whip off to the right and round", .scroll)
+                slider("Every", $m.glitchInterval, 1...60, key: "FredGlitchInterval") { "\(Int($0.rounded())) s" }
+                slider("Intensity", $m.glitchIntensity, 0...200, key: "FredGlitchIntensity") { "\(Int($0.rounded()))%" }
+            } header: {
+                Text("Background Glitch")
+            } footer: {
+                Text(m.image == nil
+                     ? "Choose a background image in Appearance first: the glitch plays on it."
+                     : "Now and then the background image glitches, mixing the kinds turned on. A change here plays one. None while Reduce Motion is on.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .disabled(m.image == nil)
+            // emacs-tuned's `ns-crt`: its target, look, mask, intensity, scanline and curvature.
+            Section {
+                Picker("Show", selection: $m.crt) {
+                    Text("Off").tag(0)
+                    Text("Background Image").tag(1)
+                    Text("Whole Window").tag(2)
+                }
+                Group {
+                    Picker("Look", selection: $m.crtLook) {
+                        Text("CRT-Royale").tag(0)
+                        Text("CRT-Lottes").tag(1)
+                        Text("NewPixie").tag(2)
+                    }
+                    Picker("Mask", selection: $m.crtMask) {
+                        Text("Aperture Grille").tag(0)
+                        Text("Slot").tag(1)
+                        Text("Shadow").tag(2)
+                    }
+                    slider("Intensity", $m.crtIntensity, 0...100, key: "FredCRTIntensity") { "\(Int($0.rounded()))%" }
+                    slider("Scanline", $m.crtScanline, 1...16, key: "FredCRTScanline") { "\(Int($0.rounded())) pt" }
+                    slider("Curvature", $m.crtCurve, 0...100, key: "FredCRTCurve") { "\(Int($0.rounded()))%" }
+                        .disabled(m.crt != 1)
+                }
+                .disabled(m.crt == 0)
+            } header: {
+                Text("CRT")
+            } footer: {
+                Text("Scanlines and a phosphor mask, on the background image (which can bulge) or over the whole window. NewPixie's scanline rolls. The background image needs one chosen in Appearance.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func kind(_ label: String, _ k: Glitch.Kinds) -> some View {
+        Toggle(label, isOn: Binding(get: { m.glitch & k.rawValue != 0 },
+                                    set: { m.glitch = $0 ? m.glitch | k.rawValue : m.glitch & ~k.rawValue }))
     }
 
     private var thumbnail: some View {

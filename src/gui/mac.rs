@@ -120,6 +120,17 @@ pub fn menu(s: &mut Session, op: &str) {
     if op == "comment" {
         return toggle_comment(s);
     }
+    // Panes, as iTerm's keys: Cmd-D beside, Cmd-Shift-D below, Cmd-] and Cmd-[ round them.
+    let pane = match op {
+        "split_right" => "vsplit",
+        "split_down" => "split",
+        "pane_next" => "wincmd w",
+        "pane_prev" => "wincmd W",
+        _ => "",
+    };
+    if !pane.is_empty() {
+        return ex(s, pane);
+    }
     // Org and terminals have their own Alt-arrows (move subtree, the shell's).
     if s.ed.org.is_some() || s.ed.term.is_some() {
         let k = match op {
@@ -255,6 +266,21 @@ mod tests {
         )
         .unwrap();
         (s, d)
+    }
+
+    #[test]
+    fn pane_ops_split_and_cycle_without_leaving_insert() {
+        let (mut s, _d) = open("a\n");
+        keys(&mut s, "i");
+        menu(&mut s, "split_right");
+        menu(&mut s, "split_down");
+        assert_eq!(s.windows.len(), 3);
+        assert_eq!(s.ed.mode, Mode::Insert);
+        let at = s.active;
+        menu(&mut s, "pane_next");
+        assert_ne!(s.active, at);
+        menu(&mut s, "pane_prev");
+        assert_eq!(s.active, at);
     }
 
     #[test]

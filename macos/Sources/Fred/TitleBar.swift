@@ -5,6 +5,7 @@ import FredKit
 /// (its Finder icon, its name in a gradient, the Git branch under it).
 /// Clicking the project lists recent folders and Open Folder…. The folders
 /// added to the project follow it (a click removes one), then the + that adds one.
+/// A right-click on any of them lists that folder's files, to open one.
 final class ProjectTitle: NSView {
     private let face = PixelImage()
     private let folder = NSImageView()
@@ -20,6 +21,9 @@ final class ProjectTitle: NSView {
     private let added = NSStackView()
     private let add = Pill(title: "")
     private var folders: [URL] = []
+    private var root: URL?
+    /// The right-click menu of a folder's files; its `open` opens one.
+    let files = FolderMenu()
     private var shown: (String?, [URL], String?) = ("-", [], "-")
 
     init() {
@@ -73,6 +77,7 @@ final class ProjectTitle: NSView {
     func update(project url: URL?, folders: [URL] = [], branch b: String?) {
         guard shown != (url?.path, folders, b) else { return }
         shown = (url?.path, folders, b)
+        root = url
         self.folders = folders
         added.setViews(folders.map { f in
             let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: f.path))
@@ -112,6 +117,26 @@ final class ProjectTitle: NSView {
         guard project.frame.insetBy(dx: -4, dy: -4).contains(convert(e.locationInWindow, from: nil)),
               let m = projectMenu() else { return super.mouseDown(with: e) }
         m.popUp(positioning: nil, at: NSPoint(x: project.frame.minX, y: project.frame.minY - 4), in: self)
+    }
+
+    /// A right-click (or Control-click) on a folder: its files, as menus.
+    override func menu(for e: NSEvent) -> NSMenu? {
+        let p = added.convert(e.locationInWindow, from: nil)
+        let i = added.arrangedSubviews.firstIndex(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) })
+        let onProject = project.frame.insetBy(dx: -4, dy: -4).contains(convert(e.locationInWindow, from: nil))
+        guard let dir = i.map({ folders[$0] }) ?? (onProject ? root : nil) else { return nil }
+        let m = files.menu(dir: dir.path)
+        m.addItem(.separator())
+        for (title, action) in [("Reveal in Finder", #selector(reveal(_:)))] + (i == nil ? [] : [("Remove Folder from Project", #selector(remove(_:)))]) {
+            let item = m.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = dir
+        }
+        return m
+    }
+
+    @objc private func reveal(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     @objc private func remove(_ item: NSMenuItem) {

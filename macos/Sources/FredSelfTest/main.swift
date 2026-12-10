@@ -262,6 +262,24 @@ check("compact runs", MinimapMath.compact([[[0, 4, 16737970], [5, 3, nil]], [], 
 check("compact clips at 96 columns, drops junk", MinimapMath.compact([[[94, 10, 1], [96, 2, 1], [3, 0, 1], [nil, 2, 1], [4]]])
       == [MiniRun(line: 0, col: 94, len: 2, color: 1)])
 
+// Glitch: the uniforms match the shader's struct, and a burst starts and ends on the clean picture.
+check("glitch uniforms are the shader's 88 bytes", MemoryLayout<Glitch.Uniforms>.stride == 88 && MemoryLayout<Glitch.Uniforms>.offset(of: \.centre) == 80)
+var zoom = Glitch.Burst(kinds: .zoom, intensity: 1, rng: { 0.5 })
+var gu = Glitch.Uniforms()
+check("only the kind allowed", zoom.parts.count == 1 && zoom.parts[0].kind == .zoom && zoom.parts[0].start == 0)
+check("zoom runs 1.5 + 0.5 * 3.5 seconds", zoom.end == 3.25)
+zoom.frame(at: 0, &gu, rng: { 0.5 })
+check("zoom starts on the clean picture", gu.zoom == 0 && gu.tear == 0 && gu.focus == 0)
+zoom.frame(at: 1.625, &gu, rng: { 0.5 })
+check("zoom pushes in halfway through", abs(gu.zoom - 1.1) < 1e-6) // reach 1 * (1 + 0.2 * 0.5)
+var every = Glitch.Burst(kinds: .all, intensity: 2, rng: { 0.1 })
+check("all four kinds can join one burst", every.parts.count == 4)
+every.frame(at: 0.5, &gu, rng: { 0.1 })
+check("a burst breaks the picture up", gu.noise > 0 && gu.split > 0)
+every.frame(at: every.end, &gu, rng: { 0.1 })
+check("and is clean again at its end", gu.focus == 0 && gu.tear == 0 && gu.blocks == 0 && gu.noise == 0 && gu.zoom == 0)
+check("no kinds, no burst", Glitch.Burst(kinds: [], intensity: 1).end == 0)
+
 exit(failures == 0 ? 0 : 1)
 
 extension Array where Element == CGPoint {

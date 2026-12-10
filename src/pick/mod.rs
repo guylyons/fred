@@ -303,6 +303,8 @@ pub struct Picker {
     /// whether to jump straight to a clear winner (until a key is typed).
     from: Option<PathBuf>,
     jump: bool,
+    /// Def: nothing was found, so ignored files are being searched too.
+    widened: bool,
     /// Def: each row's tier and "in `from`", for the jump.
     ranks: Vec<(u8, bool)>,
 }
@@ -339,6 +341,7 @@ impl Picker {
             buf_texts: vec![],
             from: None,
             jump: false,
+            widened: false,
             ranks: vec![],
         }
     }
@@ -814,6 +817,19 @@ fn auto_jump(ed: &mut Editor) {
     }
     drop(r);
     p.jump = false;
+    // Nothing in the project's own files: look in the ignored ones too
+    // (Drupal core, vendor/, node_modules/), once, for this search only.
+    if p.ranks.is_empty() && !p.widened && !ed.project.files().all {
+        p.widened = true;
+        p.jump = true;
+        p.started = None;
+        ed.project.set_all(true);
+        p.update(&ed.project, &ed.buf, Instant::now());
+        return;
+    }
+    if std::mem::take(&mut p.widened) {
+        ed.project.set_all(false);
+    }
     let clear = match p.ranks.as_slice() {
         [] => {
             let msg = format!("no definition of {} found", p.query.text);

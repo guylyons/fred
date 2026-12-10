@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let blur = NSGlassEffectView()
     /// The background image, over the glass and under the tinted panes.
     private let picture = EditorBackground()
+    private let glitch = GlitchView()
+    private let crtPane = GlitchView(pane: true)
     /// View ▸ Glass Theme: the Ghostty look, translucent over a blurred desktop.
     private var glass = UserDefaults.standard.string(forKey: "FredTheme") == "glass"
 
@@ -163,6 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 // The settings moved to Settings…; their keys stay (the minimap button advertises one).
                 hidden(item("Minimap", #selector(toggleMinimap), "m", [.command, .control])),
                 hidden(item("Glass Theme", #selector(toggleGlass), "t", [.command, .control])),
+                .separator(),
+                item("Split Right", #selector(menuOp(_:)), "d", rep: "split_right"),
+                item("Split Down", #selector(menuOp(_:)), "d", [.command, .shift], rep: "split_down"),
+                item("Next Pane", #selector(menuOp(_:)), "]", rep: "pane_next"),
+                item("Previous Pane", #selector(menuOp(_:)), "[", rep: "pane_prev"),
+                .separator(),
                 item("Toggle Terminal", #selector(panel(_:)), "`", [.control]),
                 item("Maximize Terminal", #selector(panel(_:)), "~", [.control, .shift], tag: 1),
             ]),
@@ -259,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func newWindow() {
         let c = NSWorkspace.OpenConfiguration()
         c.createsNewApplicationInstance = true
+        c.environment = ["FRED_EMPTY": "1"] // not the last project again
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: c)
     }
 
@@ -375,6 +384,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             minimap: { [unowned self] on in if on != view.showMinimap { toggleMinimap() } },
             background: { [unowned self] key, v, done in
                 UserDefaults.standard.set(v, forKey: key)
+                // The glitch reads its settings as it goes: letting go plays one.
+                if key.hasPrefix("FredGlitch") { if done { glitch.play() }; return }
+                if key.hasPrefix("FredCRT") { glitch.refresh(); crtPane.refresh(); return }
                 applyTheme()
                 // The sidebar takes its color when built: rebuild it once, on release.
                 if done, key == "FredOpacity" { installSidebar(project) }
@@ -431,6 +443,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         backdrop.color = p.clear ? .clear : chrome
         picture.color = .clear
         picture.image = image.flatMap(filtered)
+        glitch.image = picture.image
+        crtPane.refresh()
         activity?.tint = p.clear ? chrome : .clear
         titleStrip.color = p.clear ? chrome.withAlphaComponent(1) : .clear // opaque: the title bar hides the picture
         (split?.splitView as? DividerSplit)?.color = chrome.blended(withFraction: 0.3, of: .black)!
@@ -485,7 +499,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ n: Notification) {
         // A file or folder argument opens its folder as the project; none
-        // opens on the splash screen with no project, as VS Code does.
+        // opens the project last worked in (the splash screen the first time
+        // and in a New Window, as VS Code does).
         let arg = pathArgument()
         var isDir: ObjCBool = false
         if let arg { FileManager.default.fileExists(atPath: arg.path, isDirectory: &isDir) }
@@ -496,7 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             var d = dir
             while d.path != "/" && !FileManager.default.fileExists(atPath: d.appendingPathComponent(".git").path) { d.deleteLastPathComponent() }
             return URL(fileURLWithPath: FileTree.canonical((isDir.boolValue || d.path == "/" ? dir : d).path))
-        }
+        } ?? (ProcessInfo.processInfo.environment["FRED_EMPTY"] == nil ? recentFolders().first : nil)
         let cwd = project ?? FileManager.default.homeDirectoryForCurrentUser
 
         let exe = ProcessInfo.processInfo.environment["FRED_CORE"].map { URL(fileURLWithPath: $0) }
@@ -829,6 +844,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ])
         activity = bar
         for v in [blur, picture, titleStrip, bar, split.view] { v.translatesAutoresizingMaskIntoConstraints = false; glass.addSubview(v) }
+        glitch.frame = picture.bounds
+        glitch.autoresizingMask = [.width, .height]
+        picture.addSubview(glitch)
+        // Over everything in the window but its toolbar.
+        crtPane.frame = glass.bounds
+        crtPane.autoresizingMask = [.width, .height]
+        glass.addSubview(crtPane)
         NSLayoutConstraint.activate([
             blur.topAnchor.constraint(equalTo: glass.topAnchor),
             blur.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
@@ -895,6 +917,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         projectTitle.projectMenu = { [unowned self] in self.projectMenu() }
         projectTitle.addFolder = { [unowned self] in self.addFolder() }
         projectTitle.removeFolder = { [unowned self] in self.removeFolder($0) }
+        projectTitle.files.open = { [unowned self] path in
+            self.view.transmit { .open(seq: $0, path: path, preview: false) }
+            self.window.makeFirstResponder(self.view)
+        }
         projectTitle.update(project: project, branch: nil)
     }
 
@@ -976,7 +1002,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
 let app = NSApplication.shared
 // Glass and image panes at 75%: enough of the glass shows to read as glass.
-UserDefaults.standard.register(defaults: ["FredOpacity": 0.75])
+UserDefaults.standard.register(defaults: ["FredOpacity": 0.75, "FredGlitchInterval": 11, "FredGlitchIntensity": 100,
+                                          "FredCRTIntensity": 100, "FredCRTScanline": 4, "FredCRTMask": 1])
 app.setActivationPolicy(.regular)
 app.appearance = NSAppearance(named: .darkAqua) // dark materials and label colors over the dark theme
 let delegate = AppDelegate()

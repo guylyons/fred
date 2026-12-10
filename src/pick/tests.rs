@@ -530,6 +530,27 @@ fn find_def(ed: &mut Editor) {
 }
 
 #[test]
+fn space_d_looks_in_ignored_files_when_the_project_has_none() {
+    let (d, mut ed) = setup(&[
+        (".gitignore", "vendor/\n"),
+        ("vendor/lib.py", "def helper(x):\n    return x\n"),
+    ]);
+    ed.buf = Buffer::from_text("x = helper(3)\n");
+    keys(&mut ed, "fh d");
+    find_def(&mut ed);
+    assert_eq!(
+        ed.pending_effect,
+        Some(ExEffect::Open {
+            path: d.path().join("vendor/lib.py"),
+            line: 0,
+            col: 0,
+            pattern: Some(r"\bhelper\b".into()),
+        })
+    );
+    assert!(!ed.project.files().all, "the file list is as it was");
+}
+
+#[test]
 fn space_d_jumps_to_the_one_definition() {
     let (d, mut ed) = setup(&[
         ("main.py", "from util import helper\nhelper(3)\n"),
