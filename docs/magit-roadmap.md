@@ -6,7 +6,7 @@ Nothing below is excluded from the port.
 
 ## Percentage and accounting
 
-**Verified roadmap completion: 25 / 100 points = 25%. Remaining: 75%.**
+**Verified roadmap completion: 35 / 100 points = 35%. Remaining: 65%.**
 This deliberately measures accepted deliverables, not elapsed effort, lines of
 code, or how many familiar Git verbs run. Existing partial functionality is
 listed below but earns no full-family credit. This is a conservative completion
@@ -31,7 +31,7 @@ additional behavior reopens its row and lowers the score until it is covered.
 | 1 | Source and acceptance baseline | 5 | 5 | Pin, inventories, menu/key/section maps (guarded) and the coverage-generated scenario matrix |
 | 2 | Transient menus and section framework | 7 | 7 | Accepted: per-suffix `C-x l` levels & persistence, `C-h` suffix help, `M-p`/`M-n` & `C-x p`/`n` argument history, `C-t`/`\` text-mode toggle, hunk-level folding & 3-state `C-Tab`/`S-Tab` cycles, `magit-section-show-headings`, collapsible `BisectLog` items, buffer lock & `magit-prefix/direct-use-buffer-arguments`, Gate 5 reviewed |
 | 3 | Status and refresh | 7 | 7 | Accepted: configurable headers/sections hooks, error/diff-filter/user/repo/remote/hash headers, optional file sections & jumpers, `status-here`/`status-quick`/`parent-status`, hunk-level goto-file-position, `status.showUntrackedFiles`, status `D`/`R`/`L` args + `-U0` hunk apply, `init` dir completion, Gate 5 reviewed |
-| 4 | Diff, staging, discard, reset and blobs | 10 | 0 | File/hunk stage/unstage; region operations, diff variants/options, reverse/discard/reset, revision/blob navigation |
+| 4 | Diff, staging, discard, reset and blobs | 10 | 10 | Accepted: Visual sub-hunk/multi-hunk/multi-file region stage/unstage/discard/reverse (in Status and Diff buffers), CRLF-preserving smerge in file/Status/Diff, all 18 diff infixes & `+`/`=`/`~` context across all section modes, `M-Tab` 3-state diff cycle, unified `Kind::Patch` revision view with jumps & options, `visit_offset` & rename-aware `restore_line`, reset message-ring saving & worktree-index RAII safety, Gate 5 reviewed |
 | 5 | Commit and message editing | 8 | 0 | Create/amend/reword/fixup; remaining modes/options, editor integrations, trailers, crash metadata |
 | 6 | Stash and snapshots | 6 | 6 | Accepted: plumbing creation/snapshots, merge guard, read-stash prompts, 3way/reject fallback, Visual multi-drop, AUTOSTASH, stashes margin, diff-arg stash show, Gate 5 reviewed |
 | 7 | History rewriting and conflicts | 9 | 0 | Basic merge/rebase/cherry-pick/revert; interactive sequencer editing, all variants/options, conflict workflows |
@@ -44,9 +44,19 @@ additional behavior reopens its row and lowers the score until it is covered.
 | 14 | Repository/file dispatch and maintenance | 3 | 0 | Clone/init, repository lists, ignore, sparse checkout, file actions and maintenance |
 | 15 | Patches, mail and bundles | 3 | 0 | Format/apply/export, mail-related editor equivalents, bundles and interruption handling |
 | 16 | Configuration, process UI and integrations | 5 | 0 | 237 options plus hooks; process/history diagnostics, companion modes, WIP, autorevert and Fred equivalents |
-| | Total | 100 | 25 | |
+| | Total | 100 | 35 | |
 
 ## Execution queue
+
+December 9 Track 4 (Diff, staging, discard, reset and blobs) accepted: **35 / 100 points (35%)**.
+Completed `magit-apply.el`, `magit-diff.el`, `magit-reset.el`, and `magit-files.el` parity across all five gates:
+- Apply & region operations: Visual-mode sub-hunk (`hunk_region_patch`), multi-hunk (`apply_hunks`), and multi-file staging/unstaging/discarding/reversing in both Status and Diff (`d u`/`d s`) buffers, partial reverse of newly added files (`--- /dev/null`), `diff.suppressBlankEmpty` blank-line preservation, staged discard with `--reject` preserving unstaged edits, `magit-reverse-atomically`, `magit-unstage-committed`, `magit-delete-by-moving-to-trash`, `magit-post-stage-hook`/`magit-post-unstage-hook` (fired only on actual stage/unstage/intent operations), `a` on Status files/hunks, `s`/`u` on `status@module`, and CRLF-preserving `C-c ^` smerge resolution across file buffers, expanded `UU` Status conflicts, and Diff buffers.
+- Diff & revision inspection: all 18 `d`/`D` infixes (`-M`/`-C` percentage validation, `-U` integer validation, `-m` `--color-moved`, `=w` `--color-moved-ws=no`, multi-file comma/space `-- ` filters, `D`/`R` preserving buffer args regardless of `magit-prefix-use-buffer-arguments`), `+`/`=`/`~` context adjustment across all Magit section modes honoring `git config diff.context` and `Target::Paths`, `M-Tab` 3-state diff cycle (and 2-state collapse on hunkless mode-only diffs), unified `Kind::Patch` for `d c` with all revision headers/related-refs/fill/notes/dedicated-buffer/follow-filter options, `magit-revision-jump` (`h`/`m`/`n`/`s`/`d`/`gd` including `{old => new}` brace renames and deleted files), `magit-diff-while-committing` toggling amend (including root commits via empty tree), `magit-diff-buffer-file` auto-saving dirty buffers & `{index}` blobs, `magit-diff-paint-whitespace` (`status` vs `uncommitted`), `magit-diff-highlight-indentation`, `magit-diff-hide-trailing-cr-characters`, and unified `visit_offset`/`magit-diff-visit-prefer-worktree`/`magit-diff-visit-previous-blob`.
+- Reset & files/blobs: `magit-reset-*` saving `HEAD`'s message to the commit-message ring when resetting to `HEAD~` (including annotated tags via `^{commit}`), `X i HEAD` firing `magit-post-unstage-hook`, `Op::Worktree` atomic temp-index RAII cleanup, rename-aware `blob::restore_line`, `magit-update-index` safe 3-arg `--cacheinfo` + `--path=` clearing `buf.modified`, `magit-bury-buffer` closing blob buffers, `FileOp::Checkout` rejecting pseudo-revs, and Status `R`/`X` defaulting to file at point.
+- Closed all 6 Track 4 `gap:` notes in `docs/magit-key-map.md` (and removed 2 stale Track 2 notes); registered 16 missing `:Magit` command names.
+- Independent Gate 5 review caught 7 Critical, 14 Important, 9 Minor, 1 Security, and 8 Test-Quality findings (hook gating on refresh/intent, trailing empty line in `diff_patch_at`/`verified_hunk_region_patch`, Visual/Normal `s`/`u`/`x` in `d u`/`d s`, `<Tab>` conflict expansion & `raw_text` smerge, `visit_offset` 0-length insertion, file-filter scoped section ops, UTF-8-safe newline counts & empty-slice smerge guard, porcelain v2 `y == b'.'` staged discard, CRLF preservation, `--follow` rename `restore_line`, `O::StageIgnored` vs `O::DeleteDir` prompts, live `repo.status()` on `S`/`U`, brace-rename `stat_or_diff`, root-commit amend diff, dirty/index `DiffBufferFile`, `Target::Paths` options, hunkless `M-Tab`, safe `UpdateIndex` `--cacheinfo`, Status `file_action` default, literal `EdiffStage` pathspec); all fixed and regression-tested across 7 tests in `src/session/tests/magit_t04_diff.rs`.
+- Verification: 861 library tests passed (0 failed, 10 ignored), all 128 ported `magit-apply.el`/`magit-diff.el`/`magit-reset.el`/`magit-files.el` rows in `docs/magit-scenarios.md` `exercised`/`configured` (0 `none`, 0 `default only`) and marked `done` in `docs/magit-parity.csv`, all 5 guard tests (`ui_map_is_current`, `key_map_is_current`, `menu_names_are_current`, `menu_levels_are_current`, `renders_match_upstream`) green, zero Clippy warnings in touched files.
+- Next: Track 5 (Commit and message editing: `magit-commit.el`, `git-commit.el`).
 
 December 9 Track 3 (Status and refresh) accepted: **25 / 100 points (25%)**.
 Completed `magit-status.el` parity across all five gates:

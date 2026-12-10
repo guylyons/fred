@@ -1017,14 +1017,26 @@ impl Repo {
 }
 
 /// Split a `-- <paths>` filter value: keep verbatim if it names an existing path
-/// in `root` (preserving spaces in filenames), else split on whitespace.
+/// in `root` (preserving spaces/commas in filenames), else split on commas and
+/// whitespace.
 pub(crate) fn split_filter_paths(root: &Path, raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return vec![];
     }
-    if root.join(trimmed).exists() || !trimmed.contains(char::is_whitespace) {
+    if root.join(trimmed).exists()
+        || (!trimmed.contains(',') && !trimmed.contains(char::is_whitespace))
+    {
         return vec![trimmed.to_owned()];
     }
-    trimmed.split_whitespace().map(str::to_owned).collect()
+    if trimmed.contains(',') {
+        trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        trimmed.split_whitespace().map(str::to_owned).collect()
+    }
 }

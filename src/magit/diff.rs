@@ -137,23 +137,40 @@ impl Repo {
             argv.push("--no-index".into());
         }
         // "-- FILE" entries (magit:--) limit the diff to files.
-        let files: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-- ")).collect();
-        // --show-signature only applies to commits.
-        argv.extend(
-            args.iter()
-                .filter(|a| !a.starts_with("-- "))
-                .filter(|a| show || *a != "--show-signature")
-                // magit-diff-paths passes no transient arguments.
-                .filter(|_| !matches!(target, Target::Paths(..)))
-                .map(Into::into),
-        );
+        let files: Vec<String> = args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|s| super::status::split_filter_paths(&self.root, s))
+            .collect();
+        // --show-signature only applies to commits; --no-index rejects
+        // --diff-merges and --ignore-submodules; magit-diff-extra-stat-arguments
+        // appends to --stat in diff buffers as well as revision buffers.
+        let is_paths = matches!(target, Target::Paths(..));
+        let extra_stat = if args.iter().any(|a| a == "--stat") {
+            super::options::strings("magit-diff-extra-stat-arguments", &[])
+        } else {
+            vec![]
+        };
+        for a in args {
+            if a.starts_with("-- ")
+                || (!show && a == "--show-signature")
+                || (is_paths
+                    && (a.starts_with("--diff-merges") || a.starts_with("--ignore-submodules")))
+            {
+                continue;
+            }
+            argv.push(a.into());
+            if a == "--stat" {
+                argv.extend(extra_stat.iter().map(Into::into));
+            }
+        }
         match target {
             Target::Range(range) => argv.push(revision(range)?.into()),
             Target::Commit(id) => argv.push(revision(id)?.into()),
             _ => (),
         }
         argv.push("--".into());
-        for f in files {
+        for f in &files {
             argv.push(format!(":(literal){f}").into());
         }
         if let Target::Paths(a, b) = target {
@@ -271,7 +288,8 @@ pub fn location(lines: &[&str], line: usize) -> Option<Location> {
             old_n += 1;
         }
     }
-    let removed = marks(lines.get(target).copied().unwrap_or("")).contains('-');
+    // magit-diff-on-removed-line-p: combined diffs do not count as removed.
+    let removed = columns == 1 && marks(lines.get(target).copied().unwrap_or("")).contains('-');
     Some(Location {
         file,
         old_file,
@@ -279,6 +297,62 @@ pub fn location(lines: &[&str], line: usize) -> Option<Location> {
         old_line: old_n.max(1),
         removed,
     })
+}
+
+/// Port of upstream `magit-diff-visit--offset`: map a 1-based line number
+/// `line` across `git diff -U0 --no-ext-diff --no-color <args> -- :(literal)<file>`.
+pub fn visit_offset(repo: &Repo, line: usize, diff_args: &[&str], file: &std::path::Path) -> usize {
+    let mut argv: Vec<std::ffi::OsString> = vec![
+        "diff".into(),
+        "-U0".into(),
+        "--no-ext-diff".into(),
+        "--no-color".into(),
+    ];
+    argv.extend(diff_args.iter().map(Into::into));
+    argv.push("--".into());
+    argv.push(super::repo::literal_pathspec(file));
+    let Ok(out) = repo.run(&argv, None) else {
+        return line;
+    };
+    let text = String::from_utf8_lossy(&out);
+    let mut offset: isize = 0;
+    for l in text.lines() {
+        if !l.starts_with("@@ ") {
+            continue;
+        }
+        let mut parts = l.split_whitespace();
+        let _ = parts.next(); // "@@"
+        let (Some(old_tok), Some(new_tok)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let parse_pair = |tok: &str, sign: char| -> Option<(usize, usize)> {
+            let s = tok.strip_prefix(sign)?;
+            match s.split_once(',') {
+                Some((a, b)) => Some((a.parse().ok()?, b.parse().ok()?)),
+                None => Some((s.parse().ok()?, 1)),
+            }
+        };
+        let (Some((old_start, old_len)), Some((new_start, new_len))) =
+            (parse_pair(old_tok, '-'), parse_pair(new_tok, '+'))
+        else {
+            continue;
+        };
+        let old_end = old_start + old_len;
+        if (old_len == 0 && old_start < line) || (old_len > 0 && old_end <= line) {
+            offset += new_len as isize - old_len as isize;
+        } else if old_len > 0 && old_start <= line {
+            // Line lies inside a changed/deleted hunk: map into the new hunk.
+            let within = line.saturating_sub(old_start);
+            return if new_len == 0 {
+                new_start.max(1)
+            } else {
+                new_start + within.min(new_len.saturating_sub(1))
+            };
+        } else if old_start >= line {
+            break;
+        }
+    }
+    (line as isize + offset).max(1) as usize
 }
 
 /// The patch for the hunk at LINE (or the whole file on a file header) in
@@ -362,6 +436,294 @@ pub fn hunk_patch(lines: &[&[u8]], line: usize) -> Result<Vec<u8>, String> {
     Ok(patch)
 }
 
+/// Build a sub-hunk patch for lines `lo..=hi` (0-based within `hunk_lines`,
+/// where index 0 is the `@@ ... @@` header) following `magit-diff-hunk-region-patch`.
+/// When `reverse` is false (stage / apply), unselected `-` lines become context
+/// and unselected `+` lines are dropped. When `reverse` is true (unstage /
+/// discard / reverse), unselected `+` lines become context and unselected `-`
+/// lines are dropped.
+pub fn hunk_region_patch(
+    file_header: &[u8],
+    hunk_lines: &[&[u8]],
+    lo: usize,
+    hi: usize,
+    reverse: bool,
+) -> Result<Vec<u8>, String> {
+    let header_line = hunk_lines.first().ok_or("No hunk at point")?;
+    if !header_line.starts_with(b"@@ ") {
+        return Err("Cannot apply partial resolution hunks".into());
+    }
+    let header_str = String::from_utf8_lossy(header_line);
+    let parse_start = |sign: char| -> Option<usize> {
+        header_str
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix(sign))
+            .and_then(|w| w.split(',').next())
+            .and_then(|n| n.parse::<usize>().ok())
+    };
+    let old_start = parse_start('-').ok_or("Invalid hunk header")?;
+    let new_start = parse_start('+').ok_or("Invalid hunk header")?;
+    let mut body: Vec<Vec<u8>> = Vec::new();
+    let mut old_count = 0usize;
+    let mut new_count = 0usize;
+    let mut has_change = false;
+    // Track whether the previous emitted line kept its original +/-/space role
+    // (as opposed to being converted from -/+ to context, where a trailing
+    // `\ No newline at end of file` would become invalid if more lines follow).
+    let mut prev_emitted_verbatim = false;
+    for (idx, line) in hunk_lines.iter().enumerate().skip(1) {
+        let selected = idx >= lo && idx <= hi;
+        if line.starts_with(b"\\") {
+            let more_selected_after = hunk_lines[idx + 1..].iter().enumerate().any(|(k, l)| {
+                let abs = idx + 1 + k;
+                let sel = abs >= lo && abs <= hi;
+                match (reverse, l.first().copied().unwrap_or(b' ')) {
+                    (_, b' ') => true,
+                    (false, b'+') => sel,
+                    (false, b'-') => true,
+                    (true, b'-') => sel,
+                    (true, b'+') => true,
+                    _ => false,
+                }
+            });
+            if prev_emitted_verbatim || !more_selected_after {
+                body.push(line.to_vec());
+            }
+            continue;
+        }
+        let first = line.first().copied().unwrap_or(b' ');
+        match (reverse, first, selected) {
+            (_, b' ', _) => {
+                body.push(line.to_vec());
+                old_count += 1;
+                new_count += 1;
+                prev_emitted_verbatim = true;
+            }
+            (false, b'-', true) => {
+                body.push(line.to_vec());
+                old_count += 1;
+                has_change = true;
+                prev_emitted_verbatim = true;
+            }
+            (false, b'-', false) => {
+                let mut ctx = Vec::with_capacity(line.len());
+                ctx.push(b' ');
+                ctx.extend_from_slice(&line[1..]);
+                body.push(ctx);
+                old_count += 1;
+                new_count += 1;
+                prev_emitted_verbatim = false;
+            }
+            (false, b'+', true) => {
+                body.push(line.to_vec());
+                new_count += 1;
+                has_change = true;
+                prev_emitted_verbatim = true;
+            }
+            (false, b'+', false) => {
+                prev_emitted_verbatim = false;
+            }
+            (true, b'+', true) => {
+                body.push(line.to_vec());
+                new_count += 1;
+                has_change = true;
+                prev_emitted_verbatim = true;
+            }
+            (true, b'+', false) => {
+                let mut ctx = Vec::with_capacity(line.len());
+                ctx.push(b' ');
+                ctx.extend_from_slice(&line[1..]);
+                body.push(ctx);
+                old_count += 1;
+                new_count += 1;
+                prev_emitted_verbatim = false;
+            }
+            (true, b'-', true) => {
+                body.push(line.to_vec());
+                old_count += 1;
+                has_change = true;
+                prev_emitted_verbatim = true;
+            }
+            (true, b'-', false) => {
+                prev_emitted_verbatim = false;
+            }
+            _ => {
+                body.push(line.to_vec());
+                old_count += 1;
+                new_count += 1;
+                prev_emitted_verbatim = true;
+            }
+        }
+    }
+    if !has_change {
+        return Err("No changes in selected region".into());
+    }
+    // Partial reverse of a newly added file (--- /dev/null, @@ -0,0 +1,N @@):
+    // remaining unselected lines keep the file alive, so drop `new file mode`
+    // and replace `--- /dev/null` with `--- a/<file>` and old_start = 1.
+    let partial_reverse_new = reverse && old_start == 0 && old_count > 0;
+    let mut patch = Vec::new();
+    if partial_reverse_new {
+        let header_lines: Vec<&[u8]> = file_header
+            .strip_suffix(b"\n")
+            .unwrap_or(file_header)
+            .split(|b| *b == b'\n')
+            .collect();
+        let new_name = header_lines.iter().find_map(|l| l.strip_prefix(b"+++ b/"));
+        for l in header_lines {
+            if l.starts_with(b"new file mode ") {
+                continue;
+            }
+            if l == b"--- /dev/null"
+                && let Some(n) = new_name
+            {
+                patch.extend_from_slice(b"--- a/");
+                patch.extend_from_slice(n);
+            } else {
+                patch.extend_from_slice(l);
+            }
+            patch.push(b'\n');
+        }
+    } else {
+        patch.extend_from_slice(file_header);
+        if !patch.is_empty() && !patch.ends_with(b"\n") {
+            patch.push(b'\n');
+        }
+    }
+    let eff_old_start = if partial_reverse_new { 1 } else { old_start };
+    patch.extend_from_slice(
+        format!("@@ -{eff_old_start},{old_count} +{new_start},{new_count} @@\n").as_bytes(),
+    );
+    for l in body {
+        patch.extend_from_slice(&l);
+        if !l.ends_with(b"\n") {
+            patch.push(b'\n');
+        }
+    }
+    Ok(patch)
+}
+
+/// Build a patch for raw diff lines `lo..=hi` (Visual selection in Diff /
+/// Patch / StashPatch buffers): a partial sub-hunk if inside one hunk, or
+/// multiple hunks within one file.
+pub fn region_patch(
+    lines: &[&[u8]],
+    lo: usize,
+    hi: usize,
+    reverse: bool,
+) -> Result<Vec<u8>, String> {
+    let starts = |i: usize, p: &[u8]| lines.get(i).is_some_and(|l| l.starts_with(p));
+    let lo = lo.min(lines.len().saturating_sub(1));
+    let hi = hi.min(lines.len().saturating_sub(1));
+    if lo > hi {
+        return Err("No hunk or file at point".into());
+    }
+    let file_start = (0..=lo)
+        .rev()
+        .find(|&i| starts(i, b"diff "))
+        .ok_or("No hunk or file at point")?;
+    if starts(file_start, b"diff --cc") || starts(file_start, b"diff --combined") {
+        return Err("Cannot apply resolution hunks".into());
+    }
+    let is_stash_section = |idx: usize| {
+        matches!(lines[idx], b"Unstaged" | b"Staged" | b"Untracked files")
+            || (lines[idx].is_empty()
+                && lines
+                    .get(idx + 1)
+                    .is_some_and(|n| matches!(*n, b"Unstaged" | b"Staged" | b"Untracked files")))
+    };
+    let file_end = (file_start + 1..lines.len())
+        .find(|&i| starts(i, b"diff ") || is_stash_section(i))
+        .unwrap_or(lines.len());
+    if hi >= file_end {
+        // Multi-file selection: concatenate whole-file patches for every diff header in range.
+        let mut out = vec![];
+        let mut i = file_start;
+        while i <= hi && i < lines.len() {
+            if starts(i, b"diff ") {
+                out.extend_from_slice(&hunk_patch(lines, i)?);
+                i = (i + 1..lines.len())
+                    .find(|&k| starts(k, b"diff "))
+                    .unwrap_or(lines.len());
+            } else {
+                i += 1;
+            }
+        }
+        if out.is_empty() {
+            return Err("No hunk or file at point".into());
+        }
+        return Ok(out);
+    }
+    let first_hunk = (file_start..file_end)
+        .find(|&i| starts(i, b"@@"))
+        .ok_or("No hunk to apply (binary or mode-only change)")?;
+    if lo < first_hunk {
+        return hunk_patch(lines, file_start);
+    }
+    let h_lo = (first_hunk..=lo)
+        .rev()
+        .find(|&i| starts(i, b"@@"))
+        .unwrap_or(first_hunk);
+    let h_hi = (first_hunk..=hi)
+        .rev()
+        .find(|&i| starts(i, b"@@"))
+        .unwrap_or(first_hunk);
+    // Build no-rename file header (matching hunk_patch).
+    let header = &lines[file_start..first_hunk];
+    let new_name: Option<&[u8]> = header.iter().find_map(|l| l.strip_prefix(b"+++ b/"));
+    let mut hdr_bytes = vec![];
+    for l in header {
+        let rename = [
+            &b"similarity index"[..],
+            b"dissimilarity index",
+            b"rename from",
+            b"rename to",
+            b"copy from",
+            b"copy to",
+        ]
+        .iter()
+        .any(|p| l.starts_with(p));
+        if rename {
+            continue;
+        }
+        match new_name {
+            Some(n) if l.starts_with(b"diff --git ") => {
+                hdr_bytes.extend_from_slice(b"diff --git a/");
+                hdr_bytes.extend_from_slice(n);
+                hdr_bytes.extend_from_slice(b" b/");
+                hdr_bytes.extend_from_slice(n);
+            }
+            Some(n) if l.starts_with(b"--- a/") => {
+                hdr_bytes.extend_from_slice(b"--- a/");
+                hdr_bytes.extend_from_slice(n);
+            }
+            _ => hdr_bytes.extend_from_slice(l),
+        }
+        hdr_bytes.push(b'\n');
+    }
+    if h_lo == h_hi {
+        let h_end = (h_lo + 1..file_end)
+            .find(|&i| starts(i, b"@@"))
+            .unwrap_or(file_end);
+        return hunk_region_patch(
+            &hdr_bytes,
+            &lines[h_lo..h_end],
+            lo.saturating_sub(h_lo),
+            hi.saturating_sub(h_lo),
+            reverse,
+        );
+    }
+    // Multi-hunk selection within the same file: include every hunk from h_lo through h_hi's end.
+    let end = (h_hi + 1..file_end)
+        .find(|&i| starts(i, b"@@"))
+        .unwrap_or(file_end);
+    for l in &lines[h_lo..end] {
+        hdr_bytes.extend_from_slice(l);
+        hdr_bytes.push(b'\n');
+    }
+    Ok(hdr_bytes)
+}
+
 /// A --stat line: " path | 3 ++-" (path first, "|" then a count or "Bin").
 fn stat_path(l: &str) -> Option<&str> {
     let (path, rest) = l.split_once(" | ")?;
@@ -369,12 +731,41 @@ fn stat_path(l: &str) -> Option<&str> {
     (rest.starts_with(|c: char| c.is_ascii_digit()) || rest.starts_with("Bin")).then(|| path.trim())
 }
 
+/// Expand a diffstat rename path (`src/{old => new}/f.rs` -> `src/new/f.rs`,
+/// `old => new` -> `new`) to its destination path.
+pub(crate) fn expand_stat_path(path: &str) -> String {
+    if let (Some(open), Some(close)) = (path.find('{'), path.find('}'))
+        && open < close
+        && let Some((_, right)) = path[open + 1..close].split_once(" => ")
+    {
+        let prefix = &path[..open];
+        let suffix = &path[close + 1..];
+        return format!("{prefix}{right}{suffix}").replace("//", "/");
+    }
+    if let Some((_, right)) = path.split_once(" => ") {
+        return right.to_owned();
+    }
+    path.to_owned()
+}
+
 /// magit-jump-to-diffstat-or-diff: from a stat line to its file's diff,
 /// otherwise to the stat line of the file at point (or the first one).
 pub fn stat_or_diff(lines: &[&str], line: usize) -> Option<usize> {
     if let Some(path) = lines.get(line).and_then(|l| stat_path(l)) {
-        let header = format!("+++ b/{path}");
-        let at = lines.iter().position(|l| *l == header)?;
+        let target_path = expand_stat_path(path);
+        let plus = format!("+++ b/{target_path}");
+        let minus = format!("--- a/{target_path}");
+        let rename_to = format!("rename to {target_path}");
+        let at = lines
+            .iter()
+            .position(|l| *l == plus || *l == rename_to)
+            .or_else(|| lines.iter().position(|l| *l == minus))
+            .or_else(|| {
+                lines.iter().position(|l| {
+                    l.starts_with("+++ b/") && l.ends_with(&target_path)
+                        || l.starts_with("--- a/") && l.ends_with(&target_path)
+                })
+            })?;
         return (0..=at).rev().find(|&i| lines[i].starts_with("diff "));
     }
     let file = location(lines, line).map(|l| l.file.to_string_lossy().into_owned());
@@ -386,7 +777,7 @@ pub fn stat_or_diff(lines: &[&str], line: usize) -> Option<usize> {
         .copied()
         .find(|&i| {
             file.as_deref()
-                .is_some_and(|f| stat_path(lines[i]) == Some(f))
+                .is_some_and(|f| stat_path(lines[i]).is_some_and(|sp| expand_stat_path(sp) == f))
         })
         .or_else(|| stats.first().copied())
 }

@@ -17,6 +17,101 @@ pub struct Blob {
     pub file: PathBuf,
 }
 
+/// Port of `magit-find-file--restore-position`: map a 0-based line number from
+/// `(before, before_file)` to `(rev, after_file)` through `git diff -U0`.
+/// Handles renames across `--follow` by diffing the two blob specs directly
+/// when `before_file != after_file`.
+pub fn restore_line(
+    repo: &Repo,
+    before: &str,
+    before_file: &Path,
+    rev: &str,
+    after_file: &Path,
+    line: usize,
+) -> usize {
+    if before == rev && before_file == after_file {
+        return line;
+    }
+    let line1 = line + 1;
+    if before_file != after_file {
+        let spec = |r: &str, f: &Path| -> Option<String> {
+            let s = f.to_str()?;
+            match r {
+                WORKTREE => Some(repo.root.join(f).to_string_lossy().into_owned()),
+                INDEX => Some(format!(":0:{s}")),
+                _ => Some(format!("{r}:{s}")),
+            }
+        };
+        if let (Some(a), Some(b)) = (spec(before, before_file), spec(rev, after_file)) {
+            let mut argv: Vec<std::ffi::OsString> = vec![
+                "diff".into(),
+                "-U0".into(),
+                "--no-ext-diff".into(),
+                "--no-color".into(),
+            ];
+            if before == WORKTREE || rev == WORKTREE {
+                argv.push("--no-index".into());
+            }
+            argv.push(a.into());
+            argv.push(b.into());
+            if let Ok(out) = repo.run(&argv, None) {
+                return offset_from_diff_bytes(&out, line1).saturating_sub(1);
+            }
+        }
+    }
+    let mapped = match (before, rev) {
+        (WORKTREE, INDEX) => super::diff::visit_offset(repo, line1, &["-R"], after_file),
+        (WORKTREE, r) => super::diff::visit_offset(repo, line1, &["-R", r], after_file),
+        (INDEX, WORKTREE) => super::diff::visit_offset(repo, line1, &[], after_file),
+        (INDEX, r) => super::diff::visit_offset(repo, line1, &["-R", "--cached", r], after_file),
+        (b, WORKTREE) => super::diff::visit_offset(repo, line1, &[b], after_file),
+        (b, INDEX) => super::diff::visit_offset(repo, line1, &["--cached", b], after_file),
+        (b, r) => super::diff::visit_offset(repo, line1, &[b, r], after_file),
+    };
+    mapped.saturating_sub(1)
+}
+
+fn offset_from_diff_bytes(out: &[u8], line: usize) -> usize {
+    let text = String::from_utf8_lossy(out);
+    let mut offset: isize = 0;
+    for l in text.lines() {
+        if !l.starts_with("@@ ") {
+            continue;
+        }
+        let mut parts = l.split_whitespace();
+        let _ = parts.next();
+        let (Some(old_tok), Some(new_tok)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let parse_pair = |tok: &str, sign: char| -> Option<(usize, usize)> {
+            let s = tok.strip_prefix(sign)?;
+            match s.split_once(',') {
+                Some((a, b)) => Some((a.parse().ok()?, b.parse().ok()?)),
+                None => Some((s.parse().ok()?, 1)),
+            }
+        };
+        let (Some((old_start, old_len)), Some((new_start, new_len))) =
+            (parse_pair(old_tok, '-'), parse_pair(new_tok, '+'))
+        else {
+            continue;
+        };
+        let old_end = old_start + old_len;
+        if (old_len == 0 && old_start < line) || (old_len > 0 && old_end <= line) {
+            offset += new_len as isize - old_len as isize;
+        } else if old_len > 0 && old_start <= line {
+            let within = line.saturating_sub(old_start);
+            return if new_len == 0 {
+                new_start.max(1)
+            } else {
+                new_start + within.min(new_len.saturating_sub(1))
+            };
+        } else if old_start >= line {
+            break;
+        }
+    }
+    (line as isize + offset).max(1) as usize
+}
+
 fn value(v: &str) -> Result<&str, String> {
     if v.is_empty() || v.starts_with('-') || v.chars().any(char::is_control) {
         return Err(format!("invalid value {v:?}"));
@@ -267,11 +362,26 @@ impl Repo {
         let run =
             |args: &[&str], file: &Path| self.run(&self.path_args(args, file), None).map(|_| ());
         match op {
-            FileOp::Stage => run(&["add"], first),
-            FileOp::StageIgnored => run(&["add", "--force"], first),
-            FileOp::Unstage => self.unstage_file(first),
+            FileOp::Stage => {
+                run(&["add"], first)?;
+                super::options::run_hook("magit-post-stage-hook", &self.root);
+                Ok(())
+            }
+            FileOp::StageIgnored => {
+                run(&["add", "--force"], first)?;
+                super::options::run_hook("magit-post-stage-hook", &self.root);
+                Ok(())
+            }
+            FileOp::Unstage => {
+                self.unstage_file(first)?;
+                super::options::run_hook("magit-post-unstage-hook", &self.root);
+                Ok(())
+            }
             FileOp::Untrack => run(&["rm", "--cached"], first),
             FileOp::Checkout => {
+                if rev == INDEX || rev == WORKTREE {
+                    return Err(format!("Cannot checkout from pseudo-revision {rev}"));
+                }
                 let rev = self.blob_rev(rev)?;
                 run(&["checkout", &rev], first)
             }
@@ -297,6 +407,8 @@ impl Repo {
                         args.push("-r");
                     }
                     run(&args, first)
+                } else if super::apply::trash_enabled() {
+                    super::apply::move_to_trash(&abs)
                 } else if dir {
                     std::fs::remove_dir_all(abs).map_err(|e| e.to_string())
                 } else {

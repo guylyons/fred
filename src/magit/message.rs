@@ -105,7 +105,7 @@ fn ring_path(repo: &Repo) -> Option<std::path::PathBuf> {
         .ok()?;
     Some(repo.root.join(String::from_utf8_lossy(&p).trim()))
 }
-fn saved_messages(repo: &Repo) -> Vec<String> {
+pub fn saved_messages(repo: &Repo) -> Vec<String> {
     ring_path(repo)
         .and_then(|p| std::fs::read(p).ok())
         .map(|b| {
@@ -159,6 +159,21 @@ pub fn style_questions(text: &str) -> Vec<String> {
     }
     out
 }
+/// Push `message` onto the repository's commit-message history ring (newest
+/// first, deduplicated, capped at 32 entries).
+pub fn push_saved_message(repo: &Repo, message: &str) -> Result<(), String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let mut ring = saved_messages(repo);
+    ring.retain(|m| m != trimmed);
+    ring.insert(0, trimmed.to_owned());
+    ring.truncate(32);
+    ring_path(repo)
+        .ok_or("No git directory".to_owned())
+        .and_then(|p| std::fs::write(p, ring.join("\0")).map_err(|e| e.to_string()))
+}
 /// git-commit-save-message: newest first, without duplicates, at most
 /// log-edit-maximum-comment-ring-size (32) entries.
 pub fn save_message(ed: &mut Editor) {
@@ -168,14 +183,7 @@ pub fn save_message(ed: &mut Editor) {
     let Some(message) = buffer_message(&ed.buf.text()) else {
         return ed.set_msg("Only whitespace and/or comments; message not saved");
     };
-    let mut ring = saved_messages(&repo);
-    ring.retain(|m| *m != message);
-    ring.insert(0, message);
-    ring.truncate(32);
-    let written = ring_path(&repo)
-        .ok_or("No git directory".to_owned())
-        .and_then(|p| std::fs::write(p, ring.join("\0")).map_err(|e| e.to_string()));
-    match written {
+    match push_saved_message(&repo, &message) {
         Ok(()) => ed.set_msg("Message saved"),
         Err(e) => ed.set_err(e),
     }

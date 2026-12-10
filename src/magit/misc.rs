@@ -245,6 +245,7 @@ impl Repo {
                     &format!("{c}^{{commit}}"),
                 ])
                 .map_err(|_| format!("unknown revision {c:?}"))?;
+                self.save_head_message_if_reset_to_parent(c);
                 self.read(&["reset", "--mixed", "-q", c, "--"])?;
                 Ok(Next::Done(Ok(format!("Reset HEAD to {c}"))))
             }

@@ -5977,10 +5977,10 @@ mod tests {
         magit_settle(&mut t);
         assert!(matches!(
             t.s.ed.magit.as_ref().map(|v| &v.kind),
-            Some(crate::magit::Kind::Diff(
-                crate::magit::diff::Target::Commit(_),
-                _
-            ))
+            Some(
+                crate::magit::Kind::Patch(_)
+                    | crate::magit::Kind::Diff(crate::magit::diff::Target::Commit(_), _)
+            )
         ));
         assert!(t.s.ed.buf.text().contains("first") || t.s.ed.buf.text().contains("second"));
         // Space stays the leader in the todo buffer.

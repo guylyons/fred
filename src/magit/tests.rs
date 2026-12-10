@@ -5152,6 +5152,7 @@ fn print_menu() {
 }
 
 /// What Fred does with a key sequence in a Magit buffer.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 enum KeyOutcome {
     /// Passed on to Vim.
@@ -5416,21 +5417,6 @@ fn key_map() -> Vec<KeyRow> {
 const KEY_NOTES: &[(&str, &str, &str)] = &[
     (
         "+",
-        "magit-diff-more-context",
-        "gap: context changes in diff buffers only",
-    ),
-    (
-        "=",
-        "magit-diff-less-context",
-        "gap: context changes in diff buffers only",
-    ),
-    (
-        "~",
-        "magit-diff-default-context",
-        "gap: context changes in diff buffers only",
-    ),
-    (
-        "+",
         "magit-log-double-commit-limit",
         "gap: the limit changes in log buffers only",
     ),
@@ -5480,7 +5466,6 @@ const KEY_NOTES: &[(&str, &str, &str)] = &[
         "find-file-at-point",
         "Fred's Vim has no ]f; f fetches here",
     ),
-    ("a", "magit-apply", "gap: a on status changes does nothing"),
     (
         "g r",
         "undefined",
@@ -5492,16 +5477,6 @@ const KEY_NOTES: &[(&str, &str, &str)] = &[
         "q returns to the previous buffer, as quit-window",
     ),
     (
-        "s",
-        "magit-stage",
-        "gap: staging a submodule from its section",
-    ),
-    (
-        "u",
-        "magit-unstage",
-        "gap: unstaging a submodule from its section",
-    ),
-    (
         "x",
         "magit-delete-thing",
         "nothing to delete there; Fred's discard says so",
@@ -5510,16 +5485,6 @@ const KEY_NOTES: &[(&str, &str, &str)] = &[
         "y y",
         "evil-collection-magit-yank-whole-line",
         "Vim's yy yanks the line",
-    ),
-    (
-        "C-t",
-        "evil-collection-magit-toggle-text-mode",
-        "gap: no text-mode toggle (Vim visual and yank work)",
-    ),
-    (
-        "\\",
-        "evil-collection-magit-toggle-text-mode",
-        "gap: no text-mode toggle (Vim visual and yank work)",
     ),
 ];
 fn key_map_md() -> String {

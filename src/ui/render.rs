@@ -667,8 +667,16 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
     let opts = crate::magit::options::value;
     let paint = match opts("magit-diff-paint-whitespace") {
         Some(toml::Value::Boolean(false)) => false,
+        Some(toml::Value::String(s)) if s == "status" => view.kind == crate::magit::Kind::Status,
         Some(toml::Value::String(s)) if s == "uncommitted" => {
-            !crate::magit::committed_diff(&view.kind)
+            view.kind == crate::magit::Kind::Status
+                || matches!(
+                    view.kind,
+                    crate::magit::Kind::Diff(
+                        crate::magit::diff::Target::Staged | crate::magit::diff::Target::Unstaged,
+                        _
+                    )
+                )
         }
         _ => true,
     };
@@ -683,7 +691,10 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
         && lines_ok
         && let Some(toml::Value::Array(rules)) = opts("magit-diff-highlight-indentation")
     {
-        let root = view.repo.root.to_string_lossy().into_owned();
+        let mut root = view.repo.root.to_string_lossy().into_owned();
+        if !root.ends_with('/') {
+            root.push('/');
+        }
         let indent = rules
             .iter()
             .rev()
@@ -699,12 +710,12 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
         let content = &line[start.min(line.len())..];
         let lead = content.len() - content.trim_start_matches([' ', '\t']).len();
         let bad = match indent {
-            Some(toml::Value::String(t)) if t == "tabs" => content[..lead]
-                .find('\t')
-                .map(|i| i..content[..lead].rfind('\t').map_or(i, |j| j + 1)),
+            Some(toml::Value::String(t)) if t == "tabs" => {
+                content[..lead].contains('\t').then_some(0..lead)
+            }
             Some(toml::Value::Integer(n)) if n > 0 => content[..lead]
-                .find(&" ".repeat(n as usize))
-                .map(|i| i..lead),
+                .contains(&" ".repeat(n as usize))
+                .then_some(0..lead),
             _ => None,
         };
         if let Some(r) = bad {

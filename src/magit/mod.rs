@@ -198,6 +198,12 @@ pub enum Action {
     /// magit-apply / magit-reverse of the diff hunk or file at point (true
     /// reverses) to the worktree.
     ApplyDiff(bool),
+    /// Visual-mode region apply/stage/unstage/discard/reverse over lines `lo..=hi`.
+    Region(apply::RegionKind, usize, usize),
+    /// magit-smerge-keep-* on a conflict block in a file or Magit buffer.
+    Smerge(smerge::Keep),
+    /// magit-diff-more/less/default-context (delta: +1, -1, 0; count >= 1).
+    DiffContext(i8, usize),
     /// magit-reverse-in-index: reverse a committed change in the index only.
     ReverseInIndex,
     /// magit-copy-diff-as-kill.
@@ -844,7 +850,7 @@ impl View {
             diff_closed_hunks: HashSet::new(),
             open_bisect_items: HashSet::new(),
             text_mode: false,
-            patch_args: vec![],
+            patch_args: default_arguments('d'),
             status_diff_args: Self::default_status_diff_args(),
             status_log_args: Self::default_status_log_args(),
         };
@@ -1019,8 +1025,23 @@ impl View {
     }
     /// Show BYTES (git diff or show output) as upstream lays diffs out.
     pub fn set_diff(&mut self, bytes: Vec<u8>) {
+        let hide_cr = options::flag("magit-diff-hide-trailing-cr-characters", cfg!(windows));
         let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4 * 1024 * 1024)]).into_owned();
-        let lines: Vec<&str> = text.lines().collect();
+        let trimmed = text.strip_suffix('\n').unwrap_or(&text);
+        let lines: Vec<&str> = if trimmed.is_empty() {
+            vec![]
+        } else {
+            trimmed
+                .split('\n')
+                .map(|l| {
+                    if hide_cr {
+                        l.strip_suffix('\r').unwrap_or(l)
+                    } else {
+                        l
+                    }
+                })
+                .collect()
+        };
         let toggled = &self.diff_toggled;
         let closed_hunks = &self.diff_closed_hunks;
         let indicator = visibility_indicator();
@@ -1064,12 +1085,16 @@ impl View {
     }
     /// Raw line K (without its newline).
     pub fn raw_line(&self, k: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let hide_cr = options::flag("magit-diff-hide-trailing-cr-characters", cfg!(windows));
         let start = *self.raw_starts.get(k)?;
         let end = self.raw_starts.get(k + 1).map_or(self.raw.len(), |e| e - 1);
         let line = self.raw.get(start..end.max(start))?;
-        Some(String::from_utf8_lossy(
-            line.strip_suffix(b"\r").unwrap_or(line),
-        ))
+        let line = if hide_cr {
+            line.strip_suffix(b"\r").unwrap_or(line)
+        } else {
+            line
+        };
+        Some(String::from_utf8_lossy(line))
     }
     /// The raw Git output's text (see set_diff).
     pub fn raw_text(&self) -> std::borrow::Cow<'_, str> {
@@ -1773,22 +1798,39 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         }
         return false;
     }
-    // magit-stash-drop on a Visual region of stash rows.
+    // Visual-mode region operations in Magit buffers (stashes drop, stage,
+    // unstage, discard, reverse, apply).
     if let Some((lo, hi)) = ed.visual_lines()
-        && k == Key::ch('x')
+        && !k.ctrl
+        && !k.alt
         && let Some(view) = ed.magit.as_ref().filter(|v| !v.text_mode)
     {
-        let stashes: Vec<workflows::Stash> = (lo..=hi)
-            .filter_map(|line| match view.action_at(line) {
-                Some(RowAction::Stash(s)) => Some(s),
-                _ => None,
-            })
-            .collect();
-        if !stashes.is_empty() {
+        if k == Key::ch('x') {
+            let stashes: Vec<workflows::Stash> = (lo..=hi)
+                .filter_map(|line| match view.action_at(line) {
+                    Some(RowAction::Stash(s)) => Some(s),
+                    _ => None,
+                })
+                .collect();
+            if !stashes.is_empty() {
+                ed.mode = Mode::Normal;
+                ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
+                    stashes,
+                ))));
+                return true;
+            }
+        }
+        let region_kind = match k.char() {
+            Some('s') => Some(apply::RegionKind::Stage),
+            Some('u') => Some(apply::RegionKind::Unstage),
+            Some('x') => Some(apply::RegionKind::Discard),
+            Some('-') => Some(apply::RegionKind::Reverse),
+            Some('a') => Some(apply::RegionKind::Apply),
+            _ => None,
+        };
+        if let Some(kind) = region_kind {
             ed.mode = Mode::Normal;
-            ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
-                stashes,
-            ))));
+            ed.pending_effect = Some(ExEffect::Magit(Action::Region(kind, lo, hi)));
             return true;
         }
     }
@@ -2049,7 +2091,26 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.vim.pending = vec![k];
             return true;
         }
+        if ed.vim.pending == [Key::ctrl('c'), Key::ch('^')] {
+            ed.vim.pending.clear();
+            let how = match (k.char(), k.is(KeyCode::Enter)) {
+                (_, true) => Some(smerge::Keep::Current),
+                (Some('u'), _) => Some(smerge::Keep::Upper),
+                (Some('b'), _) => Some(smerge::Keep::Base),
+                (Some('l'), _) => Some(smerge::Keep::Lower),
+                (Some('a'), _) => Some(smerge::Keep::All),
+                _ => None,
+            };
+            if let Some(how) = how {
+                ed.pending_effect = Some(ExEffect::Magit(Action::Smerge(how)));
+            }
+            return true;
+        }
         if ed.vim.pending == [Key::ctrl('c')] {
+            if k == Key::ch('^') {
+                ed.vim.pending.push(k);
+                return true;
+            }
             ed.vim.pending.clear();
             if k == Key::ctrl('n') {
                 log_move_to_parent(ed);
@@ -2095,7 +2156,26 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.vim.pending = vec![k];
             return true;
         }
+        if ed.vim.pending == [Key::ctrl('c'), Key::ch('^')] {
+            ed.vim.pending.clear();
+            let how = match (k.char(), k.is(KeyCode::Enter)) {
+                (_, true) => Some(smerge::Keep::Current),
+                (Some('u'), _) => Some(smerge::Keep::Upper),
+                (Some('b'), _) => Some(smerge::Keep::Base),
+                (Some('l'), _) => Some(smerge::Keep::Lower),
+                (Some('a'), _) => Some(smerge::Keep::All),
+                _ => None,
+            };
+            if let Some(how) = how {
+                ed.pending_effect = Some(ExEffect::Magit(Action::Smerge(how)));
+            }
+            return true;
+        }
         if ed.vim.pending == [Key::ctrl('c')] {
+            if k == Key::ch('^') {
+                ed.vim.pending.push(k);
+                return true;
+            }
             ed.vim.pending.clear();
             let action = if k == Key::ctrl('r') {
                 Some(Action::NextReference(false))
@@ -2157,32 +2237,11 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     if !ed.vim.pending.is_empty() {
         return false;
     }
-    // magit-diff-less/more/default-context: = + ~ under evil-collection.
-    if let Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) =
-        ed.magit.as_mut().map(|v| &mut v.kind)
-        && !k.ctrl
-        && matches!(k.char(), Some('=' | '+' | '~'))
-    {
-        let current = args
-            .iter()
-            .find_map(|a| a.strip_prefix("-U").and_then(|n| n.parse::<usize>().ok()))
-            .unwrap_or(3);
-        let next = match k.char() {
-            Some('=') => Some(current.saturating_sub(1)),
-            Some('+') => Some(current + 1),
-            _ => None,
-        };
-        args.retain(|a| !a.starts_with("-U"));
-        if let Some(n) = next {
-            args.push(format!("-U{n}"));
-        }
-        ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
-        return true;
-    }
     // magit-log-toggle-commit-limit (=) and -double-commit-limit (+);
     // evil-collection leaves - to revert.
     if let Some(Kind::Log(_, args)) = ed.magit.as_mut().map(|v| &mut v.kind)
         && !k.ctrl
+        && !k.alt
         && matches!(k.char(), Some('=' | '+'))
     {
         let limit = log::limit(args);
@@ -2196,6 +2255,23 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         let next = next.filter(|n| *n > 0);
         *args = log::with_limit(args, next);
         ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
+        return true;
+    }
+    // magit-diff-less/more/default-context: = + ~ under evil-collection across
+    // all magit-mode-map buffers (reflog/stashes reserve +/= for log commit limit).
+    if let Some(view) = ed.magit.as_ref()
+        && !k.ctrl
+        && !k.alt
+        && matches!(k.char(), Some('=' | '+' | '~'))
+        && (k.char() == Some('~') || !matches!(view.kind, Kind::Reflog(_) | Kind::Stashes))
+    {
+        let count = 1;
+        let delta = match k.char() {
+            Some('=') => -1,
+            Some('+') => 1,
+            _ => 0,
+        };
+        ed.pending_effect = Some(ExEffect::Magit(Action::DiffContext(delta, count)));
         return true;
     }
     // magit-stashes-section-map: magit-delete-thing on Stashes heading is magit-stash-clear.
@@ -2238,8 +2314,17 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     let action = match k.code {
         KeyCode::Tab => Some(Action::Toggle),
         // evil-collection-magit-visit-worktree-file-on-return: in a file's
-        // diff RET visits the worktree file, S-RET the blob.
-        KeyCode::Enter if !k.shift && in_file_diff(ed) => Some(Action::VisitWorktree),
+        // diff (or status hunk) RET visits the worktree file, S-RET the blob.
+        KeyCode::Enter
+            if !k.shift
+                && (in_file_diff(ed)
+                    || ed.magit.as_ref().is_some_and(|v| {
+                        v.kind == Kind::Status
+                            && matches!(v.action_at(ed.cur.line), Some(RowAction::Hunk(..)))
+                    })) =>
+        {
+            Some(Action::VisitWorktree)
+        }
         // magit-refs-set-show-commit-count.
         KeyCode::Char('y')
             if k.ctrl
@@ -2310,20 +2395,32 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         {
             Some(Action::ReverseInIndex)
         }
-        // magit-stage / magit-unstage on a file, hunk or section, else
+        // magit-stage / magit-unstage on a file, hunk, module or section, else
         // magit-stage-files / magit-unstage-files read the files.
         KeyCode::Char('s') if !k.ctrl => Some(
-            if on_changes(ed, &[Section::Unstaged, Section::Untracked]) {
+            if on_changes(ed, &[Section::Unstaged, Section::Untracked])
+                || ed
+                    .magit
+                    .as_ref()
+                    .is_some_and(|v| matches!(v.action_at(ed.cur.line), Some(RowAction::Module(_))))
+            {
                 Action::Stage
             } else {
                 Action::Misc(misc::Op::StageFiles(false))
             },
         ),
-        KeyCode::Char('u') if !k.ctrl => Some(if on_changes(ed, &[Section::Staged]) {
-            Action::Unstage
-        } else {
-            Action::Misc(misc::Op::UnstageFiles)
-        }),
+        KeyCode::Char('u') if !k.ctrl => Some(
+            if on_changes(ed, &[Section::Staged])
+                || ed
+                    .magit
+                    .as_ref()
+                    .is_some_and(|v| matches!(v.action_at(ed.cur.line), Some(RowAction::Module(_))))
+            {
+                Action::Unstage
+            } else {
+                Action::Misc(misc::Op::UnstageFiles)
+            },
+        ),
         // evil-collection: I stages an untracked file with intent to add.
         KeyCode::Char('I')
             if !k.ctrl
@@ -2408,6 +2505,30 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             } else {
                 sequence::Op::Apply
             }))
+        }
+        // magit-apply on status changes (a on untracked opens magit-am; on
+        // unstaged/staged reports "Change is already in the working tree").
+        KeyCode::Char('a')
+            if !k.ctrl
+                && !k.alt
+                && ed.magit.as_ref().is_some_and(|v| {
+                    v.kind == Kind::Status
+                        && matches!(
+                            v.action_at(ed.cur.line),
+                            Some(RowAction::File(..) | RowAction::Hunk(..))
+                        )
+                }) =>
+        {
+            if ed.magit.as_ref().is_some_and(|v| {
+                matches!(
+                    v.action_at(ed.cur.line),
+                    Some(RowAction::File(_, Section::Untracked))
+                )
+            }) {
+                open_menu(ed, 'w');
+                return true;
+            }
+            Some(Action::ApplyDiff(false))
         }
         // In diff, commit and stash buffers: a applies, - reverses the hunk.
         KeyCode::Char(c @ ('-' | 'a'))
@@ -2590,7 +2711,11 @@ fn on_changes(ed: &Editor, sections: &[Section]) -> bool {
             .magit
             .as_ref()
             .is_some_and(|v| match v.action_at(ed.cur.line) {
-                Some(RowAction::File(..) | RowAction::Hunk(..)) => true,
+                Some(RowAction::File(
+                    _,
+                    Section::Untracked | Section::Unstaged | Section::Staged | Section::Conflicts,
+                ))
+                | Some(RowAction::Hunk(..)) => true,
                 Some(RowAction::Section(s)) => sections.contains(&s),
                 _ => false,
             })
@@ -2878,6 +3003,12 @@ pub enum Question {
     /// magit-reverse in a diff buffer: confirm, with the line at point.
     /// Reverse the hunk at this line: in the worktree, or (true) the index.
     ReverseDiff(usize, bool),
+    /// Reverse a Visual region `lo..=hi` in a diff/patch/stash buffer (in worktree or index).
+    ReverseRegion(usize, usize, bool),
+    /// Discard a hunk/file (None) or Visual region (Some(hi)) in a diff unstaged/staged buffer.
+    DiscardDiff(usize, Option<usize>),
+    /// Keep side of a UU conflict hunk when discarding a conflict hunk (`[o]urs/[b]ase/[t]heirs`).
+    SmergeSide(PathBuf, usize),
     Net(network::Op),
     Diff(diff::Op),
     FindFile,
@@ -2922,7 +3053,8 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                     apply::Kind::UnstageAll => "unstage-all-changes",
                     apply::Kind::StageModified => "stage-all-changes",
                 },
-                Question::ReverseDiff(..) => "reverse",
+                Question::ReverseDiff(..) | Question::ReverseRegion(..) => "reverse",
+                Question::DiscardDiff(..) => "discard",
                 Question::Branch(
                     branch::Op::DeleteUnmerged(_) | branch::Op::DeleteCurrentUnmerged(..),
                 ) => "delete-unmerged-branch",
@@ -3122,7 +3254,28 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 (true, Some(k)) => k.as_str(),
                 _ => text,
             };
-            if !text.is_empty() {
+            let trimmed = text.trim();
+            // transient-read-number-N0 for -U; magit-read-similarity-index for -M/-C.
+            if prefix == "-U" && !trimmed.is_empty() && trimmed.parse::<usize>().is_err() {
+                ed.set_err("Context lines must be a non-negative integer");
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+                return;
+            }
+            if matches!(prefix, "-M" | "-C") {
+                let valid = trimmed.is_empty() || {
+                    let digits = trimmed.strip_suffix('%').unwrap_or(trimmed);
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                };
+                if !valid {
+                    ed.set_err("Please enter a percentage ending in %, or a fraction");
+                    ed.magit_menu = Some(menu);
+                    crate::pick::magit_menu(ed, menu);
+                    return;
+                }
+                ed.magit_values
+                    .insert((arg_menu(menu), prefix), trimmed.to_owned());
+            } else if !text.is_empty() {
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), text.to_owned());
             }
@@ -3185,9 +3338,12 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
         sync_commit_options(ed);
     }
     // magit-prefix-use-buffer-arguments: a log, diff or refs buffer's own
-    // arguments seed its menu (unless configured to "never").
-    if options::string("magit-prefix-use-buffer-arguments", Some("selected")).as_deref()
-        != Some("never")
+    // arguments seed its menu (unless configured to "never"; `D` / `R` refresh
+    // prefixes always inherit the current buffer's arguments and file filters).
+    if menu == 'D'
+        || menu == 'R'
+        || options::string("magit-prefix-use-buffer-arguments", Some("selected")).as_deref()
+            != Some("never")
     {
         match ed.magit.as_ref().map(|v| &v.kind) {
             Some(Kind::FileLog(_, follow)) if menu == 'l' => {
@@ -3205,11 +3361,12 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
                 let args = args.clone();
                 set_menu_arguments(ed, 'y', &args);
             }
-            // A buffer's file limit stays with that buffer.
+            // A buffer's file limit stays with that buffer (`D` keeps it, `d` strips it).
             Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) if menu == 'd' || menu == 'D' => {
+                let keep_files = menu == 'D';
                 let args: Vec<String> = args
                     .iter()
-                    .filter(|a| !a.starts_with("-- ") && *a != "--cached")
+                    .filter(|a| (keep_files || !a.starts_with("-- ")) && *a != "--cached")
                     .cloned()
                     .collect();
                 set_menu_arguments(ed, 'd', &args);
@@ -3218,10 +3375,11 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
                 if let Some(v) = ed.magit.as_ref()
                     && !v.patch_args.is_empty()
                 {
+                    let keep_files = menu == 'D';
                     let args: Vec<String> = v
                         .patch_args
                         .iter()
-                        .filter(|a| !a.starts_with("-- ") && *a != "--cached")
+                        .filter(|a| (keep_files || !a.starts_with("-- ")) && *a != "--cached")
                         .cloned()
                         .collect();
                     set_menu_arguments(ed, 'd', &args);
@@ -3342,8 +3500,20 @@ fn file_body(
             continue;
         }
         let folded = hunk.is_some_and(|i| closed_hunks.contains(&(path.to_path_buf(), staged, i)));
+        let is_removed = if bytes.starts_with(b"@@") || bytes.starts_with(b"\\") {
+            true
+        } else {
+            // Combined diffs (diff --cc) have 2 prefix columns; only a '-' in all/any col without '+' removes from result.
+            let combined =
+                d.bytes.starts_with(b"diff --cc ") || d.bytes.starts_with(b"diff --combined ");
+            if combined {
+                bytes.get(..2).is_some_and(|p| p.contains(&b'-'))
+            } else {
+                bytes.starts_with(b"-")
+            }
+        };
         if folded && !is_header {
-            if !bytes.starts_with(b"-") && !bytes.starts_with(b"@@") {
+            if !is_removed {
                 source_line += 1;
             }
             continue;
@@ -3351,6 +3521,11 @@ fn file_body(
         let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(20_000)])
             .trim_end_matches('\n')
             .to_string();
+        if options::flag("magit-diff-hide-trailing-cr-characters", cfg!(windows))
+            && text.ends_with('\r')
+        {
+            text.pop();
+        }
         if folded && is_header {
             text.push_str(indicator);
         }
@@ -3359,7 +3534,7 @@ fn file_body(
             text: label(std::path::Path::new(&text)),
             action: hunk.map(|i| RowAction::Hunk(path.to_path_buf(), staged, i, source_line)),
         });
-        if hunk.is_some() && !bytes.starts_with(b"-") && !bytes.starts_with(b"@@") {
+        if hunk.is_some() && !is_removed {
             source_line += 1;
         }
     }
@@ -3894,12 +4069,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Diff merges",
                     CycleOption("--diff-merges="),
                 ),
-                (
-                    "-M",
-                    "Tune arguments",
-                    "Detect renames",
-                    ToggleOption(MenuOption::DiffRenames),
-                ),
+                ("-M", "Tune arguments", "Detect renames", ReadOption("-M")),
                 (
                     "-x",
                     "Tune arguments",
@@ -3925,12 +4095,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ToggleOption(MenuOption::Switch('d', "--irreversible-delete")),
                 ),
                 ("-U", "Context arguments", "Context lines", ReadOption("-U")),
-                (
-                    "-C",
-                    "Tune arguments",
-                    "Detect copies",
-                    ToggleOption(MenuOption::Switch('d', "-C")),
-                ),
+                ("-C", "Tune arguments", "Detect copies", ReadOption("-C")),
                 (
                     "-H",
                     "Tune arguments",
@@ -3944,7 +4109,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ToggleOption(MenuOption::Switch('d', "-R")),
                 ),
                 (
-                    "=m",
+                    "-m",
                     "Tune arguments",
                     "Color moved lines",
                     CycleOption("--color-moved="),
@@ -6070,6 +6235,7 @@ pub fn choices(menu: char, prefix: &str) -> &'static [&'static str] {
         "-Xdiff-algorithm=" => &["default", "minimal", "patience", "histogram"],
         "--color-moved=" => &["default", "plain", "blocks", "zebra", "dimmed-zebra"],
         "--color-moved-ws=" => &[
+            "no",
             "ignore-space-at-eol",
             "ignore-space-change",
             "ignore-all-space",
@@ -6320,7 +6486,7 @@ fn save_level(menu: char, suffix: Option<&str>, level: u8) -> Result<(), String>
     std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| format!("{}: {e}", file.display()))
 }
 /// A prefix's :value, the arguments a fresh invocation starts with.
-fn default_arguments(menu: char) -> Vec<String> {
+pub fn default_arguments(menu: char) -> Vec<String> {
     let args: &[&str] = match menu {
         // magit-log-arguments' default.
         'l' => &["-n256", "--graph", "--decorate"],

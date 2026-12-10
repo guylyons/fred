@@ -479,7 +479,11 @@ impl Repo {
             patch.extend_from_slice(b"\nNotes\n");
             patch.extend(notes);
         }
-        let files: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-- ")).collect();
+        let files: Vec<String> = args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|s| super::status::split_filter_paths(&self.root, s))
+            .collect();
         let flags: Vec<&str> = args
             .iter()
             .filter(|a| !a.starts_with("-- "))

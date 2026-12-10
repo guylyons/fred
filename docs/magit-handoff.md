@@ -20,7 +20,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 ## Where things are
 
 - **Worktree**: `/Users/glyons/github/personal/fred.magit-parity`, branch
-  `magit-parity`, synced with `main` through `b1c2bd5` plus Track 3. Do
+  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 6. Do
   all Magit parity work here. Never touch `main` unless asked. Never push.
 - **Worktree tool**: the owner uses worktrunk (`wt list`, `wt switch --create
   <branch> -y`, `wt remove`, `wt merge`), not raw `git worktree`.
@@ -36,14 +36,11 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
   `done` rows.
 - **Work list**: `docs/magit-scenarios.md`, which is generated. Rows marked
   `gap:` in `docs/magit-key-map.md` are known key gaps:
-  - `+`/`=`/`~` only change diff context in diff buffers.
   - `+`/`=` only change the log limit in log buffers.
-  - `a` on a status file or hunk does nothing.
-  - `s`/`u` on a status module section does nothing.
 
 ## Score and tracks
 
-The roadmap score is **25/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), and 6 (stash) are accepted. A track
+The roadmap score is **35/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), and 6 (stash) are accepted. A track
 earns its points only when **all five gates** pass:
 
 1. Source and option mapping is done.
@@ -58,8 +55,8 @@ Partial work scores 0.
 |---|---|---|
 | 2 menus/sections | magit-section.el, magit-mode.el, transient behavior | **accepted (7/7)** |
 | 3 status/refresh | magit-status.el | **accepted (7/7)** |
-| 4 diff/apply/reset | magit-diff.el, magit-apply.el, magit-reset.el, magit-files.el | next |
-| 5 commit | magit-commit.el, git-commit.el | not started |
+| 4 diff/apply/reset | magit-diff.el, magit-apply.el, magit-reset.el, magit-files.el | **accepted (10/10)** |
+| 5 commit | magit-commit.el, git-commit.el | next |
 | 6 stash | magit-stash.el | **accepted (6/6)** |
 | 7 sequence/merge | magit-sequence.el, git-rebase.el, magit-merge.el, magit-ediff.el | not started |
 | 8–16 | log, branch, network, tags/notes, blame/bisect, modules, repo files, patch/bundle, config | not started |
@@ -89,7 +86,7 @@ them. **Work one track at a time and commit after each closed item.**
   `always`/`selected`/`current`/`never` buffer-argument options, live
   `magit-save-repository-buffers`/`magit-refresh-verbose`, collision-free
   locked buffer slots, Gate 5 reviewed (`src/session/tests/magit_t02_menus.rs`).
-- Track 3 `feat(magit): complete Track 3 (status and refresh) parity`
+- `871cf44` `feat(magit): complete Track 3 (status and refresh) parity`
   (accepted 7/7, roadmap 25/100): configurable `magit-status-headers-hook` and
   `magit-status-sections-hook`, error/diff-filter/user/repo/remote/hash headers,
   optional file sections (`tracked`, `ignored`, `assume-unchanged`,
@@ -99,25 +96,30 @@ them. **Work one track at a time and commit after each closed item.**
   args with `--unidiff-zero` hunk apply, `magit-status-margin` stamps for
   collapsed sections, `magit-init` Tab completion, Gate 5 reviewed
   (`src/session/tests/magit_t03_status.rs`).
+- Track 4 `feat(magit): complete Track 4 (diff, staging, discard, reset and blobs) parity`
+  (accepted 10/10, roadmap 35/100): Visual sub-hunk/multi-hunk/multi-file region
+  operations in Status and Diff buffers, CRLF-preserving smerge across file/Status/Diff,
+  all 18 diff infixes & `+`/`=`/`~` context across all section modes, `M-Tab`
+  3-state diff cycle, unified `Kind::Patch` revision view with jumps & options,
+  `visit_offset` & rename-aware `restore_line`, reset message-ring saving &
+  worktree-index RAII cleanup, all 6 Track 4 `gap:` notes closed, Gate 5 reviewed
+  (`src/session/tests/magit_t04_diff.rs`).
 
-## Next up: Track 4 (Diff, staging, discard, reset and blobs, 10 points)
+## Next up: Track 5 (Commit and message editing, 8 points)
 
 Start here next — working tree on `magit-parity`:
 
 - **Upstream reference**: `/private/tmp/fred-magit-upstream/lisp/` —
-  `magit-diff.el`, `magit-apply.el`, `magit-reset.el`, `magit-files.el`.
-- **Scenario file**: `src/session/tests/magit_t04_diff.rs`.
+  `magit-commit.el`, `git-commit.el`.
+- **Scenario file**: `src/session/tests/magit_t05_commit.rs`.
 - **Check gaps first**:
-  - `grep -E "^magit-(diff|apply|reset|files)\.el," docs/magit-parity.csv`
-  - `grep -E "magit-(diff|apply|reset|files)\.el" docs/magit-scenarios.md`
-  - Check remaining `gap:` lines in `docs/magit-key-map.md` relevant to diff/apply
-    (`+`/`=`/`~` diff context outside diff buffers, `a` on a status file/hunk,
-    `s`/`u` on a status module section).
+  - `grep -E "^(magit-commit|git-commit)\.el," docs/magit-parity.csv`
+  - `grep -E "(magit-commit|git-commit)\.el" docs/magit-scenarios.md`
 - Follow the five gates below (including Gate 5 independent review + fixes),
-  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 35/100),
-  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 4 commit.
-- Subsequent tracks in roadmap order: Track 5 (commit, 8 pts), Track 7
-  (sequence/merge/ediff, 9 pts), then 8–16.
+  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 43/100),
+  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 5 commit.
+- Subsequent tracks in roadmap order: Track 7 (sequence/merge/ediff, 9 pts),
+  then 8–16.
 
 ## How to work a track
 
@@ -157,7 +159,7 @@ FRED_MAGIT_COVERAGE=/tmp/cov cargo test --lib write_scenario_matrix -- --ignored
 
 ### Before each commit
 
-- `cargo test --lib` (848 passed, 0 failed, 10 ignored on `magit-parity`).
+- `cargo test --lib` (861 passed, 0 failed, 10 ignored on `magit-parity`).
 - `cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments`
   (zero warnings in touched files; 3 pre-existing unrelated lints remain in
   `src/session.rs` and `src/treesitter/langs.rs`).

@@ -484,9 +484,6 @@ impl Repo {
         staged: bool,
         extra: &[String],
     ) -> Result<Diff, String> {
-        let has_unified = extra
-            .iter()
-            .any(|x| x.starts_with("-U") || x.starts_with("--unified="));
         let mut a: Vec<&str> = vec![
             "-c",
             "diff.noprefix=false",
@@ -499,9 +496,6 @@ impl Repo {
             "--no-color",
             "--no-renames",
         ];
-        if !has_unified {
-            a.push("--unified=3");
-        }
         for x in extra {
             if !x.starts_with("-- ")
                 && x != "--stat"
@@ -519,18 +513,16 @@ impl Repo {
         let mut hunks: Vec<Hunk> = vec![];
         let mut offset = 0;
         for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if line.starts_with(b"@@ ") {
+            if line.starts_with(b"@@ ") || line.starts_with(b"@@@ ") {
                 if let Some(h) = hunks.last_mut() {
                     h.end = offset;
                 }
                 let header = String::from_utf8_lossy(line);
-                let range = header.split_whitespace().nth(2).unwrap_or("+1");
-                let target = range
-                    .trim_start_matches('+')
-                    .split(',')
-                    .next()
-                    .unwrap_or("1")
-                    .parse::<usize>()
+                let target = header
+                    .split_whitespace()
+                    .find_map(|w| w.strip_prefix('+'))
+                    .and_then(|w| w.split(',').next())
+                    .and_then(|n| n.parse::<usize>().ok())
                     .unwrap_or(1);
                 hunks.push(Hunk {
                     start: offset,
@@ -558,6 +550,44 @@ impl Repo {
     /// Apply one hunk of DIFF with these `git apply` arguments (--cached,
     /// --index, --reverse), after checking it still matches the repository.
     pub fn apply_hunk_with(&self, diff: &Diff, hunk: usize, mode: &[&str]) -> Result<(), String> {
+        let patch = self.verified_hunk_patch(diff, &[hunk])?;
+        self.run_hunk_patch(diff, &patch, mode)
+    }
+    /// Build and freshness-verify a patch for one or more hunks of `diff`.
+    pub fn verified_hunk_patch(&self, diff: &Diff, hunks: &[usize]) -> Result<Vec<u8>, String> {
+        let status = self.status()?;
+        let entry = status
+            .entries
+            .iter()
+            .find(|e| e.path == diff.path)
+            .ok_or("file changed; refresh and select again")?;
+        if entry.conflict || entry.old_path.is_some() {
+            return Err("use whole-file staging for conflicts or renames".into());
+        }
+        let current = self.diff_with_args(&diff.path, diff.staged, &diff.args)?;
+        if current != *diff {
+            return Err("repository changed; refresh and select the hunk again".into());
+        }
+        let header_end = diff.hunks.first().ok_or("no hunk")?.start;
+        let mut patch = diff.bytes[..header_end].to_vec();
+        for &i in hunks {
+            let h = diff
+                .hunks
+                .get(i)
+                .ok_or("no textual hunk; use the whole-file operation")?;
+            patch.extend_from_slice(&diff.bytes[h.start..h.end]);
+        }
+        Ok(patch)
+    }
+    /// Build and freshness-verify a partial sub-hunk patch for lines `lo..=hi`.
+    pub fn verified_hunk_region_patch(
+        &self,
+        diff: &Diff,
+        hunk: usize,
+        lo: usize,
+        hi: usize,
+        reverse: bool,
+    ) -> Result<Vec<u8>, String> {
         let status = self.status()?;
         let entry = status
             .entries
@@ -576,8 +606,14 @@ impl Repo {
             .get(hunk)
             .ok_or("no textual hunk; use the whole-file operation")?;
         let header_end = diff.hunks.first().ok_or("no hunk")?.start;
-        let mut patch = diff.bytes[..header_end].to_vec();
-        patch.extend_from_slice(&diff.bytes[h.start..h.end]);
+        let raw_hunk = diff.bytes[h.start..h.end]
+            .strip_suffix(b"\n")
+            .unwrap_or(&diff.bytes[h.start..h.end]);
+        let hunk_lines: Vec<&[u8]> = raw_hunk.split(|b| *b == b'\n').collect();
+        super::diff::hunk_region_patch(&diff.bytes[..header_end], &hunk_lines, lo, hi, reverse)
+    }
+    /// Run `git apply` on a pre-verified patch with `mode` flags (`--reject` skips `--check`).
+    pub fn run_hunk_patch(&self, diff: &Diff, patch: &[u8], mode: &[&str]) -> Result<(), String> {
         let mut args: Vec<OsString> = ["apply", "--recount", "--whitespace=nowarn"]
             .iter()
             .map(OsString::from)
@@ -586,10 +622,31 @@ impl Repo {
             args.push("--unidiff-zero".into());
         }
         args.extend(mode.iter().map(OsString::from));
-        let mut check = args.clone();
-        check.push("--check".into());
-        self.run(&check, Some(&patch))?;
-        self.run(&args, Some(&patch)).map(|_| ())
+        if !mode.contains(&"--reject") {
+            let mut check = args.clone();
+            check.push("--check".into());
+            self.run(&check, Some(patch))?;
+        }
+        self.run(&args, Some(patch)).map(|_| ())
+    }
+    /// Apply a partial line range `lo..=hi` (0-based within the hunk, 0 = `@@`)
+    /// of one hunk, or multiple hunks (`hunks`) of `diff`.
+    pub fn apply_hunk_region(
+        &self,
+        diff: &Diff,
+        hunk: usize,
+        lo: usize,
+        hi: usize,
+        mode: &[&str],
+    ) -> Result<(), String> {
+        let reverse = mode.contains(&"--reverse");
+        let patch = self.verified_hunk_region_patch(diff, hunk, lo, hi, reverse)?;
+        self.run_hunk_patch(diff, &patch, mode)
+    }
+    /// Apply multiple hunks of `diff` in one `git apply` invocation.
+    pub fn apply_hunks(&self, diff: &Diff, hunks: &[usize], mode: &[&str]) -> Result<(), String> {
+        let patch = self.verified_hunk_patch(diff, hunks)?;
+        self.run_hunk_patch(diff, &patch, mode)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -705,9 +762,17 @@ impl Repo {
     /// magit-revision-mode's buffer: the heading, magit-revision-headers-format,
     /// related refs, the message, notes, then the diffstat and diff.
     pub fn commit_patch(&self, id: &str) -> Result<Vec<u8>, String> {
-        self.commit_patch_with_args(id, &[])
+        self.commit_patch_with_explicit_args(id, &[], true)
     }
     pub fn commit_patch_with_args(&self, id: &str, args: &[String]) -> Result<Vec<u8>, String> {
+        self.commit_patch_with_explicit_args(id, args, false)
+    }
+    pub fn commit_patch_with_explicit_args(
+        &self,
+        id: &str,
+        args: &[String],
+        default_when_empty: bool,
+    ) -> Result<Vec<u8>, String> {
         use super::options;
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("invalid commit hash".into());
@@ -876,13 +941,17 @@ impl Repo {
         let mut show: Vec<String> = ["-c", "core.quotePath=false", "show", "--format="]
             .map(String::from)
             .to_vec();
-        let files: Vec<&str> = args.iter().filter_map(|a| a.strip_prefix("-- ")).collect();
+        let files: Vec<String> = args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|s| super::status::split_filter_paths(&self.root, s))
+            .collect();
         let flags: Vec<&str> = args
             .iter()
             .filter(|a| !a.starts_with("-- "))
             .map(String::as_str)
             .collect();
-        if flags.is_empty() {
+        if flags.is_empty() && default_when_empty {
             show.push("--stat".into());
             show.extend(options::strings("magit-diff-extra-stat-arguments", &[]));
             show.push("--no-ext-diff".into());
@@ -909,7 +978,7 @@ impl Repo {
             ]
             .map(String::from),
         );
-        for f in files {
+        for f in &files {
             show.push(format!(":(literal){f}"));
         }
         let show: Vec<&str> = show.iter().map(String::as_str).collect();

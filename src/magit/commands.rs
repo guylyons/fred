@@ -292,7 +292,24 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
             Some(super::Action::Branch(super::branch::Op::UpdateDefault))
         }
         "magit-section-toggle" | "magit-mouse-toggle-section" => Some(Toggle),
-        "magit-visit-thing" | "magit-diff-visit-file" => Some(Visit),
+        "magit-visit-thing"
+        | "magit-diff-visit-file"
+        | "magit-diff-visit-file-other-window"
+        | "magit-diff-visit-file-other-frame"
+        | "magit-diff-show-or-scroll-up"
+        | "magit-diff-show-or-scroll-down" => Some(Visit),
+        "magit-diff-visit-worktree-file"
+        | "magit-diff-visit-worktree-file-other-window"
+        | "magit-diff-visit-worktree-file-other-frame" => Some(VisitWorktree),
+        "magit-jump-to-diffstat-or-diff" => Some(RevisionJump("toggle")),
+        "magit-diff-more-context" => Some(DiffContext(1, 1)),
+        "magit-diff-less-context" => Some(DiffContext(-1, 1)),
+        "magit-diff-default-context" => Some(DiffContext(0, 1)),
+        "magit-smerge-keep-current" => Some(Smerge(super::smerge::Keep::Current)),
+        "magit-smerge-keep-upper" => Some(Smerge(super::smerge::Keep::Upper)),
+        "magit-smerge-keep-base" => Some(Smerge(super::smerge::Keep::Base)),
+        "magit-smerge-keep-lower" => Some(Smerge(super::smerge::Keep::Lower)),
+        "magit-smerge-keep-all" => Some(Smerge(super::smerge::Keep::All)),
         "magit-section-show" => Some(Fold(Fold::Show)),
         "magit-section-hide" => Some(Fold(Fold::Hide)),
         "magit-section-show-children" => Some(Fold(Fold::ShowChildren)),
