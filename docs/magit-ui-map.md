@@ -587,12 +587,6 @@ does something else; `missing`: not in Fred's menu.
 Ported commands `:Magit NAME` cannot run: they are bound
 in a buffer's keymap only.
 
-- git-commit-prev-message
-- git-commit-next-message
-- git-commit-search-message-backward
-- git-commit-search-message-forward
-- git-commit-mode
-- global-git-commit-mode
 - git-rebase-pick
 - git-rebase-drop
 - git-rebase-reword

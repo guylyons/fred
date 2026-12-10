@@ -10,43 +10,43 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 
 | Status | Entries |
 | --- | ---: |
-| configured | 47 |
-| default only | 79 |
-| exercised | 297 |
-| key map | 62 |
-| none | 431 |
+| configured | 61 |
+| default only | 71 |
+| exercised | 336 |
+| key map | 56 |
+| none | 392 |
 
 | Source | Kind | Entry | Status | Scenarios |
 | --- | --- | --- | --- | --- |
-| git-commit.el | option | git-commit-finish-query-functions | none |  |
-| git-commit.el | option | git-commit-style-convention-checks | default only | magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_commit_draft_survives_failed_hook_and_resumes, magit_commit_menu_all_option_uses_saved_files +8 |
-| git-commit.el | option | git-commit-summary-max-length | default only | magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_commit_draft_survives_failed_hook_and_resumes, magit_commit_menu_all_option_uses_saved_files +8 |
-| git-commit.el | option | git-commit-trailers | none |  |
-| git-commit.el | option | git-commit-use-local-message-ring | default only | key_map_is_current, magit_draft_trailers_and_message_history, magit_t04_reset_workflows +3 |
-| git-commit.el | command | git-commit-prev-message | key map |  |
-| git-commit.el | command | git-commit-next-message | key map |  |
-| git-commit.el | command | git-commit-search-message-backward | key map |  |
-| git-commit.el | command | git-commit-search-message-forward | key map |  |
-| git-commit.el | command | git-commit-save-message | none |  |
-| git-commit.el | command | git-commit-insert-changelog-gnu | none |  |
-| git-commit.el | command | git-commit-insert-changelog-plain | none |  |
-| git-commit.el | command | git-commit-insert-trailer | exercised | magit_draft_trailers_and_message_history |
-| git-commit.el | command | git-commit-ack | none |  |
-| git-commit.el | command | git-commit-modified | none |  |
-| git-commit.el | command | git-commit-review | none |  |
-| git-commit.el | command | git-commit-signoff | none |  |
-| git-commit.el | command | git-commit-test | none |  |
-| git-commit.el | command | git-commit-cc | exercised | magit_draft_trailers_and_message_history |
-| git-commit.el | command | git-commit-reported | none |  |
-| git-commit.el | command | git-commit-suggested | none |  |
-| git-commit.el | command | git-commit-co-authored | none |  |
-| git-commit.el | command | git-commit-co-developed | none |  |
-| git-commit.el | option | git-commit-post-finish-hook | default only | magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_commit_draft_survives_failed_hook_and_resumes, magit_commit_menu_all_option_uses_saved_files +4 |
-| git-commit.el | command | git-commit-insert-pseudo-header | exercised | magit_draft_trailers_and_message_history |
-| git-commit.el | command | git-commit-mode | key map |  |
-| git-commit.el | command | git-commit-mode-menu | exercised | commit_menu_paint, key_map_is_current, leader_m_routes_and_cancels +21 |
-| git-commit.el | command | global-git-commit-mode | key map |  |
-| git-commit.el | option | global-git-commit-mode | default only | magit_git_commit_mode_for_messages_git_is_waiting_for |
+| git-commit.el | option | git-commit-finish-query-functions | configured | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | option | git-commit-style-convention-checks | configured | magit_t05_git_commit_trailers_history_search_style_and_modes, magit_t05_review_regressions |
+| git-commit.el | option | git-commit-summary-max-length | configured | magit_t05_git_commit_trailers_history_search_style_and_modes, magit_t05_review_regressions |
+| git-commit.el | option | git-commit-trailers | configured | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | option | git-commit-use-local-message-ring | configured | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-prev-message | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes, magit_t05_review_regressions |
+| git-commit.el | command | git-commit-next-message | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-search-message-backward | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-search-message-forward | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-save-message | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-insert-changelog-gnu | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-insert-changelog-plain | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-insert-trailer | exercised | magit_draft_trailers_and_message_history, magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-ack | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-modified | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-review | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-signoff | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-test | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-cc | exercised | magit_draft_trailers_and_message_history, magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-reported | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-suggested | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-co-authored | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-co-developed | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | option | git-commit-post-finish-hook | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_review_regressions |
+| git-commit.el | command | git-commit-insert-pseudo-header | exercised | magit_draft_trailers_and_message_history, magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | command | git-commit-mode | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes, magit_t05_review_regressions |
+| git-commit.el | command | git-commit-mode-menu | exercised | commit_menu_paint, key_map_is_current, leader_m_routes_and_cancels +25 |
+| git-commit.el | command | global-git-commit-mode | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
+| git-commit.el | option | global-git-commit-mode | configured | magit_t05_git_commit_trailers_history_search_style_and_modes |
 | git-rebase.el | option | git-rebase-auto-advance | default only | magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys |
 | git-rebase.el | option | git-rebase-show-instructions | none |  |
 | git-rebase.el | option | git-rebase-confirm-cancel | none |  |
@@ -97,14 +97,14 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-apply.el | command | magit-smerge-keep-base | exercised | magit_t04_smerge_status_and_file |
 | magit-apply.el | command | magit-smerge-keep-lower | exercised | magit_t04_review_regressions, magit_t04_smerge_status_and_file |
 | magit-apply.el | command | magit-smerge-keep-all | exercised | magit_t04_smerge_status_and_file |
-| magit-autorevert.el | option | magit-auto-revert-tracked-only | default only | magit_abort_dwim_update_index_and_auto_revert, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_apply_and_reverse_hunks_from_a_commit_buffer +20 |
+| magit-autorevert.el | option | magit-auto-revert-tracked-only | default only | magit_abort_dwim_update_index_and_auto_revert, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_apply_and_reverse_hunks_from_a_commit_buffer +23 |
 | magit-autorevert.el | option | magit-auto-revert-immediately | none |  |
 | magit-autorevert.el | command | magit-auto-revert-mode | none |  |
-| magit-autorevert.el | option | magit-auto-revert-mode | default only | a_chat_pane_left_on_its_prompt_follows_the_reply, a_clean_lock_left_by_a_dead_fred_is_removed_silently, a_dropped_file_behind_a_swap_question_still_replaces_the_stand_in +249 |
+| magit-autorevert.el | option | magit-auto-revert-mode | default only | a_chat_pane_left_on_its_prompt_follows_the_reply, a_clean_lock_left_by_a_dead_fred_is_removed_silently, a_dropped_file_behind_a_swap_question_still_replaces_the_stand_in +253 |
 | magit-base.el | option | magit-dwim-selection | none |  |
-| magit-base.el | option | magit-no-confirm | configured | magit_t06_stash_apply_pop_from_file_and_3way_reject_fallback |
-| magit-base.el | option | magit-slow-confirm | default only | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_discard_reverse_stage_and_unstage_all, magit_file_dispatch_stages_renames_deletes_and_checks_out +7 |
-| magit-base.el | option | magit-no-message | default only | magit_abort_dwim_update_index_and_auto_revert, magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_dired_stage_and_log_marked_files +17 |
+| magit-base.el | option | magit-no-confirm | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t06_stash_apply_pop_from_file_and_3way_reject_fallback |
+| magit-base.el | option | magit-slow-confirm | default only | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_discard_reverse_stage_and_unstage_all, magit_file_dispatch_stages_renames_deletes_and_checks_out +9 |
+| magit-base.el | option | magit-no-message | default only | magit_abort_dwim_update_index_and_auto_revert, magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_dired_stage_and_log_marked_files +18 |
 | magit-base.el | option | magit-verbose-messages | none |  |
 | magit-base.el | option | magit-ellipsis | default only | magit_log_margin_and_hunk_styles, magit_t06_stash_list_margin_autostash_show_diff_args_and_jump, margin_ages_widths_stamps_and_refinement |
 | magit-base.el | command | magit-whitespace-disallowed | key map |  |
@@ -151,7 +151,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-branch.el | option | magit-branch-adjust-remote-upstream-alist | default only | branch_start_point_first_and_upstream_adjustment |
 | magit-branch.el | option | magit-branch-rename-push-target | default only | branch_suffixes_follow_magit_branch, rename_offers_to_rename_the_push_target |
 | magit-branch.el | option | magit-branch-direct-configure | default only | key_map_is_current, leader_m_routes_and_cancels, magit_abort_dwim_update_index_and_auto_revert +13 |
-| magit-branch.el | option | magit-published-branches | default only | magit_file_dispatch_trace_and_edit_line_commit, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys +1 |
+| magit-branch.el | option | magit-published-branches | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_review_regressions |
 | magit-branch.el | command | magit-branch | exercised | key_map_is_current, leader_m_routes_and_cancels, magit_abort_dwim_update_index_and_auto_revert +9 |
 | magit-branch.el | command | magit-checkout | exercised | leader_m_routes_and_cancels, magit_branch_picker_switches_and_preserves_unsaved_buffer |
 | magit-branch.el | command | magit-branch-create | exercised | magit_abort_dwim_update_index_and_auto_revert, magit_t02_section_navigation_refresh_status_and_buffer_args |
@@ -184,7 +184,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-bundle.el | command | magit-bundle-update-tracked | none |  |
 | magit-bundle.el | command | magit-bundle-verify | none |  |
 | magit-bundle.el | command | magit-bundle-list-heads | none |  |
-| magit-bundle.el | command | transient:magit-bundle-create:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +1 |
+| magit-bundle.el | command | transient:magit-bundle-create:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +2 |
 | magit-bundle.el | command | transient:magit-bundle-create:--branches= | none |  |
 | magit-bundle.el | command | transient:magit-bundle-create:--exclude= | none |  |
 | magit-bundle.el | command | transient:magit-bundle-create:--glob= | none |  |
@@ -193,7 +193,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-clone.el | option | magit-clone-set-remote-head | default only | clone_regular_sparse_and_into_non_empty_directory |
 | magit-clone.el | option | magit-clone-set-remote.pushDefault | default only | clone_regular_sparse_and_into_non_empty_directory |
 | magit-clone.el | option | magit-clone-default-directory | default only | clone_regular_sparse_and_into_non_empty_directory |
-| magit-clone.el | option | magit-clone-always-transient | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, commit_menu_paint +106 |
+| magit-clone.el | option | magit-clone-always-transient | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, commit_menu_paint +110 |
 | magit-clone.el | option | magit-clone-name-alist | default only | clone_names_become_urls |
 | magit-clone.el | option | magit-clone-url-format | default only | clone_names_become_urls |
 | magit-clone.el | option | magit-post-clone-hook | default only | clone_regular_sparse_and_into_non_empty_directory |
@@ -216,42 +216,42 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-clone.el | command | transient:magit-clone:--shared | none |  |
 | magit-clone.el | command | transient:magit-clone:--single-branch | none |  |
 | magit-clone.el | command | transient:magit-clone:--template= | none |  |
-| magit-commit.el | option | magit-commit-ask-to-stage | default only | commit_fixup_family_follows_magit_commit |
-| magit-commit.el | option | magit-commit-show-diff | none |  |
-| magit-commit.el | option | magit-commit-extend-override-date | none |  |
-| magit-commit.el | option | magit-commit-reword-override-date | default only | magit_reword_preserves_staged_changes_and_rejects_moved_head |
-| magit-commit.el | option | magit-commit-squash-confirm | default only | magit_log_select_navigation_and_history |
-| magit-commit.el | command | magit-commit | exercised | commit_menu_paint, key_map_is_current, leader_m_routes_and_cancels +21 |
-| magit-commit.el | command | magit-commit-create | exercised | leader_m_routes_and_cancels, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_commit_draft_survives_failed_hook_and_resumes +13 |
-| magit-commit.el | command | magit-commit-extend | none |  |
-| magit-commit.el | command | magit-commit-amend | exercised | magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_delayed_amend_draft_does_not_replace_newer_input, magit_recovered_amend_keeps_mode_options_and_head_guard +4 |
-| magit-commit.el | command | magit-commit-reword | exercised | magit_reword_preserves_staged_changes_and_rejects_moved_head |
-| magit-commit.el | command | magit-commit-fixup | exercised | magit_log_select_navigation_and_history |
-| magit-commit.el | command | magit-commit-squash | none |  |
-| magit-commit.el | command | magit-commit-alter | none |  |
-| magit-commit.el | command | magit-commit-augment | none |  |
-| magit-commit.el | command | magit-commit-revise | none |  |
-| magit-commit.el | command | magit-commit-instant-fixup | none |  |
-| magit-commit.el | command | magit-commit-instant-squash | none |  |
-| magit-commit.el | command | magit-commit-reshelve | none |  |
-| magit-commit.el | command | magit-commit-absorb-modules | none |  |
-| magit-commit.el | command | magit-commit-absorb | none |  |
-| magit-commit.el | command | magit-commit-autofixup | none |  |
-| magit-commit.el | command | magit-commit-add-log | exercised | magit_reverse_in_index_add_log_and_copy_diff |
-| magit-commit.el | option | magit-post-commit-hook | none |  |
-| magit-commit.el | command | magit-autofixup:--context | none |  |
-| magit-commit.el | command | magit-autofixup:--strict | none |  |
-| magit-commit.el | command | magit-commit:--date | none |  |
-| magit-commit.el | command | magit-commit:--reedit-message | exercised | magit_commit_reuse_and_reedit_message |
-| magit-commit.el | command | magit-commit:--reuse-message | exercised | magit_commit_reuse_and_reedit_message |
-| magit-commit.el | command | transient:magit-commit-absorb:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
-| magit-commit.el | command | transient:magit-commit-absorb:--verbose | none |  |
-| magit-commit.el | command | transient:magit-commit-autofixup:-vv | none |  |
-| magit-commit.el | command | transient:magit-commit:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +1 |
-| magit-commit.el | command | transient:magit-commit:--allow-empty | exercised | magit_draft_menu_options_match_display_and_real_commit |
+| magit-commit.el | option | magit-commit-ask-to-stage | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t05_review_regressions |
+| magit-commit.el | option | magit-commit-show-diff | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_git_commit_trailers_history_search_style_and_modes, magit_t05_review_regressions |
+| magit-commit.el | option | magit-commit-extend-override-date | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_review_regressions |
+| magit-commit.el | option | magit-commit-reword-override-date | configured | magit_t05_commit_create_amend_extend_reword_and_options |
+| magit-commit.el | option | magit-commit-squash-confirm | configured | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit | exercised | commit_menu_paint, key_map_is_current, leader_m_routes_and_cancels +25 |
+| magit-commit.el | command | magit-commit-create | exercised | leader_m_routes_and_cancels, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_commit_draft_survives_failed_hook_and_resumes +16 |
+| magit-commit.el | command | magit-commit-extend | exercised | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_review_regressions |
+| magit-commit.el | command | magit-commit-amend | exercised | magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_delayed_amend_draft_does_not_replace_newer_input, magit_recovered_amend_keeps_mode_options_and_head_guard +6 |
+| magit-commit.el | command | magit-commit-reword | exercised | magit_reword_preserves_staged_changes_and_rejects_moved_head, magit_t05_commit_create_amend_extend_reword_and_options |
+| magit-commit.el | command | magit-commit-fixup | exercised | magit_log_select_navigation_and_history, magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-squash | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-alter | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-augment | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-revise | exercised | magit_log_select_navigation_and_history, magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-instant-fixup | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-instant-squash | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-reshelve | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-absorb-modules | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-absorb | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-autofixup | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit-add-log | exercised | magit_reverse_in_index_add_log_and_copy_diff, magit_t05_git_commit_trailers_history_search_style_and_modes, magit_t05_review_regressions |
+| magit-commit.el | option | magit-post-commit-hook | configured | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t05_review_regressions |
+| magit-commit.el | command | magit-autofixup:--context | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-autofixup:--strict | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | magit-commit:--date | exercised | magit_t05_commit_create_amend_extend_reword_and_options |
+| magit-commit.el | command | magit-commit:--reedit-message | exercised | magit_commit_reuse_and_reedit_message, magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_review_regressions |
+| magit-commit.el | command | magit-commit:--reuse-message | exercised | magit_commit_reuse_and_reedit_message, magit_t05_review_regressions |
+| magit-commit.el | command | transient:magit-commit-absorb:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
+| magit-commit.el | command | transient:magit-commit-absorb:--verbose | exercised | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | transient:magit-commit-autofixup:-vv | exercised | magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-commit.el | command | transient:magit-commit:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +2 |
+| magit-commit.el | command | transient:magit-commit:--allow-empty | exercised | magit_draft_menu_options_match_display_and_real_commit, magit_t05_commit_create_amend_extend_reword_and_options |
 | magit-commit.el | command | transient:magit-commit:--no-verify | exercised | magit_draft_menu_options_match_display_and_real_commit, magit_push_menu_collects_arguments_and_prompts_before_git |
-| magit-commit.el | command | transient:magit-commit:--reset-author | none |  |
-| magit-commit.el | command | transient:magit-commit:--verbose | none |  |
+| magit-commit.el | command | transient:magit-commit:--reset-author | exercised | magit_t05_commit_create_amend_extend_reword_and_options |
+| magit-commit.el | command | transient:magit-commit:--verbose | exercised | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_fixup_squash_instant_reshelve_and_absorb |
 | magit-diff.el | option | magit-diff-refine-hunk | configured | magit_t04_diff_options_visit_and_revision |
 | magit-diff.el | option | magit-diff-fontify-hunk | configured | magit_t04_diff_options_visit_and_revision |
 | magit-diff.el | option | magit-diff-refine-ignore-whitespace | configured | magit_t04_diff_options_visit_and_revision |
@@ -279,7 +279,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-diff.el | command | magit-diff-staged | exercised | magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_log_select_navigation_and_history, magit_t02_mode_commands_and_options +1 |
 | magit-diff.el | command | magit-diff-unstaged | exercised | magit_diff_buffer_folds_files_like_upstream, magit_log_select_navigation_and_history, magit_t02_hunk_folding_three_state_cycles_and_section_levels +4 |
 | magit-diff.el | command | magit-diff-unmerged | exercised | magit_t04_diff_menus_infixes_context_and_cycle |
-| magit-diff.el | command | magit-diff-while-committing | exercised | magit_diff_buffer_file_and_while_committing, magit_t04_diff_menus_infixes_context_and_cycle, magit_t04_review_regressions |
+| magit-diff.el | command | magit-diff-while-committing | exercised | magit_diff_buffer_file_and_while_committing, magit_t04_diff_menus_infixes_context_and_cycle, magit_t04_review_regressions +1 |
 | magit-diff.el | command | magit-diff-buffer-file | exercised | magit_diff_buffer_file_and_while_committing, magit_t02_review_regressions, magit_t04_diff_menus_infixes_context_and_cycle +1 |
 | magit-diff.el | command | magit-diff-paths | exercised | magit_t04_diff_menus_infixes_context_and_cycle, magit_t04_review_regressions |
 | magit-diff.el | command | magit-show-commit | exercised | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_diff_trace_definition_from_a_hunk +4 |
@@ -322,7 +322,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-diff.el | command | magit-jump-to-revision-notes | exercised | magit_t04_diff_options_visit_and_revision |
 | magit-diff.el | command | magit-jump-to-staged | exercised | key_map_is_current |
 | magit-diff.el | command | magit-jump-to-unstaged | exercised | key_map_is_current |
-| magit-diff.el | command | magit:-- | exercised | magit_commit_menu_all_option_uses_saved_files, magit_commit_reuse_and_reedit_message, magit_diff_context_keys_and_refresh_menu +19 |
+| magit-diff.el | command | magit:-- | exercised | magit_commit_menu_all_option_uses_saved_files, magit_commit_reuse_and_reedit_message, magit_diff_context_keys_and_refresh_menu +22 |
 | magit-diff.el | command | transient:magit-diff-infix-arguments:--find-copies-harder | exercised | magit_t04_diff_menus_infixes_context_and_cycle |
 | magit-diff.el | command | transient:magit-diff-infix-arguments:--function-context | exercised | magit_t04_diff_menus_infixes_context_and_cycle |
 | magit-diff.el | command | transient:magit-diff-infix-arguments:--ignore-all-space | exercised | magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_t04_diff_menus_infixes_context_and_cycle |
@@ -352,25 +352,25 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-extras.el | command | magit-run-gitk | none |  |
 | magit-extras.el | command | magit-run-gitk-branches | none |  |
 | magit-extras.el | command | magit-run-gitk-all | none |  |
-| magit-extras.el | command | magit-project-status | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +47 |
+| magit-extras.el | command | magit-project-status | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +50 |
 | magit-extras.el | command | magit-project-dispatch | exercised | key_map_is_current, magit_buffers_take_upstream_menu_keys |
 | magit-extras.el | command | magit-previous-line | key map |  |
 | magit-extras.el | command | magit-next-line | key map |  |
 | magit-extras.el | command | magit-clean | none |  |
-| magit-extras.el | command | magit-generate-changelog | none |  |
+| magit-extras.el | command | magit-generate-changelog | exercised | magit_t05_git_commit_trailers_history_search_style_and_modes |
 | magit-extras.el | command | magit-add-change-log-entry | none |  |
 | magit-extras.el | command | magit-add-change-log-entry-other-window | none |  |
 | magit-extras.el | command | magit-edit-line-commit | exercised | magit_file_dispatch_trace_and_edit_line_commit |
 | magit-extras.el | command | magit-diff-edit-hunk-commit | none |  |
-| magit-extras.el | option | magit-reshelve-since-committer-only | default only | reshelve_since_rewrites_dates_a_minute_apart |
+| magit-extras.el | option | magit-reshelve-since-committer-only | default only | magit_t05_review_regressions, reshelve_since_rewrites_dates_a_minute_apart |
 | magit-extras.el | command | magit-reshelve-since | none |  |
-| magit-extras.el | option | magit-pop-revision-stack-format | default only | pop_revision_stack_inserts_references |
+| magit-extras.el | option | magit-pop-revision-stack-format | default only | magit_t05_review_regressions, pop_revision_stack_inserts_references |
 | magit-extras.el | option | magit-copy-revision-abbreviated | default only | key_map_is_current, magit_section_movement_and_folding |
 | magit-extras.el | command | magit-pop-revision-stack | key map |  |
 | magit-extras.el | command | magit-copy-section-value | key map |  |
 | magit-extras.el | command | magit-copy-buffer-revision | key map |  |
-| magit-extras.el | command | magit-display-repository-buffer | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +47 |
-| magit-extras.el | command | magit-switch-to-repository-buffer | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +47 |
+| magit-extras.el | command | magit-display-repository-buffer | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +50 |
+| magit-extras.el | command | magit-switch-to-repository-buffer | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +50 |
 | magit-extras.el | command | magit-switch-to-repository-buffer-other-window | key map |  |
 | magit-extras.el | command | magit-switch-to-repository-buffer-other-frame | key map |  |
 | magit-extras.el | command | magit-abort-dwim | exercised | magit_abort_dwim_update_index_and_auto_revert |
@@ -393,8 +393,8 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-fetch.el | command | magit-fetch-all-no-prune | none |  |
 | magit-fetch.el | command | magit-fetch-modules | none |  |
 | magit-fetch.el | command | transient:magit-fetch-modules:--jobs= | none |  |
-| magit-fetch.el | command | transient:magit-fetch-modules:--verbose | none |  |
-| magit-fetch.el | command | transient:magit-fetch:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
+| magit-fetch.el | command | transient:magit-fetch-modules:--verbose | exercised | magit_t05_commit_create_amend_extend_reword_and_options, magit_t05_fixup_squash_instant_reshelve_and_absorb |
+| magit-fetch.el | command | transient:magit-fetch:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
 | magit-fetch.el | command | transient:magit-fetch:--prune | none |  |
 | magit-fetch.el | command | transient:magit-fetch:--tags | none |  |
 | magit-fetch.el | command | transient:magit-fetch:--unshallow | none |  |
@@ -406,9 +406,9 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-files.el | command | magit-find-git-config-file-other-window | exercised | magit_t04_files_and_blobs |
 | magit-files.el | command | magit-find-git-config-file-other-frame | exercised | magit_t04_files_and_blobs |
 | magit-files.el | command | magit-file-dispatch | exercised | magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing, magit_dired_stage_and_log_marked_files +5 |
-| magit-files.el | command | magit-bury-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +28 |
-| magit-files.el | command | magit-bury-or-kill-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +28 |
-| magit-files.el | command | magit-kill-this-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +28 |
+| magit-files.el | command | magit-bury-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +29 |
+| magit-files.el | command | magit-bury-or-kill-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +29 |
+| magit-files.el | command | magit-kill-this-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +29 |
 | magit-files.el | command | magit-blob-previous | exercised | magit_blob_buffers_navigate_history_and_blame_revisions, magit_t04_files_and_blobs |
 | magit-files.el | command | magit-blob-next | exercised | magit_blob_buffers_navigate_history_and_blame_revisions, magit_t04_files_and_blobs |
 | magit-files.el | command | magit-blob-visit-file | exercised | magit_t04_files_and_blobs |
@@ -421,8 +421,8 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-files.el | command | magit-blob-mode | key map |  |
 | magit-files.el | command | magit-stage-buffer-file | exercised | magit_dired_stage_and_log_marked_files, magit_file_dispatch_stages_renames_deletes_and_checks_out, magit_t04_files_and_blobs |
 | magit-files.el | command | magit-unstage-buffer-file | exercised | magit_file_dispatch_stages_renames_deletes_and_checks_out, magit_t04_files_and_blobs |
-| magit-git.el | option | magit-git-executable | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, bisect_finds_the_bad_commit_and_runs_scripts, blame_attributes_chunks_and_commit_info +193 |
-| magit-git.el | option | magit-git-global-arguments | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, bisect_finds_the_bad_commit_and_runs_scripts, blame_attributes_chunks_and_commit_info +186 |
+| magit-git.el | option | magit-git-executable | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, bisect_finds_the_bad_commit_and_runs_scripts, blame_attributes_chunks_and_commit_info +197 |
+| magit-git.el | option | magit-git-global-arguments | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, bisect_finds_the_bad_commit_and_runs_scripts, blame_attributes_chunks_and_commit_info +190 |
 | magit-git.el | option | magit-prefer-remote-upstream | default only | branches_at_point_and_hash_words, magit_t02_section_navigation_refresh_status_and_buffer_args |
 | magit-git.el | option | magit-list-refs-namespaces | default only | branch_suffixes_follow_magit_branch, magit_branch_picker_switches_and_preserves_unsaved_buffer, merge_suffixes_follow_magit_merge |
 | magit-git.el | option | magit-list-refs-sortby | default only | branch_suffixes_follow_magit_branch, magit_branch_picker_switches_and_preserves_unsaved_buffer, merge_suffixes_follow_magit_merge |
@@ -437,22 +437,22 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-gitignore.el | command | magit-no-skip-worktree | none |  |
 | magit-gitignore.el | command | magit-assume-unchanged | none |  |
 | magit-gitignore.el | command | magit-no-assume-unchanged | none |  |
-| magit-log.el | option | magit-log-remove-graph-args | default only | log_header_lines_follow_each_commit, log_variants_arguments_and_merged, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments +17 |
+| magit-log.el | option | magit-log-remove-graph-args | default only | log_header_lines_follow_each_commit, log_variants_arguments_and_merged, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments +18 |
 | magit-log.el | option | magit-log-revision-headers-format | default only | log_header_lines_follow_each_commit |
 | magit-log.el | option | magit-log-auto-more | default only | key_map_is_current |
-| magit-log.el | option | magit-log-margin | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +65 |
-| magit-log.el | option | magit-log-margin-show-committer-date | default only | magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_diff_trace_definition_from_a_hunk, magit_dired_stage_and_log_marked_files +20 |
-| magit-log.el | option | magit-log-show-refname-after-summary | default only | log_header_lines_follow_each_commit, log_variants_arguments_and_merged, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments +17 |
-| magit-log.el | option | magit-log-show-signatures-limit | default only | log_header_lines_follow_each_commit, log_variants_arguments_and_merged, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments +17 |
+| magit-log.el | option | magit-log-margin | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +69 |
+| magit-log.el | option | magit-log-margin-show-committer-date | default only | magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_diff_trace_definition_from_a_hunk, magit_dired_stage_and_log_marked_files +21 |
+| magit-log.el | option | magit-log-show-refname-after-summary | default only | log_header_lines_follow_each_commit, log_variants_arguments_and_merged, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments +18 |
+| magit-log.el | option | magit-log-show-signatures-limit | default only | log_header_lines_follow_each_commit, log_variants_arguments_and_merged, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments +18 |
 | magit-log.el | option | magit-log-buffer-file-locked | none |  |
-| magit-log.el | option | magit-log-select-show-usage | default only | magit_log_select_navigation_and_history, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys |
-| magit-log.el | option | magit-log-select-margin | default only | magit_log_select_navigation_and_history, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys |
+| magit-log.el | option | magit-log-select-show-usage | default only | magit_log_select_navigation_and_history, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys +1 |
+| magit-log.el | option | magit-log-select-margin | default only | magit_log_select_navigation_and_history, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys +1 |
 | magit-log.el | option | magit-cherry-margin | default only | renders_match_upstream |
-| magit-log.el | option | magit-log-section-commit-count | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_blob_buffers_navigate_history_and_blame_revisions +33 |
+| magit-log.el | option | magit-log-section-commit-count | default only | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_blob_buffers_navigate_history_and_blame_revisions +36 |
 | magit-log.el | option | magit-log-merged-commit-count | default only | log_variants_arguments_and_merged |
-| magit-log.el | command | magit-log | exercised | key_map_is_current, leader_m_routes_and_cancels, magit_buffers_take_upstream_menu_keys +11 |
+| magit-log.el | command | magit-log | exercised | key_map_is_current, leader_m_routes_and_cancels, magit_buffers_take_upstream_menu_keys +12 |
 | magit-log.el | command | magit-log-refresh | exercised | key_map_is_current, magit_buffers_take_upstream_menu_keys, magit_t02_review_regressions +1 |
-| magit-log.el | command | magit-log-current | exercised | leader_m_routes_and_cancels, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_log_menu_inherits_file_filter_and_follow_option +5 |
+| magit-log.el | command | magit-log-current | exercised | leader_m_routes_and_cancels, magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_log_menu_inherits_file_filter_and_follow_option +6 |
 | magit-log.el | command | magit-log-head | exercised | magit_log_menu_inherits_file_filter_and_follow_option, magit_returns_from_commit_patch_to_history |
 | magit-log.el | command | magit-log-related | none |  |
 | magit-log.el | command | magit-log-other | none |  |
@@ -470,7 +470,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-log.el | command | magit-log-toggle-commit-limit | key map |  |
 | magit-log.el | command | magit-log-double-commit-limit | key map |  |
 | magit-log.el | command | magit-log-half-commit-limit | none |  |
-| magit-log.el | command | magit-log-bury-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +28 |
+| magit-log.el | command | magit-log-bury-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +29 |
 | magit-log.el | command | magit-log-move-to-parent | key map |  |
 | magit-log.el | command | magit-log-move-to-revision | exercised | magit_log_select_navigation_and_history |
 | magit-log.el | command | magit-shortlog | none |  |
@@ -479,8 +479,8 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-log.el | command | magit-previous-reference | none |  |
 | magit-log.el | command | magit-next-reference | exercised | magit_log_select_navigation_and_history |
 | magit-log.el | command | magit-toggle-log-margin-style | none |  |
-| magit-log.el | command | magit-log-select-pick | exercised | magit_log_select_navigation_and_history, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys |
-| magit-log.el | command | magit-log-select-quit | exercised | magit_log_select_navigation_and_history |
+| magit-log.el | command | magit-log-select-pick | exercised | magit_log_select_navigation_and_history, magit_rebase_todo_buffer_keys_edit_and_run_the_list, magit_rebase_todo_buffer_upstream_keys +1 |
+| magit-log.el | command | magit-log-select-quit | exercised | magit_log_select_navigation_and_history, magit_t05_fixup_squash_instant_reshelve_and_absorb |
 | magit-log.el | command | magit-cherry | none |  |
 | magit-log.el | command | magit-jump-to-unpulled-from-pushremote | none |  |
 | magit-log.el | command | magit-jump-to-unpulled-from-upstream | exercised | magit_ex_command_runs_upstream_names, magit_status_sections_jump_and_visit_commits_and_stashes, magit_t03_status_sections_hook_optional_lists_and_jumpers |
@@ -496,7 +496,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-log.el | command | magit-log:-L | none |  |
 | magit-log.el | command | magit-log:-S | none |  |
 | magit-log.el | command | magit-log:-n | exercised | magit_draft_menu_options_match_display_and_real_commit, magit_log_menu_reads_option_values_and_limits_in_the_buffer, magit_menus_take_key_sequences_and_save_their_arguments +5 |
-| magit-log.el | command | magit:--author | exercised | magit_log_menu_reads_option_values_and_limits_in_the_buffer |
+| magit-log.el | command | magit:--author | exercised | magit_log_menu_reads_option_values_and_limits_in_the_buffer, magit_t05_commit_create_amend_extend_reword_and_options |
 | magit-log.el | command | transient:magit-log-infix-arguments:++header | none |  |
 | magit-log.el | command | transient:magit-log-infix-arguments:--ancestry-path | none |  |
 | magit-log.el | command | transient:magit-log-infix-arguments:--color | exercised | magit_t04_diff_menus_infixes_context_and_cycle |
@@ -560,10 +560,10 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-mode.el | command | magit-copy-thing | exercised | magit_t02_mode_commands_and_options |
 | magit-mode.el | command | magit-info | exercised | magit_t02_mode_commands_and_options |
 | magit-mode.el | command | magit-toggle-buffer-lock | exercised | magit_t02_mode_commands_and_options |
-| magit-mode.el | command | magit-mode-bury-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +28 |
-| magit-mode.el | command | magit-refresh | exercised | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_diff_buffer_file_and_while_committing, magit_diff_context_keys_and_refresh_menu +25 |
+| magit-mode.el | command | magit-mode-bury-buffer | exercised | magit_blame_navigates_chunks_shows_commits_and_quits, magit_blob_buffers_navigate_history_and_blame_revisions, magit_diff_buffer_file_and_while_committing +29 |
+| magit-mode.el | command | magit-refresh | exercised | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_diff_buffer_file_and_while_committing, magit_diff_context_keys_and_refresh_menu +28 |
 | magit-mode.el | command | magit-refresh-all | exercised | magit_section_movement_and_folding |
-| magit-mode.el | command | magit-refresh-buffer | exercised | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_diff_buffer_file_and_while_committing, magit_diff_context_keys_and_refresh_menu +25 |
+| magit-mode.el | command | magit-refresh-buffer | exercised | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_diff_buffer_file_and_while_committing, magit_diff_context_keys_and_refresh_menu +28 |
 | magit-mode.el | command | magit-profile-refresh-buffer | exercised | magit_t02_mode_commands_and_options |
 | magit-mode.el | command | magit-toggle-profiling | exercised | magit_t02_mode_commands_and_options |
 | magit-mode.el | command | magit-save-repository-buffers | exercised | magit_t02_mode_commands_and_options |
@@ -612,9 +612,9 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-patch.el | command | transient:magit-patch-create:--ignore-all-space | exercised | magit_diff_menu_dwim_prompts_and_refreshes_with_buffer_arguments, magit_t04_diff_menus_infixes_context_and_cycle |
 | magit-patch.el | command | transient:magit-patch-create:--ignore-space-change | exercised | magit_diff_context_keys_and_refresh_menu, magit_t04_diff_menus_infixes_context_and_cycle |
 | magit-patch.el | command | transient:magit-patch-create:--rfc | none |  |
-| magit-process.el | option | magit-process-log-max | default only | magit_abort_dwim_update_index_and_auto_revert, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_apply_and_reverse_hunks_from_a_commit_buffer +33 |
+| magit-process.el | option | magit-process-log-max | default only | magit_abort_dwim_update_index_and_auto_revert, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_apply_and_reverse_hunks_from_a_commit_buffer +36 |
 | magit-process.el | option | magit-show-process-buffer-hint | default only | magit_apply_and_reverse_hunks_from_a_commit_buffer, magit_commit_draft_survives_failed_hook_and_resumes, magit_discard_reverse_stage_and_unstage_all +10 |
-| magit-process.el | option | magit-process-timestamp-format | default only | magit_abort_dwim_update_index_and_auto_revert, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft, magit_apply_and_reverse_hunks_from_a_commit_buffer +38 |
+| magit-process.el | option | magit-process-timestamp-format | default only | key_map_is_current, magit_abort_dwim_update_index_and_auto_revert, magit_amend_edits_message_and_staged_tree_without_clobbering_normal_draft +42 |
 | magit-process.el | command | magit-process-buffer | exercised | magit_ex_command_runs_upstream_names, magit_t03_status_headers_hooks_hashes_error_and_filter |
 | magit-process.el | command | magit-process-kill | none |  |
 | magit-process.el | command | magit-toggle-subprocess-record | none |  |
@@ -627,7 +627,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-pull.el | command | magit-pull:--rebase | exercised | magit_push_menu_collects_arguments_and_prompts_before_git |
 | magit-pull.el | command | transient:magit-pull:--autostash | none |  |
 | magit-pull.el | command | transient:magit-pull:--ff-only | exercised | magit_push_menu_collects_arguments_and_prompts_before_git |
-| magit-pull.el | command | transient:magit-pull:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
+| magit-pull.el | command | transient:magit-pull:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
 | magit-push.el | option | magit-push-options | none |  |
 | magit-push.el | command | magit-push | exercised | key_map_is_current, leader_m_routes_and_cancels, magit_buffers_take_upstream_menu_keys +3 |
 | magit-push.el | command | magit-push-current-to-pushremote | exercised | magit_push_menu_collects_arguments_and_prompts_before_git |
@@ -644,7 +644,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-push.el | command | magit-push:--push-option | none |  |
 | magit-push.el | command | transient:magit-push:--dry-run | exercised | magit_push_menu_collects_arguments_and_prompts_before_git |
 | magit-push.el | command | transient:magit-push:--follow-tags | none |  |
-| magit-push.el | command | transient:magit-push:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
+| magit-push.el | command | transient:magit-push:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
 | magit-push.el | command | transient:magit-push:--force-with-lease | none |  |
 | magit-push.el | command | transient:magit-push:--no-verify | exercised | magit_draft_menu_options_match_display_and_real_commit, magit_push_menu_collects_arguments_and_prompts_before_git |
 | magit-push.el | command | transient:magit-push:--set-upstream | none |  |
@@ -696,7 +696,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-remote.el | command | magit-remote.<remote>.pushurl | none |  |
 | magit-remote.el | command | magit-remote.<remote>.tagopt | none |  |
 | magit-remote.el | command | magit-remote.<remote>.url | none |  |
-| magit-remote.el | command | transient:magit-remote:-f | exercised | magit_log_menu_inherits_file_filter_and_follow_option, magit_menu_values_last_one_invocation_unless_set, magit_push_menu_collects_arguments_and_prompts_before_git +3 |
+| magit-remote.el | command | transient:magit-remote:-f | exercised | magit_log_menu_inherits_file_filter_and_follow_option, magit_menu_values_last_one_invocation_unless_set, magit_push_menu_collects_arguments_and_prompts_before_git +4 |
 | magit-repos.el | option | magit-repository-directories | none |  |
 | magit-repos.el | option | magit-repolist-columns | default only | renders_match_upstream, repository_list_finds_names_and_columns |
 | magit-repos.el | option | magit-repolist-column-flag-alist | default only | repository_list_finds_names_and_columns |
@@ -831,11 +831,11 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-stash.el | command | magit-stash-list | exercised | magit_saved_snapshot_refreshes_a_parked_stash_list_on_return, magit_stash_drop_rejects_stale_confirmation, magit_stash_list_drop_requires_yes_and_preserves_source +5 |
 | magit-stash.el | command | magit-stash-show | exercised | magit_t06_stash_list_margin_autostash_show_diff_args_and_jump, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
 | magit-stash.el | command | magit-jump-to-stashes | exercised | key_map_is_current, magit_status_sections_jump_and_visit_commits_and_stashes, magit_t02_section_navigation_refresh_status_and_buffer_args +3 |
-| magit-stash.el | command | transient:magit-stash-push:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +1 |
+| magit-stash.el | command | transient:magit-stash-push:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +2 |
 | magit-stash.el | command | transient:magit-stash-push:--include-untracked | exercised | magit_t06_stash_both_defaults_custom_message_untracked_and_errors, magit_t06_stash_push_arguments_u_a_k_k |
 | magit-stash.el | command | transient:magit-stash-push:--keep-index | exercised | magit_t06_stash_push_arguments_u_a_k_k |
 | magit-stash.el | command | transient:magit-stash-push:--no-keep-index | exercised | magit_t06_stash_push_arguments_u_a_k_k |
-| magit-stash.el | command | transient:magit-stash:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +1 |
+| magit-stash.el | command | transient:magit-stash:--all | exercised | magit_commit_menu_all_option_uses_saved_files, magit_draft_menu_options_match_display_and_real_commit, magit_stash_menu_all_option_saves_ignored_files +2 |
 | magit-stash.el | command | transient:magit-stash:--include-untracked | exercised | magit_t06_stash_both_defaults_custom_message_untracked_and_errors, magit_t06_stash_push_arguments_u_a_k_k |
 | magit-status.el | option | magit-status-headers-hook | configured | magit_t03_status_headers_hooks_hashes_error_and_filter |
 | magit-status.el | option | magit-status-sections-hook | configured | magit_t03_review_regressions, magit_t03_status_sections_hook_optional_lists_and_jumpers |
@@ -847,12 +847,12 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-status.el | option | magit-status-margin | configured | magit_t03_status_untracked_margin_buffer_args_parent_and_init |
 | magit-status.el | option | magit-status-use-buffer-arguments | configured | magit_t03_status_untracked_margin_buffer_args_parent_and_init |
 | magit-status.el | command | magit-init | exercised | magit_init_creates_repository_and_confirms_nesting, magit_t03_review_regressions, magit_t03_status_untracked_margin_buffer_args_parent_and_init |
-| magit-status.el | command | magit-status | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +47 |
+| magit-status.el | command | magit-status | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +50 |
 | magit-status.el | command | magit-status-here | exercised | magit_t03_review_regressions, magit_t03_status_here_quick_goto_position_and_initial_section |
 | magit-status.el | command | magit-status-quick | exercised | magit_t03_status_here_quick_goto_position_and_initial_section |
 | magit-status.el | command | magit-parent-status | exercised | magit_t03_status_untracked_margin_buffer_args_parent_and_init |
 | magit-status.el | command | magit-status-jump | exercised | magit_ex_command_runs_upstream_names, magit_menus_take_key_sequences_and_save_their_arguments, magit_t03_status_sections_hook_optional_lists_and_jumpers |
-| magit-status.el | command | magit | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +47 |
+| magit-status.el | command | magit | exercised | alt_keys_reach_magit_buffers_and_stay_esc_elsewhere, click_in_pad_on_heading_folds, late_magit_result_does_not_replace_another_buffer +50 |
 | magit-status.el | command | magit-jump-to-assume-unchanged | exercised | magit_t03_status_sections_hook_optional_lists_and_jumpers |
 | magit-status.el | command | magit-jump-to-ignored | exercised | magit_t03_review_regressions, magit_t03_status_sections_hook_optional_lists_and_jumpers |
 | magit-status.el | command | magit-jump-to-skip-worktree | exercised | magit_t03_status_sections_hook_optional_lists_and_jumpers |
@@ -872,7 +872,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-submodule.el | command | magit-submodule-visit | key map |  |
 | magit-submodule.el | command | magit-list-submodules | none |  |
 | magit-submodule.el | command | transient:magit-submodule:--checkout | none |  |
-| magit-submodule.el | command | transient:magit-submodule:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
+| magit-submodule.el | command | transient:magit-submodule:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
 | magit-submodule.el | command | transient:magit-submodule:--merge | none |  |
 | magit-submodule.el | command | transient:magit-submodule:--no-fetch | none |  |
 | magit-submodule.el | command | transient:magit-submodule:--rebase | exercised | magit_push_menu_collects_arguments_and_prompts_before_git |
@@ -903,7 +903,7 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-tag.el | command | magit-tag:--local-user | none |  |
 | magit-tag.el | command | transient:magit-tag:--annotate | none |  |
 | magit-tag.el | command | transient:magit-tag:--edit | none |  |
-| magit-tag.el | command | transient:magit-tag:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
+| magit-tag.el | command | transient:magit-tag:--force | exercised | magit_menu_values_last_one_invocation_unless_set, magit_t05_fixup_squash_instant_reshelve_and_absorb, magit_t06_stash_patch_hunk_apply_fold_blob_visit_and_buffer_reuse |
 | magit-tag.el | command | transient:magit-tag:--sign | exercised | magit_draft_menu_options_match_display_and_real_commit, magit_recovered_amend_keeps_mode_options_and_head_guard |
 | magit-wip.el | option | magit-wip-merge-branch | default only | shell_commands_wip_file_and_recorded_calls, wip_commit_logs_and_purge |
 | magit-wip.el | option | magit-wip-namespace | default only | shell_commands_wip_file_and_recorded_calls, wip_commit_logs_and_purge |
@@ -916,14 +916,14 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit-wip.el | command | magit-wip-log | none |  |
 | magit-wip.el | command | magit-wip-purge | none |  |
 | magit-wip.el | command | magit-wip-mode | none |  |
-| magit-wip.el | option | magit-wip-mode | default only | a_chat_pane_left_on_its_prompt_follows_the_reply, a_clean_lock_left_by_a_dead_fred_is_removed_silently, a_dropped_file_behind_a_swap_question_still_replaces_the_stand_in +249 |
+| magit-wip.el | option | magit-wip-mode | default only | a_chat_pane_left_on_its_prompt_follows_the_reply, a_clean_lock_left_by_a_dead_fred_is_removed_silently, a_dropped_file_behind_a_swap_question_still_replaces_the_stand_in +253 |
 | magit-worktree.el | command | magit-worktree | exercised | key_map_is_current |
 | magit-worktree.el | command | magit-worktree-checkout | none |  |
 | magit-worktree.el | command | magit-worktree-branch | none |  |
 | magit-worktree.el | command | magit-worktree-move | none |  |
 | magit-worktree.el | command | magit-worktree-delete | none |  |
 | magit-worktree.el | command | magit-worktree-status | none |  |
-| magit.el | option | magit-openpgp-default-signing-key | none |  |
+| magit.el | option | magit-openpgp-default-signing-key | default only | magit_t05_commit_create_amend_extend_reword_and_options |
 | magit.el | command | magit-dispatch | exercised | key_map_is_current, magit_buffers_take_upstream_menu_keys |
 | magit.el | option | magit-shell-command-verbose-prompt | none |  |
 | magit.el | command | magit-run | exercised | key_map_is_current |
@@ -932,5 +932,5 @@ default; `key map`: a buffer key, covered by docs/magit-key-map.md;
 | magit.el | command | magit-shell-command | none |  |
 | magit.el | command | magit-shell-command-topdir | none |  |
 | magit.el | command | magit-version | none |  |
-| magit.el | command | magit:--gpg-sign | none |  |
+| magit.el | command | magit:--gpg-sign | exercised | magit_t05_commit_create_amend_extend_reword_and_options |
 | magit.el | command | magit:--signoff | exercised | magit_draft_menu_options_match_display_and_real_commit, magit_recovered_amend_keeps_mode_options_and_head_guard |

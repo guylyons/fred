@@ -712,11 +712,13 @@ pub fn run(args: Args, mut cfg: Config, cfg_err: Option<String>) -> Result<i32> 
     };
     s.remember_place();
     ui.close()?;
-    if code == 0 {
+    if code == 0 || s.quit {
         s.cleanup();
-        if let Some(w) = &s.written {
-            let _ = writeln!(io::stdout(), "{w}");
-        }
+    }
+    if code == 0
+        && let Some(w) = &s.written
+    {
+        let _ = writeln!(io::stdout(), "{w}");
     }
     Ok(code)
 }
@@ -952,7 +954,7 @@ fn event_loop(
             }
         }
         if s.quit {
-            return Ok(0);
+            return Ok(s.exit_code);
         }
         let (changed, acted) = tick_session(s, remote, &mut checked);
         if acted {

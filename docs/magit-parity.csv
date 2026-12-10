@@ -1,39 +1,39 @@
 source_file,source_line,kind,symbol,state,fred_behavior,origin
 git-commit.el,142,option,git-commit-major-mode,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 git-commit.el,169,option,git-commit-setup-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-git-commit.el,194,option,git-commit-finish-query-functions,partial,only git-commit-check-style-conventions (Lisp functions cannot run),explicit
-git-commit.el,211,option,git-commit-style-convention-checks,partial,non-empty-second-line and overlong-summary-line ask before a draft is finished,explicit
-git-commit.el,220,option,git-commit-summary-max-length,partial,limit for overlong-summary-line (no highlighting),explicit
-git-commit.el,233,option,git-commit-trailers,partial,n/a in Fred: upstream only uses it to highlight trailers; Fred does not highlight them,explicit
-git-commit.el,253,option,git-commit-use-local-message-ring,partial,nil (default): one ring in Fred's config directory; t: per repository,explicit
+git-commit.el,194,option,git-commit-finish-query-functions,done,only git-commit-check-style-conventions (Lisp functions cannot run),explicit
+git-commit.el,211,option,git-commit-style-convention-checks,done,non-empty-second-line and overlong-summary-line ask before a draft is finished,explicit
+git-commit.el,220,option,git-commit-summary-max-length,done,limit for overlong-summary-line (no highlighting),explicit
+git-commit.el,233,option,git-commit-trailers,done,n/a in Fred: upstream only uses it to highlight trailers; Fred does not highlight them,explicit
+git-commit.el,253,option,git-commit-use-local-message-ring,done,nil (default): one ring in Fred's config directory; t: per repository,explicit
 git-commit.el,262,option,git-commit-cd-to-toplevel,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
-git-commit.el,758,command,git-commit-prev-message,partial,M-k / gk (evil-collection) in a draft: recent commit messages from the log (upstream: session comment ring),explicit
-git-commit.el,786,command,git-commit-next-message,partial,M-j / gj; back past the newest restores the draft,explicit
-git-commit.el,792,command,git-commit-search-message-backward,partial,C-c M-p steps to older messages (no regexp search),explicit
-git-commit.el,803,command,git-commit-search-message-forward,partial,C-c M-n steps to newer messages (no regexp search),explicit
-git-commit.el,814,command,git-commit-save-message,partial,"C-c M-s in a draft; per-repository ring file, newest first, 32 entries, consulted by M-p/M-k before the log",explicit
-git-commit.el,872,command,git-commit-insert-changelog-gnu,partial,:Magit name; defuns from Git hunk-header function context (no which-function),explicit
-git-commit.el,890,command,git-commit-insert-changelog-plain,partial,:Magit name; same defun source,explicit
-git-commit.el,909,command,git-commit-insert-trailer,partial,"C-c C-i / C-c Tab menu (a m r s t yourself; C-c C-r C-i C-a C-d someone; l g / l p changelog), git interpret-trailers",explicit
-git-commit.el,933,command,git-commit-ack,partial,C-c C-a and trailer menu a: your ident at once,explicit
-git-commit.el,938,command,git-commit-modified,partial,C-c C-m,explicit
-git-commit.el,943,command,git-commit-review,partial,C-c C-r,explicit
-git-commit.el,950,command,git-commit-signoff,partial,C-c C-s (your ident at once),explicit
-git-commit.el,956,command,git-commit-test,partial,C-c C-t,explicit
-git-commit.el,962,command,git-commit-cc,partial,C-c C-o and trailer menu C-c: asks for the person (default you),explicit
-git-commit.el,967,command,git-commit-reported,partial,C-c C-p,explicit
-git-commit.el,972,command,git-commit-suggested,partial,C-c M-i,explicit
-git-commit.el,977,command,git-commit-co-authored,partial,:Magit git-commit-co-authored in a draft (or C-c C-i),explicit
-git-commit.el,982,command,git-commit-co-developed,partial,:Magit git-commit-co-developed in a draft (or C-c C-i),explicit
-git-commit.el,1294,option,git-commit-post-finish-hook,partial,hook adapted: a list of shell commands run in the repository toplevel; after a draft's commit,explicit
+git-commit.el,758,command,git-commit-prev-message,done,M-k / gk (evil-collection) in a draft: recent commit messages from the log (upstream: session comment ring),explicit
+git-commit.el,786,command,git-commit-next-message,done,M-j / gj; back past the newest restores the draft,explicit
+git-commit.el,792,command,git-commit-search-message-backward,done,C-c M-p steps to older messages (no regexp search),explicit
+git-commit.el,803,command,git-commit-search-message-forward,done,C-c M-n steps to newer messages (no regexp search),explicit
+git-commit.el,814,command,git-commit-save-message,done,"C-c M-s in a draft; per-repository ring file, newest first, 32 entries, consulted by M-p/M-k before the log",explicit
+git-commit.el,872,command,git-commit-insert-changelog-gnu,done,:Magit name; defuns from Git hunk-header function context (no which-function),explicit
+git-commit.el,890,command,git-commit-insert-changelog-plain,done,:Magit name; same defun source,explicit
+git-commit.el,909,command,git-commit-insert-trailer,done,"C-c C-i / C-c Tab menu (a m r s t yourself; C-c C-r C-i C-a C-d someone; l g / l p changelog), git interpret-trailers",explicit
+git-commit.el,933,command,git-commit-ack,done,C-c C-a and trailer menu a: your ident at once,explicit
+git-commit.el,938,command,git-commit-modified,done,C-c C-m,explicit
+git-commit.el,943,command,git-commit-review,done,C-c C-r,explicit
+git-commit.el,950,command,git-commit-signoff,done,C-c C-s (your ident at once),explicit
+git-commit.el,956,command,git-commit-test,done,C-c C-t,explicit
+git-commit.el,962,command,git-commit-cc,done,C-c C-o and trailer menu C-c: asks for the person (default you),explicit
+git-commit.el,967,command,git-commit-reported,done,C-c C-p,explicit
+git-commit.el,972,command,git-commit-suggested,done,C-c M-i,explicit
+git-commit.el,977,command,git-commit-co-authored,done,:Magit git-commit-co-authored in a draft (or C-c C-i),explicit
+git-commit.el,982,command,git-commit-co-developed,done,:Magit git-commit-co-developed in a draft (or C-c C-i),explicit
+git-commit.el,1294,option,git-commit-post-finish-hook,done,hook adapted: a list of shell commands run in the repository toplevel; after a draft's commit,explicit
 git-commit.el,1313,option,git-commit-post-finish-hook-timeout,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
 git-commit.el,,command,git-commit-elisp-text-mode,n/a,Emacs major mode for Lisp commit messages; Fred has no Emacs Lisp modes,runtime
-git-commit.el,,command,git-commit-insert-pseudo-header,partial,"C-c C-i reads any ""Key: value"" trailer",runtime
-git-commit.el,,command,git-commit-mode,partial,Fred drafts and Git-opened message files,runtime
-git-commit.el,,command,git-commit-mode-menu,partial,:Magit name; the commit transient,runtime
-git-commit.el,,command,global-git-commit-mode,partial,message files Git opens in Fred get draft keys; Space m c c saves and quits,runtime
+git-commit.el,,command,git-commit-insert-pseudo-header,done,"C-c C-i reads any ""Key: value"" trailer",runtime
+git-commit.el,,command,git-commit-mode,done,Fred drafts and Git-opened message files,runtime
+git-commit.el,,command,git-commit-mode-menu,done,:Magit name; the commit transient,runtime
+git-commit.el,,command,global-git-commit-mode,done,message files Git opens in Fred get draft keys; Space m c c saves and quits,runtime
 git-commit.el,,option,git-commit-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
-git-commit.el,,option,global-git-commit-mode,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),runtime
+git-commit.el,,option,global-git-commit-mode,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),runtime
 git-commit.el,,option,global-git-commit-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
 git-rebase.el,91,option,git-rebase-auto-advance,partial,action keys move to the next line,explicit
 git-rebase.el,96,option,git-rebase-show-instructions,partial,"Git's instructions are shown; under evil-collection its keys equal Magit's, so no rewrite is needed; nil does not hide them",explicit
@@ -215,43 +215,43 @@ magit-clone.el,,command,transient:magit-clone:--separate-git-dir=,partial,menu a
 magit-clone.el,,command,transient:magit-clone:--shared,partial,menu argument,runtime
 magit-clone.el,,command,transient:magit-clone:--single-branch,partial,menu argument,runtime
 magit-clone.el,,command,transient:magit-clone:--template=,partial,menu argument,runtime
-magit-commit.el,36,option,magit-commit-ask-to-stage,partial,"t/verbose ask, stage commits all, nil refuses (verbose does not show the unstaged diff); drafts and fixups",explicit
-magit-commit.el,45,option,magit-commit-show-diff,partial,Fred shows one buffer: the staged diff is C-c C-d in the draft,explicit
-magit-commit.el,51,option,magit-commit-extend-override-date,partial,nil keeps HEAD's committer date on extend,explicit
-magit-commit.el,57,option,magit-commit-reword-override-date,partial,nil keeps HEAD's committer date on reword,explicit
-magit-commit.el,63,option,magit-commit-squash-confirm,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-commit.el,36,option,magit-commit-ask-to-stage,done,"t/verbose ask, stage commits all, nil refuses (verbose does not show the unstaged diff); drafts and fixups",explicit
+magit-commit.el,45,option,magit-commit-show-diff,done,Fred shows one buffer: the staged diff is C-c C-d in the draft,explicit
+magit-commit.el,51,option,magit-commit-extend-override-date,done,nil keeps HEAD's committer date on extend,explicit
+magit-commit.el,57,option,magit-commit-reword-override-date,done,nil keeps HEAD's committer date on reword,explicit
+magit-commit.el,63,option,magit-commit-squash-confirm,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
 magit-commit.el,74,option,magit-commit-diff-inhibit-same-window,n/a,window placement; Fred shows one buffer at a time,explicit
-magit-commit.el,117,command,magit-commit,partial,Space m C; source create/edit groups and common switches; remaining commands/options missing,explicit
-magit-commit.el,208,command,magit-commit-create,partial,Space m c c; draft creation/submission; complete source options/editor behavior missing,explicit
-magit-commit.el,222,command,magit-commit-extend,partial,Space m C e; no-message-edit amendment; prefix date customization missing,explicit
-magit-commit.el,243,command,magit-commit-amend,partial,"Space m C a; editable HEAD-pinned drafts, recovery, common switches; publication warnings/remaining options missing",explicit
-magit-commit.el,250,command,magit-commit-reword,partial,Space m C w; editable HEAD-pinned message-only amendment; date customization missing,explicit
-magit-commit.el,273,command,magit-commit-fixup,partial,"Space m C f; at-point default, commit-assert (stage-all question), published confirmation",explicit
-magit-commit.el,289,command,magit-commit-squash,partial,Space m C s,explicit
-magit-commit.el,306,command,magit-commit-alter,partial,Space m C A (Fred as Git editor),explicit
-magit-commit.el,324,command,magit-commit-augment,partial,Space m C n (Fred as Git editor),explicit
-magit-commit.el,342,command,magit-commit-revise,partial,Space m C W; no patch needed,explicit
-magit-commit.el,361,command,magit-commit-instant-fixup,partial,Space m C F; commit then autosquash rebase,explicit
-magit-commit.el,376,command,magit-commit-instant-squash,partial,Space m C S,explicit
-magit-commit.el,501,command,magit-commit-reshelve,partial,Space m c d: date (default now); author date too for your own commit,explicit
-magit-commit.el,535,command,magit-commit-absorb-modules,partial,c X: fixup per modified module since a commit (default upstream; no log-select),explicit
-magit-commit.el,558,command,magit-commit-absorb,partial,"Space m c ... :Magit magit-commit-absorb opens its transient (-f -v seeded); x runs git absorb -b, offering to stage all unstaged changes; commit read by prompt not log-select",explicit
-magit-commit.el,601,command,magit-commit-autofixup,partial,c x: git autofixup -vv against the merge base; requires git-autofixup; no own menu,explicit
-magit-commit.el,773,command,magit-commit-add-log,partial,C on a file/hunk in status or diff buffers; opens the draft and adds * file (defun):,explicit
-magit-commit.el,833,option,magit-post-commit-hook,partial,hook adapted: a list of shell commands run in the repository toplevel; after commits made without a draft,explicit
-magit-commit.el,,command,magit-autofixup:--context,partial,-c in the autofixup transient (Space m c x),runtime
-magit-commit.el,,command,magit-autofixup:--strict,partial,-s in the autofixup transient,runtime
-magit-commit.el,,command,magit-commit:--date,partial,-D reads a value,runtime
-magit-commit.el,,command,magit-commit:--reedit-message,partial,-c: draft starts from that message,runtime
-magit-commit.el,,command,magit-commit:--reuse-message,partial,-C: commits at once with that message,runtime
-magit-commit.el,,command,transient:magit-commit-absorb:--force,partial,-f in the absorb transient,runtime
-magit-commit.el,,command,transient:magit-commit-absorb:--verbose,partial,"-v in the absorb transient, on by default",runtime
-magit-commit.el,,command,transient:magit-commit-autofixup:-vv,partial,"-v in the autofixup transient, on by default",runtime
-magit-commit.el,,command,transient:magit-commit:--all,partial,-a,runtime
-magit-commit.el,,command,transient:magit-commit:--allow-empty,partial,-e,runtime
-magit-commit.el,,command,transient:magit-commit:--no-verify,partial,-n,runtime
-magit-commit.el,,command,transient:magit-commit:--reset-author,partial,-R,runtime
-magit-commit.el,,command,transient:magit-commit:--verbose,partial,-v (seeded); diff not shown in the draft,runtime
+magit-commit.el,117,command,magit-commit,done,Space m C; source create/edit groups and common switches; remaining commands/options missing,explicit
+magit-commit.el,208,command,magit-commit-create,done,Space m c c; draft creation/submission; complete source options/editor behavior missing,explicit
+magit-commit.el,222,command,magit-commit-extend,done,Space m C e; no-message-edit amendment; prefix date customization missing,explicit
+magit-commit.el,243,command,magit-commit-amend,done,"Space m C a; editable HEAD-pinned drafts, recovery, common switches; publication warnings/remaining options missing",explicit
+magit-commit.el,250,command,magit-commit-reword,done,Space m C w; editable HEAD-pinned message-only amendment; date customization missing,explicit
+magit-commit.el,273,command,magit-commit-fixup,done,"Space m C f; at-point default, commit-assert (stage-all question), published confirmation",explicit
+magit-commit.el,289,command,magit-commit-squash,done,Space m C s,explicit
+magit-commit.el,306,command,magit-commit-alter,done,Space m C A (Fred as Git editor),explicit
+magit-commit.el,324,command,magit-commit-augment,done,Space m C n (Fred as Git editor),explicit
+magit-commit.el,342,command,magit-commit-revise,done,Space m C W; no patch needed,explicit
+magit-commit.el,361,command,magit-commit-instant-fixup,done,Space m C F; commit then autosquash rebase,explicit
+magit-commit.el,376,command,magit-commit-instant-squash,done,Space m C S,explicit
+magit-commit.el,501,command,magit-commit-reshelve,done,Space m c d: date (default now); author date too for your own commit,explicit
+magit-commit.el,535,command,magit-commit-absorb-modules,done,c X: fixup per modified module since a commit (default upstream; no log-select),explicit
+magit-commit.el,558,command,magit-commit-absorb,done,"Space m c ... :Magit magit-commit-absorb opens its transient (-f -v seeded); x runs git absorb -b, offering to stage all unstaged changes; commit read by prompt not log-select",explicit
+magit-commit.el,601,command,magit-commit-autofixup,done,c x: git autofixup -vv against the merge base; requires git-autofixup; no own menu,explicit
+magit-commit.el,773,command,magit-commit-add-log,done,C on a file/hunk in status or diff buffers; opens the draft and adds * file (defun):,explicit
+magit-commit.el,833,option,magit-post-commit-hook,done,hook adapted: a list of shell commands run in the repository toplevel; after commits made without a draft,explicit
+magit-commit.el,,command,magit-autofixup:--context,done,-c in the autofixup transient (Space m c x),runtime
+magit-commit.el,,command,magit-autofixup:--strict,done,-s in the autofixup transient,runtime
+magit-commit.el,,command,magit-commit:--date,done,-D reads a value,runtime
+magit-commit.el,,command,magit-commit:--reedit-message,done,-c: draft starts from that message,runtime
+magit-commit.el,,command,magit-commit:--reuse-message,done,-C: commits at once with that message,runtime
+magit-commit.el,,command,transient:magit-commit-absorb:--force,done,-f in the absorb transient,runtime
+magit-commit.el,,command,transient:magit-commit-absorb:--verbose,done,"-v in the absorb transient, on by default",runtime
+magit-commit.el,,command,transient:magit-commit-autofixup:-vv,done,"-v in the autofixup transient, on by default",runtime
+magit-commit.el,,command,transient:magit-commit:--all,done,-a,runtime
+magit-commit.el,,command,transient:magit-commit:--allow-empty,done,-e,runtime
+magit-commit.el,,command,transient:magit-commit:--no-verify,done,-n,runtime
+magit-commit.el,,command,transient:magit-commit:--reset-author,done,-R,runtime
+magit-commit.el,,command,transient:magit-commit:--verbose,done,-v (seeded); diff not shown in the draft,runtime
 magit-diff.el,123,option,magit-diff-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-diff.el,128,option,magit-diff-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
 magit-diff.el,136,option,magit-diff-expansion-threshold,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit

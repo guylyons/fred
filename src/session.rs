@@ -132,6 +132,12 @@ pub struct Session {
     /// magit-auto-revert-mode: reload unmodified repository files that a Git
     /// command changed.
     pub auto_revert: bool,
+    /// Interactive override for `global-git-commit-mode` (`None` = read option).
+    pub global_git_commit_mode: Option<bool>,
+    /// Exit status returned when `quit` is true (1 when cancelling `$GIT_EDITOR`).
+    pub exit_code: i32,
+    /// Side split window opened by `magit-commit-show-diff` for a commit draft.
+    commit_diff_win: Option<usize>,
     /// magit-process-buffer's log: each terminal Git command and its result.
     pub git_log: Vec<(PathBuf, String, Result<(), String>)>,
     /// magit-this-error: last Git side-effect error shown once by magit-insert-error-header.
@@ -385,6 +391,9 @@ impl Session {
                 _ => Some(true),
             },
             auto_revert: crate::magit::options::flag("magit-auto-revert-mode", true),
+            global_git_commit_mode: None,
+            exit_code: 0,
+            commit_diff_win: None,
             magit_job: None,
             magit_picker_repo: None,
             magit_drafts: std::collections::HashMap::new(),
@@ -474,6 +483,9 @@ impl Session {
         let Some(p) = self.ed.path.clone() else {
             return;
         };
+        if Self::is_git_commit_path(&p) {
+            return;
+        }
         self.ed.git = crate::git::Gutter::load(&p);
         let rf = self.recent_file();
         if let Some((line, col)) = crate::pick::recent::position(&rf, &p) {
@@ -492,6 +504,9 @@ impl Session {
             return;
         }
         if let Some(p) = &self.ed.path {
+            if Self::is_git_commit_path(p) {
+                return;
+            }
             let pos = (self.ed.cur.line, self.ed.cur.byte);
             crate::pick::recent::record(&self.recent_file(), p, Some(pos));
         }
@@ -4353,11 +4368,20 @@ mod tests {
         repo.read(&["commit", "-qm", "first message"]).unwrap();
         fs::write(t.dir.path().join("f.txt"), "two\n").unwrap();
         repo.stage_file(Path::new("f.txt")).unwrap();
+        let head = String::from_utf8_lossy(&repo.read(&["rev-parse", "HEAD"]).unwrap())
+            .trim()
+            .to_owned();
         // -C commits at once with the reused message.
         t.keys(" mc-CHEAD<Enter>c");
         magit_settle(&mut t);
         let inv = t.s.pending_git.take().unwrap();
-        assert!(inv.args.iter().any(|a| a == "--reuse-message=HEAD"));
+        assert!(
+            inv.args
+                .iter()
+                .any(|a| a == format!("--reuse-message={head}").as_str()),
+            "{:?}",
+            inv.args
+        );
         repo.run(&inv.args, None).unwrap();
         let log = repo.read(&["log", "--format=%s"]).unwrap();
         assert_eq!(
@@ -5086,8 +5110,8 @@ mod tests {
         let subject = repo.read(&["log", "-1", "--format=%s"]).unwrap();
         assert_eq!(String::from_utf8_lossy(&subject).trim(), "fixup! first");
         assert!(t.s.ed.magit.as_ref().is_none_or(|v| v.select.is_none()));
-        // q aborts a selection without acting.
-        t.keys(" mcf");
+        // q aborts a selection without acting (W = revise needs no staged patch).
+        t.keys(" mcW");
         magit_settle(&mut t);
         t.keys("q");
         assert_eq!(t.msg(), "Abort");

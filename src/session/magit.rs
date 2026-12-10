@@ -42,6 +42,8 @@ pub(super) enum Outcome {
     Answer(Repo, Question, Vec<String>, Vec<String>),
     /// A shell command for the terminal.
     Shell(String),
+    /// A status-line message without changing the current buffer.
+    Message(String),
 }
 /// magit-log-select: the current branch's log, in which picking a commit
 /// answers QUESTION (after ANSWERS). INITIAL is the commit to start on;
@@ -585,11 +587,22 @@ impl Session {
             if action == Action::DiffWhileCommitting {
                 // Staged changes; while amending, toggle between HEAD^ (full amend)
                 // and Staged (new changes only). Works from the draft OR an open diff buffer.
+                let cur_repo = self.ed.magit.as_ref().map(|v| v.repo.clone());
                 let draft_info = self
                     .ed
                     .commit_repo
                     .clone()
                     .map(|r| (r, self.ed.commit_mode.clone(), self.ed.commit_args.clone()))
+                    .or_else(|| {
+                        cur_repo.as_ref().and_then(|want| {
+                            (0..self.bufs.len()).find_map(|i| {
+                                let ed = self.ed_at(i);
+                                ed.commit_repo.as_ref().filter(|r| *r == want).map(|r| {
+                                    (r.clone(), ed.commit_mode.clone(), ed.commit_args.clone())
+                                })
+                            })
+                        })
+                    })
                     .or_else(|| {
                         (0..self.bufs.len()).find_map(|i| {
                             let ed = self.ed_at(i);
@@ -602,34 +615,46 @@ impl Session {
                     return self.ed.set_err("No commit in progress");
                 };
                 // magit-commit-diff--args: reword shows HEAD^..HEAD, amend
-                // toggles between HEAD^ (or empty tree for root) and Staged, --all shows the worktree.
+                // toggles between HEAD^ (or empty tree for root) and Staged, --all shows the worktree,
+                // rebase-merge/rewritten-pending shows HEAD~N, and second press without alternative notifies.
                 let empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-                let already_amend_full = self.ed.magit.as_ref().is_some_and(|v| {
-                    matches!(
-                        &v.kind,
-                        Kind::Diff(Target::Range(r), _) if r == "HEAD^" || r == empty_tree
-                    )
-                }) || (self.ed.commit_repo.is_some()
-                    && (0..self.bufs.len()).any(|i| {
-                        self.ed_at(i).magit.as_ref().is_some_and(|v| {
-                            v.repo == repo
-                                && matches!(
-                                    &v.kind,
-                                    Kind::Diff(Target::Range(r), _)
-                                        if r == "HEAD^" || r == empty_tree
-                                )
-                        })
-                    }));
+                let viewing_diff = self.ed.magit.as_ref().and_then(|v| match &v.kind {
+                    Kind::Diff(t, _) => Some(t.clone()),
+                    _ => None,
+                });
+                let already_amend_full = matches!(
+                    &viewing_diff,
+                    Some(Target::Range(r)) if r == "HEAD^" || r == empty_tree
+                );
                 let all = commit_args.iter().any(|a| a == "--all");
                 self.start_magit(move || {
+                    let has_head = repo.read(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
                     let parent = repo.read(&["rev-parse", "--verify", "-q", "HEAD^"]).is_ok();
                     let base = if parent { "HEAD^" } else { empty_tree };
+                    let git_file = |name: &str| {
+                        repo.read(&["rev-parse", "--git-path", name])
+                            .ok()
+                            .map(|o| repo.root.join(String::from_utf8_lossy(&o).trim()))
+                    };
+                    let squash_n = git_file("rebase-merge/rewritten-pending")
+                        .and_then(|p| std::fs::read_to_string(p).ok())
+                        .map(|s| s.lines().count())
+                        .filter(|&n| n > 0);
+                    let rebase_amend = git_file("rebase-merge/amend").is_some_and(|p| p.exists());
+                    let staged = repo.read(&["diff", "--cached", "--quiet"]).is_err();
+                    let unstaged = repo.read(&["diff", "--quiet"]).is_err();
                     let target = match mode {
                         crate::magit::CommitMode::Reword(_) => {
-                            Target::Range(format!("{base}..HEAD"))
+                            let want = Target::Range(format!("{base}..HEAD"));
+                            if viewing_diff.as_ref() == Some(&want) {
+                                return Ok(Outcome::Message(
+                                    "No alternative diff while committing".into(),
+                                ));
+                            }
+                            want
                         }
                         crate::magit::CommitMode::Amend(_) if already_amend_full => {
-                            if all {
+                            if all && has_head {
                                 Target::Range("HEAD".into())
                             } else {
                                 Target::Staged
@@ -640,8 +665,39 @@ impl Session {
                             args.push("--cached".into());
                             Target::Range(base.into())
                         }
-                        _ if all => Target::Range("HEAD".into()),
-                        _ => Target::Staged,
+                        _ => {
+                            let want = if let Some(n) = squash_n {
+                                if viewing_diff
+                                    .as_ref()
+                                    .is_some_and(|t| *t == Target::Range(format!("HEAD~{n}")))
+                                {
+                                    args.push("--cached".into());
+                                    Target::Range(base.into())
+                                } else {
+                                    args.push("--cached".into());
+                                    Target::Range(format!("HEAD~{n}"))
+                                }
+                            } else if rebase_amend {
+                                if already_amend_full {
+                                    Target::Staged
+                                } else {
+                                    args.push("--cached".into());
+                                    Target::Range(base.into())
+                                }
+                            } else if all && has_head {
+                                Target::Range("HEAD".into())
+                            } else if !staged && !unstaged && parent {
+                                Target::Range(format!("{base}..HEAD"))
+                            } else {
+                                Target::Staged
+                            };
+                            if viewing_diff.as_ref() == Some(&want) {
+                                return Ok(Outcome::Message(
+                                    "No alternative diff while committing".into(),
+                                ));
+                            }
+                            want
+                        }
                     };
                     diff_view(repo, target, args, origin)
                 });
@@ -1602,6 +1658,132 @@ impl Session {
         if action == Action::SaveMessage {
             return crate::magit::message::save_message(&mut self.ed);
         }
+        if let Action::CommitHistory(older) = action {
+            return crate::magit::message::cycle(&mut self.ed, older);
+        }
+        if let Action::CommitHistorySearch(older) = action {
+            return crate::magit::message::prompt_search(&mut self.ed, older);
+        }
+        if action == Action::GitCommitMode {
+            if self.ed.commit_repo.is_some() {
+                self.ed.commit_repo = None;
+                self.ed.commit_external = false;
+                self.ed.commit_comment_char = '#';
+                self.ed.set_msg("Git-Commit mode disabled");
+            } else {
+                let from = self.magit_from();
+                match Repo::discover(&from) {
+                    Ok(repo) => {
+                        self.ed.commit_comment_char =
+                            crate::magit::message::comment_char(Some(&repo));
+                        self.ed.commit_repo = Some(repo);
+                        self.ed.commit_external = false;
+                        self.ed.commit_mode = crate::magit::CommitMode::New;
+                        self.ed.set_msg("Git-Commit mode enabled");
+                    }
+                    Err(e) => self.ed.set_err(e),
+                }
+            }
+            return;
+        }
+        if action == Action::GlobalGitCommitMode {
+            let cur = self
+                .global_git_commit_mode
+                .unwrap_or_else(|| crate::magit::options::flag("global-git-commit-mode", true));
+            let next = !cur;
+            self.global_git_commit_mode = Some(next);
+            self.ed.set_msg(if next {
+                "Global Git-Commit mode enabled"
+            } else {
+                "Global Git-Commit mode disabled"
+            });
+            return;
+        }
+        if action == Action::CommitAbort {
+            let Some(draft_repo) = self.ed.commit_repo.clone() else {
+                return self.ed.set_err("Not in a commit message draft");
+            };
+            self.pending_add_log = None;
+            let saved = crate::magit::message::save_message_quiet(&self.ed);
+            self.close_commit_diff_win();
+            let cancel_msg = if saved {
+                "Commit canceled.  Message saved"
+            } else {
+                "Commit canceled"
+            };
+            if self.ed.commit_external {
+                let other_dirty =
+                    (0..self.bufs.len()).any(|i| i != self.cur && self.ed_at(i).buf.modified);
+                if !other_dirty {
+                    self.exit_code = 1;
+                    self.quit = true;
+                } else {
+                    self.ed.buf.modified = false;
+                    self.buffer(crate::ex::BufCmd::Delete, "", true);
+                }
+                self.ed.set_msg(cancel_msg);
+                return;
+            }
+            let own_draft = self
+                .ed
+                .path
+                .as_deref()
+                .is_some_and(|p| self.is_own_draft(p));
+            if !own_draft {
+                // Manually toggled `:Magit git-commit-mode` on a normal buffer:
+                // disable commit mode without wiping or deleting the file.
+                self.ed.commit_repo = None;
+                self.ed.commit_external = false;
+                self.ed.commit_comment_char = '#';
+                self.ed.set_msg(cancel_msg);
+                return;
+            }
+            if let Some(p) = self.ed.path.clone() {
+                self.magit_drafts.remove(&swap::canonical(&p));
+                let _ = std::fs::remove_file(&p);
+            }
+            self.ed.buf = crate::buffer::Buffer::default();
+            self.ed.buf.modified = false;
+            self.ed.commit_repo = None;
+            self.ed.commit_external = false;
+            self.ed.commit_comment_char = '#';
+            let draft_slot = self.cur;
+            if self.bufs.len() > 1 {
+                let status_slot = (0..self.bufs.len()).find(|&i| {
+                    i != draft_slot
+                        && self
+                            .ed_at(i)
+                            .magit
+                            .as_ref()
+                            .is_some_and(|v| v.kind == Kind::Status && v.repo == draft_repo)
+                });
+                let prev_slot = self.win().prev.filter(|&i| {
+                    i < self.bufs.len()
+                        && i != draft_slot
+                        && !self
+                            .ed_at(i)
+                            .magit
+                            .as_ref()
+                            .is_some_and(|v| matches!(v.kind, Kind::Diff(..)))
+                });
+                let non_diff_slot = (0..self.bufs.len()).rev().find(|&i| {
+                    i != draft_slot
+                        && !self
+                            .ed_at(i)
+                            .magit
+                            .as_ref()
+                            .is_some_and(|v| matches!(v.kind, Kind::Diff(..)))
+                });
+                let fallback = (0..self.bufs.len()).rev().find(|&i| i != draft_slot);
+                if let Some(target) = status_slot.or(prev_slot).or(non_diff_slot).or(fallback) {
+                    self.close_windows_on(draft_slot);
+                    self.show(target);
+                    self.drop_buffer(draft_slot);
+                }
+            }
+            self.ed.set_msg(cancel_msg);
+            return;
+        }
         if let Action::Changelog(gnu) = action {
             return crate::magit::message::insert_changelog(&mut self.ed, gnu);
         }
@@ -1611,6 +1793,34 @@ impl Session {
             };
             if action == Action::AddChangeLogEntry {
                 return self.add_change_log_entry(file, defun);
+            }
+            // magit-commit-add-log: reuse an already-open commit message buffer for this repo!
+            let repo = self
+                .ed
+                .magit
+                .as_ref()
+                .map(|v| v.repo.clone())
+                .or_else(|| Repo::discover(&self.magit_from()).ok());
+            if let Some(repo) = repo
+                && let Some(slot) = (0..self.bufs.len()).find(|&i| {
+                    self.ed_at(i)
+                        .commit_repo
+                        .as_ref()
+                        .is_some_and(|r| *r == repo)
+                })
+            {
+                self.show(slot);
+                let cc = crate::magit::message::comment_char(Some(&repo));
+                let (text, line) = crate::magit::message::add_log_insert_with(
+                    &self.ed.buf.text(),
+                    &file,
+                    defun.as_deref(),
+                    cc,
+                );
+                crate::magit::message::replace_text(&mut self.ed, &text);
+                let len = self.ed.buf.line(line).len();
+                self.ed.set_cursor(line, len);
+                return;
             }
             self.pending_add_log = Some((file, defun));
             return self.magit_action(Action::Commit);
@@ -3459,29 +3669,140 @@ impl Session {
             return;
         }
         if let Action::Answered(
-            _,
-            Question::Commit(crate::magit::commit::Op::DraftAll),
+            repo,
+            Question::Commit(
+                op @ (crate::magit::commit::Op::DraftAll { .. }
+                | crate::magit::commit::Op::DraftMergeUnstaged { .. }
+                | crate::magit::commit::Op::ExtendStageAll
+                | crate::magit::commit::Op::ExtendPublished
+                | crate::magit::commit::Op::AmendPublished
+                | crate::magit::commit::Op::RewordPublished),
+            ),
             answers,
-            _,
+            defaults,
         ) = action
         {
-            if !matches!(answers.first().map(|a| a.trim()), Some("y" | "yes")) {
-                return self.ed.set_err("Nothing staged");
+            use crate::magit::commit::Op as C;
+            if matches!(op, C::DraftAll { .. } | C::ExtendStageAll) {
+                self.close_commit_diff_win();
             }
-            // This commit only: --all, as upstream's (cons "--all" args).
-            let added = self
-                .ed
-                .magit_options
-                .insert(crate::magit::MenuOption::CommitAll);
-            self.magit_action(Action::Commit);
-            if added {
-                self.ed
-                    .magit_options
-                    .remove(&crate::magit::MenuOption::CommitAll);
+            if !matches!(answers.first().map(|a| a.trim()), Some("y" | "yes")) {
+                self.pending_add_log = None;
+                return self
+                    .ed
+                    .set_msg(if matches!(op, C::DraftAll { .. } | C::ExtendStageAll) {
+                        "Nothing staged"
+                    } else {
+                        "Abort"
+                    });
+            }
+            let commit_args = crate::magit::commit_arguments(&self.ed);
+            match op {
+                C::DraftAll { reuse, reedit } => {
+                    let mut rest = commit_args;
+                    if !rest.iter().any(|a| a == "--all") {
+                        rest.push("--all".into());
+                    }
+                    self.start_magit(move || finish_commit_create(repo, rest, reuse, reedit));
+                }
+                C::DraftMergeUnstaged {
+                    extend: false,
+                    reuse,
+                    reedit,
+                } => {
+                    let mut rest = commit_args;
+                    rest.retain(|a| a != "--");
+                    self.start_magit(move || finish_commit_create(repo, rest, reuse, reedit));
+                }
+                C::DraftMergeUnstaged { extend: true, .. } | C::ExtendStageAll => {
+                    let add_all = matches!(op, C::ExtendStageAll);
+                    self.start_magit(move || {
+                        if let Some(q) = repo.amend_published_confirm("HEAD") {
+                            return Ok(Outcome::Ask(
+                                repo,
+                                Question::Commit(C::ExtendPublished),
+                                if add_all || commit_args.iter().any(|a| a == "--all") {
+                                    vec!["--all".into()]
+                                } else {
+                                    vec![]
+                                },
+                                vec![q],
+                            ));
+                        }
+                        let mut inv =
+                            repo.operation(crate::magit::workflows::Operation::Amend, "")?;
+                        if add_all && !commit_args.iter().any(|a| a == "--all") {
+                            inv.args.push("--all".into());
+                        }
+                        inv.args.extend(commit_args.into_iter().map(OsString::from));
+                        if !crate::magit::options::flag("magit-commit-extend-override-date", true) {
+                            inv.env.extend(keep_committer_date(&repo));
+                        }
+                        Ok(Outcome::Git(inv))
+                    });
+                }
+                C::ExtendPublished => {
+                    let add_all = defaults.first().is_some_and(|a| a == "--all");
+                    self.start_magit(move || {
+                        let mut inv =
+                            repo.operation(crate::magit::workflows::Operation::Amend, "")?;
+                        if add_all && !commit_args.iter().any(|a| a == "--all") {
+                            inv.args.push("--all".into());
+                        }
+                        inv.args.extend(commit_args.into_iter().map(OsString::from));
+                        if !crate::magit::options::flag("magit-commit-extend-override-date", true) {
+                            inv.env.extend(keep_committer_date(&repo));
+                        }
+                        Ok(Outcome::Git(inv))
+                    });
+                }
+                C::AmendPublished | C::RewordPublished => {
+                    let is_amend = matches!(op, C::AmendPublished);
+                    self.start_magit(move || {
+                        let head = String::from_utf8_lossy(&repo.read(&[
+                            "rev-parse",
+                            "--verify",
+                            "HEAD",
+                        ])?)
+                        .trim()
+                        .to_owned();
+                        let message = repo.read(&["log", "-1", "--format=%B", &head])?;
+                        let mode = if is_amend {
+                            crate::magit::CommitMode::Amend(head)
+                        } else {
+                            crate::magit::CommitMode::Reword(head)
+                        };
+                        Ok(Outcome::Draft(repo, mode, message, commit_args))
+                    });
+                }
+                _ => {}
             }
             return;
         }
         if let Action::Answered(repo, Question::Commit(op), answers, defaults) = action {
+            if let crate::magit::commit::Op::NotAncestor(ref inner, _, _) = op
+                && answers.first().map(|a| a.trim()) == Some("s")
+            {
+                // `[s]elect other`: reopen magit-log-select for the original commit edit op!
+                let inner_op = (**inner).clone();
+                let origin = self.cur;
+                let msg = format!(
+                    "Type . or C-c C-c on a commit to {} it, or q to abort",
+                    op_verb(&inner_op)
+                );
+                self.start_magit(move || {
+                    log_select(
+                        repo,
+                        Question::Commit(inner_op),
+                        vec![],
+                        vec![String::new()],
+                        msg,
+                        None,
+                        origin,
+                    )
+                });
+                return;
+            }
             let args = match op.arg_menu() {
                 Some(menu) => crate::magit::menu_arguments(&self.ed, menu),
                 None => crate::magit::commit_arguments(&self.ed),
@@ -3498,6 +3819,7 @@ impl Session {
         }
         if let Action::CommitEdit(op) = action {
             let from = self.magit_from();
+            let commit_args = crate::magit::commit_arguments(&self.ed);
             let at_point =
                 self.ed
                     .magit
@@ -3511,15 +3833,14 @@ impl Session {
                     });
             let origin = self.cur;
             self.start_magit(move || {
-                use crate::magit::commit::Op as C;
+                use crate::magit::commit::{CommitReady, Op as C};
                 let repo = Repo::discover(&from)?;
                 let (prompts, defaults) = repo.commit_prompts(&op, at_point.clone());
                 let pick =
                     |verb: &str| format!("Type . or C-c C-c on a commit to {verb}, or q to abort");
                 match &op {
-                    // magit-commit-squash-internal: the commit at point, unless
-                    // magit-commit-squash-confirm (or an instant variant) asks
-                    // for it in magit-log-select, starting on that commit.
+                    // magit-commit-squash-internal: check commit_ready BEFORE opening log-select,
+                    // then use commit at point unless magit-commit-squash-confirm (or instant).
                     C::Fixup
                     | C::Squash
                     | C::Alter
@@ -3527,6 +3848,30 @@ impl Session {
                     | C::Revise
                     | C::InstantFixup
                     | C::InstantSquash => {
+                        let nopatch = matches!(op, C::Revise);
+                        let edit = matches!(op, C::Alter | C::Augment | C::Revise);
+                        if !nopatch {
+                            match repo.commit_ready(&commit_args, !edit)? {
+                                CommitReady::Ready => {}
+                                CommitReady::RebaseContinue => {
+                                    return Ok(Outcome::Ask(
+                                        repo,
+                                        Question::Commit(C::RebaseContinue),
+                                        vec![String::new()],
+                                        vec!["Nothing staged.  Continue in-progress rebase? (y or n) ".into()],
+                                    ));
+                                }
+                                CommitReady::NeedStageAll
+                                    if matches!(
+                                        crate::magit::commit::ask_to_stage(),
+                                        crate::magit::commit::AskToStage::Never
+                                    ) =>
+                                {
+                                    return Err("Nothing staged".into());
+                                }
+                                CommitReady::NeedStageAll | CommitReady::MergeUnstaged => {}
+                            }
+                        }
                         let instant = matches!(op, C::InstantFixup | C::InstantSquash);
                         let confirm = instant
                             || crate::magit::options::flag("magit-commit-squash-confirm", true);
@@ -3552,8 +3897,43 @@ impl Session {
                         }
                     }
                     // Absorb into commits since the one picked, starting at the
-                    // upstream's merge base.
+                    // upstream's merge base (pre-checking tool/changes before log-select!).
                     C::Autofixup | C::Absorb | C::AbsorbModules => {
+                        if matches!(op, C::Absorb | C::Autofixup) {
+                            let tool = if matches!(op, C::Absorb) {
+                                "git-absorb"
+                            } else {
+                                "git-autofixup"
+                            };
+                            if !crate::magit::commit::git_exec_exists(&repo, tool) {
+                                return Err(format!("This command requires `{tool}`"));
+                            }
+                            let staged = repo.read(&["diff", "--cached", "--quiet"]).is_err();
+                            let unstaged = repo.read(&["diff", "--quiet"]).is_err();
+                            if !staged && !unstaged {
+                                return Err(
+                                    "There are no changes that could be absorbed".into(),
+                                );
+                            }
+                        } else if matches!(op, C::AbsorbModules) {
+                            let modules = repo.module_paths()?;
+                            let has_mod = modules.iter().any(|m| {
+                                repo.read(&[
+                                    "diff",
+                                    "--quiet",
+                                    "--ignore-submodules=dirty",
+                                    "HEAD",
+                                    "--",
+                                    m,
+                                ])
+                                .is_err()
+                            });
+                            if !has_mod {
+                                return Err(
+                                    "There are no modified modules that could be absorbed".into(),
+                                );
+                            }
+                        }
                         let initial = defaults
                             .first()
                             .filter(|d| !d.is_empty())
@@ -4308,7 +4688,7 @@ impl Session {
         if matches!(action, Action::Commit | Action::CommitAnyway) && self.ed.commit_repo.is_some()
         {
             if action == Action::Commit {
-                let qs = crate::magit::message::style_questions(&self.ed.buf.text());
+                let qs = crate::magit::message::style_questions_for(&self.ed);
                 if !qs.is_empty() {
                     return crate::magit::prompt(
                         &mut self.ed,
@@ -5143,67 +5523,128 @@ impl Session {
                             let result = repo.save_stash(operation, "", &stash_args);
                             return Ok(Outcome::Saved(repo, result));
                         }
-                        let mut inv = repo.operation(operation, "")?;
                         if operation == crate::magit::workflows::Operation::Amend {
-                            inv.args.extend(commit_args.into_iter().map(OsString::from));
+                            use crate::magit::commit::{AskToStage, CommitReady, Op as C};
+                            let mut ext_args = commit_args.clone();
+                            match repo.commit_ready(&ext_args, false)? {
+                                CommitReady::Ready => {}
+                                CommitReady::RebaseContinue => {
+                                    return Ok(Outcome::Ask(
+                                        repo,
+                                        Question::Commit(C::RebaseContinue),
+                                        vec![String::new()],
+                                        vec!["Nothing staged.  Continue in-progress rebase? (y or n) ".into()],
+                                    ));
+                                }
+                                CommitReady::MergeUnstaged => {
+                                    return Ok(Outcome::Ask(
+                                        repo,
+                                        Question::Commit(C::DraftMergeUnstaged {
+                                            extend: true,
+                                            reuse: None,
+                                            reedit: None,
+                                        }),
+                                        vec![String::new()],
+                                        vec!["Proceed with merge despite unstaged changes? (y or n) ".into()],
+                                    ));
+                                }
+                                CommitReady::NeedStageAll => {
+                                    match crate::magit::commit::ask_to_stage() {
+                                        AskToStage::Never => return Err("Nothing staged".into()),
+                                        AskToStage::Stage => ext_args.push("--all".into()),
+                                        AskToStage::Ask | AskToStage::Verbose => {
+                                            return Ok(Outcome::Ask(
+                                                repo,
+                                                Question::Commit(C::ExtendStageAll),
+                                                vec![String::new()],
+                                                vec!["Nothing staged.  Commit all uncommitted changes? (y or n) ".into()],
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(q) = repo.amend_published_confirm("HEAD") {
+                                return Ok(Outcome::Ask(
+                                    repo,
+                                    Question::Commit(C::ExtendPublished),
+                                    if ext_args.iter().any(|a| a == "--all") {
+                                        vec!["--all".into()]
+                                    } else {
+                                        vec![]
+                                    },
+                                    vec![q],
+                                ));
+                            }
+                            let mut inv = repo.operation(operation, "")?;
+                            inv.args.extend(ext_args.into_iter().map(OsString::from));
                             // magit-commit-extend-override-date nil: keep the date.
-                            if !crate::magit::options::flag("magit-commit-extend-override-date", true) {
+                            if !crate::magit::options::flag(
+                                "magit-commit-extend-override-date",
+                                true,
+                            ) {
                                 inv.env.extend(keep_committer_date(&repo));
                             }
+                            return Ok(Outcome::Git(inv));
                         }
+                        let inv = repo.operation(operation, "")?;
                         Ok(Outcome::Git(inv))
                     }
                 }
                 Action::Commit => {
-                    // --reuse-message commits at once; --reedit-message starts
-                    // the draft from that message (Fred owns the message buffer).
-                    let rest = commit_args.clone();
-                    if let Some(r) = reuse {
-                        let mut args: Vec<OsString> = vec!["commit".into()];
-                        args.extend(rest.iter().map(OsString::from));
-                        args.push(format!("--reuse-message={r}").into());
-                        return Ok(Outcome::Git(GitInvocation {
-                            expected_head: None,
-                            repo,
-                            args,
-                            input: None,
-                            draft: None,
-                            draft_stamp: None,
-                            editor: false,
-                            env: vec![],
-                            after: None,
-                        }));
-                    }
-                    let message = match reedit {
-                        Some(r) => repo
-                            .read(&["log", "-1", "--format=%B", "--end-of-options", &r])
-                            .map_err(|_| format!("unknown commit {r:?}"))?,
-                        None => vec![],
-                    };
-                    // magit-commit-assert with magit-commit-ask-to-stage.
-                    let mut rest = rest;
-                    if !repo.commit_ready(&rest, false)? {
-                        match crate::magit::commit::ask_to_stage() {
-                            None => return Err("Nothing staged".into()),
-                            Some(false) => rest.push("--all".into()),
-                            Some(true) => {
+                    use crate::magit::commit::{AskToStage, CommitReady, Op as C};
+                    // magit-commit-assert runs for BOTH --reuse-message (-C) and drafts!
+                    let mut rest = commit_args.clone();
+                    match repo.commit_ready(&rest, false)? {
+                        CommitReady::Ready => {}
+                        CommitReady::RebaseContinue => {
+                            return Ok(Outcome::Ask(
+                                repo,
+                                Question::Commit(C::RebaseContinue),
+                                vec![String::new()],
+                                vec!["Nothing staged.  Continue in-progress rebase? (y or n) ".into()],
+                            ));
+                        }
+                        CommitReady::MergeUnstaged => {
+                            return Ok(Outcome::Ask(
+                                repo,
+                                Question::Commit(C::DraftMergeUnstaged {
+                                    extend: false,
+                                    reuse,
+                                    reedit,
+                                }),
+                                vec![String::new()],
+                                vec!["Proceed with merge despite unstaged changes? (y or n) ".into()],
+                            ));
+                        }
+                        CommitReady::NeedStageAll => match crate::magit::commit::ask_to_stage() {
+                            AskToStage::Never => return Err("Nothing staged".into()),
+                            AskToStage::Stage => rest.push("--all".into()),
+                            AskToStage::Ask | AskToStage::Verbose => {
                                 return Ok(Outcome::Ask(
                                     repo,
-                                    Question::Commit(crate::magit::commit::Op::DraftAll),
+                                    Question::Commit(C::DraftAll { reuse, reedit }),
                                     vec![String::new()],
                                     vec!["Nothing staged.  Commit all uncommitted changes? (y or n) ".into()],
                                 ));
                             }
-                        }
+                        },
                     }
-                    Ok(Outcome::Draft(
-                        repo,
-                        crate::magit::CommitMode::New,
-                        message,
-                        rest,
-                    ))
+                    finish_commit_create(repo, rest, reuse, reedit)
                 }
                 Action::AmendDraft | Action::RewordDraft => {
+                    if let Some(q) = repo.amend_published_confirm("HEAD") {
+                        let op = if action == Action::AmendDraft {
+                            crate::magit::commit::Op::AmendPublished
+                        } else {
+                            crate::magit::commit::Op::RewordPublished
+                        };
+                        return Ok(Outcome::Ask(
+                            repo,
+                            Question::Commit(op),
+                            vec![String::new()],
+                            vec![q],
+                        ));
+                    }
                     let head =
                         String::from_utf8_lossy(&repo.read(&["rev-parse", "--verify", "HEAD"])?)
                             .trim()
@@ -5261,7 +5702,10 @@ impl Session {
             return false;
         }
         match result {
-            Err(e) => self.ed.set_err(e),
+            Err(e) => {
+                self.pending_add_log = None;
+                self.ed.set_err(e);
+            }
             Ok(Outcome::View(view, selected, fallback)) => {
                 self.install_magit(*view, selected, fallback)
             }
@@ -5397,6 +5841,9 @@ impl Session {
             Ok(Outcome::Shell(cmd)) => {
                 self.pending_shell = Some(cmd);
             }
+            Ok(Outcome::Message(msg)) => {
+                self.ed.set_msg(msg);
+            }
             Ok(Outcome::Answer(repo, question, answers, defaults)) => {
                 self.magit_action(Action::Answered(repo, question, answers, defaults));
             }
@@ -5468,8 +5915,20 @@ impl Session {
                 if self.ed.magit_input_generation != job.input_generation
                     || self.ed.mode != Mode::Normal
                 {
+                    self.pending_add_log = None;
                     self.ed.set_msg("Git prompt cancelled");
                     return true;
+                }
+                if matches!(
+                    question,
+                    Question::Commit(
+                        crate::magit::commit::Op::DraftAll { .. }
+                            | crate::magit::commit::Op::ExtendStageAll
+                    )
+                ) && crate::magit::commit::ask_to_stage()
+                    == crate::magit::commit::AskToStage::Verbose
+                {
+                    self.open_unstaged_diff_split(&repo);
                 }
                 crate::magit::prompt(
                     &mut self.ed,
@@ -5480,6 +5939,7 @@ impl Session {
                 if self.ed.magit_input_generation != job.input_generation
                     || self.ed.mode != Mode::Normal
                 {
+                    self.pending_add_log = None;
                     self.ed.set_msg("Git draft request cancelled");
                     return true;
                 }
@@ -5499,39 +5959,54 @@ impl Session {
                         .join(target);
                 }
                 if let Err(e) = std::fs::create_dir_all(&dir) {
+                    self.pending_add_log = None;
                     self.ed.set_err(e.to_string());
                     return true;
                 }
                 let path = dir.join("COMMIT_EDITMSG");
-                // A merge/squash message seeds a new draft only when the draft is
-                // blank on disk and not open with unsaved text: the user's words win.
-                // An open draft buffer is never written underneath (compare canonical
-                // paths, as buffer paths may be relative).
+                // A merge/squash message or HEAD amend/reword message seeds the draft
+                // only when the draft is blank on disk and not open with unsaved text:
+                // the user's words win (compare canonical paths).
                 let canonical = swap::canonical(&path);
-                let open = self.editors_mut().any(|ed| {
+                let open_with_text = self.editors_mut().any(|ed| {
                     ed.path
                         .as_deref()
                         .is_some_and(|p| swap::canonical(p) == canonical)
+                        && (ed.buf.modified || !ed.buf.text().trim().is_empty())
                 });
-                let blank_draft = !open
+                let blank_draft = !open_with_text
                     && std::fs::read(&path).map_or(true, |b| b.iter().all(u8::is_ascii_whitespace));
                 let seed = match mode.target() {
-                    Some(_) => !path.exists(),
+                    Some(_) => blank_draft,
                     None => !message.is_empty() && blank_draft,
                 };
-                if seed && let Err(error) = fileio::write(&path, &message, None, false) {
+                if seed && let Err(error) = fileio::write(&path, &message, None, true) {
+                    self.pending_add_log = None;
                     self.ed.set_err(error);
                     return true;
                 }
                 self.magit_drafts
-                    .insert(path.clone(), (repo.clone(), mode.clone(), args));
-                self.open_pick(path, None);
+                    .insert(canonical, (repo.clone(), mode.clone(), args.clone()));
+                self.open_pick(path.clone(), None);
+                if seed && self.ed.buf.text().trim().is_empty() && !message.is_empty() {
+                    crate::magit::message::replace_text(
+                        &mut self.ed,
+                        &String::from_utf8_lossy(&message),
+                    );
+                    self.ed.buf.modified = false;
+                    self.stamp = fileio::load(&path).ok().and_then(|l| l.stamp);
+                }
                 self.attach_commit_repo();
+                if crate::magit::options::flag("magit-commit-show-diff", true) {
+                    self.open_commit_diff_split(&repo, &mode, &args);
+                }
                 if let Some((file, defun)) = self.pending_add_log.take() {
-                    let (text, line) = crate::magit::message::add_log_insert(
+                    let cc = crate::magit::message::comment_char(Some(&repo));
+                    let (text, line) = crate::magit::message::add_log_insert_with(
                         &self.ed.buf.text(),
                         &file,
                         defun.as_deref(),
+                        cc,
                     );
                     crate::magit::message::replace_text(&mut self.ed, &text);
                     let len = self.ed.buf.line(line).len();
@@ -5554,7 +6029,10 @@ impl Session {
                 self.magit_picker_repo = Some(repo);
                 crate::pick::branches(&mut self.ed, names);
             }
-            Ok(Outcome::Git(inv) | Outcome::ConfiguredGit(inv)) => self.pending_git = Some(inv),
+            Ok(Outcome::Git(inv) | Outcome::ConfiguredGit(inv)) => {
+                self.pending_add_log = None;
+                self.pending_git = Some(inv);
+            }
             Ok(Outcome::Saved(repo, result)) => self.finish_git(
                 GitInvocation {
                     expected_head: None,
@@ -5572,13 +6050,12 @@ impl Session {
         }
         true
     }
-    /// global-git-commit-mode: a message file Git asked Fred to edit
-    /// (git-commit-filename-regexp) gets the commit draft keys; finishing it
-    /// (Space m c c) saves and quits, as with-editor-finish.
-    pub(super) fn attach_git_commit_mode(&mut self) {
-        const NAMES: [&str; 9] = [
+    /// Whether `path` matches `git-commit-filename-regexp` (excluded from recentf/save-place).
+    pub(super) fn is_git_commit_path(path: &Path) -> bool {
+        const NAMES: [&str; 10] = [
             "COMMIT_EDITMSG",
             "MERGE_MSG",
+            "MSG",
             "TAG_EDITMSG",
             "PULLREQ_EDITMSG",
             "MERGEREQ_EDITMSG",
@@ -5587,43 +6064,197 @@ impl Session {
             "EDIT_DESCRIPTION",
             "BRANCH_DESCRIPTION",
         ];
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| NAMES.contains(&n))
+    }
+    /// Whether `path` belongs to Fred's internal commit draft storage (canonicalized).
+    fn is_own_draft(&self, path: &Path) -> bool {
+        let canon = swap::canonical(path);
+        let magit_dir = swap::canonical(&self.swap_dir.with_file_name("magit"));
+        self.magit_drafts.contains_key(&canon) || canon.starts_with(&magit_dir)
+    }
+    /// Open or refresh a split diff view while keeping focus in the active window.
+    fn show_diff_in_side_window(
+        &mut self,
+        view: crate::magit::View,
+        selected: Option<RowAction>,
+        fallback: usize,
+    ) {
+        let draft_win = self.active;
+        let target_win = self
+            .commit_diff_win
+            .filter(|id| *id != draft_win && self.windows.iter().any(|w| w.id == *id));
+        if let Some(wid) = target_win {
+            self.focus(wid);
+            self.install_magit(view, selected, fallback);
+            self.focus(draft_win);
+            return;
+        }
+        let inhibit_same =
+            crate::magit::options::flag("magit-commit-diff-inhibit-same-window", false);
+        if self.windows.len() > 1
+            && !inhibit_same
+            && let Some(wid) = self
+                .windows
+                .iter()
+                .find(|w| w.id != draft_win)
+                .map(|w| w.id)
+        {
+            self.focus(wid);
+            self.install_magit(view, selected, fallback);
+            self.focus(draft_win);
+            return;
+        }
+        let id = self.next_win_id;
+        let n = (self.area.width / 2).max(20);
+        if self.tree.split_right(self.area, id, n).is_ok() {
+            self.next_win_id += 1;
+            let mut w = self.win().clone();
+            w.id = id;
+            w.tabs = vec![w.buf];
+            w.preview = None;
+            w.prev = None;
+            w.stand_in = Some(w.buf);
+            self.windows.push(w);
+            self.focus(id);
+            self.install_magit(view, selected, fallback);
+            self.commit_diff_win = Some(id);
+            self.focus(draft_win);
+        }
+    }
+    /// Open unstaged diff in a side split for `magit-commit-ask-to-stage = "verbose"`.
+    fn open_unstaged_diff_split(&mut self, repo: &Repo) {
+        let mut diff_args = self.direct_menu_args(repo, 'd');
+        diff_args.retain(|a| !a.starts_with("-- "));
+        let Ok(Outcome::View(view, selected, fallback)) = diff_view(
+            repo.clone(),
+            crate::magit::diff::Target::Unstaged,
+            diff_args,
+            self.cur,
+        ) else {
+            return;
+        };
+        self.show_diff_in_side_window(*view, selected, fallback);
+    }
+    /// Open or refresh the side split diff window for `magit-commit-show-diff`, keeping focus in the draft.
+    fn open_commit_diff_split(
+        &mut self,
+        repo: &Repo,
+        mode: &crate::magit::CommitMode,
+        commit_args: &[String],
+    ) {
+        use crate::magit::diff::Target;
+        let empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let has_head = repo.read(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
+        let parent = repo.read(&["rev-parse", "--verify", "-q", "HEAD^"]).is_ok();
+        let base = if parent { "HEAD^" } else { empty_tree };
+        let all = commit_args.iter().any(|a| a == "--all");
+        let mut diff_args = self.direct_menu_args(repo, 'd');
+        diff_args.retain(|a| !a.starts_with("-- "));
+        let target = match mode {
+            crate::magit::CommitMode::Reword(_) => Target::Range(format!("{base}..HEAD")),
+            crate::magit::CommitMode::Amend(_) if all => Target::Range(base.into()),
+            crate::magit::CommitMode::Amend(_) => {
+                diff_args.push("--cached".into());
+                Target::Range(base.into())
+            }
+            crate::magit::CommitMode::New if all && has_head => Target::Range("HEAD".into()),
+            crate::magit::CommitMode::New => Target::Staged,
+        };
+        let Ok(Outcome::View(view, selected, fallback)) =
+            diff_view(repo.clone(), target, diff_args, self.cur)
+        else {
+            return;
+        };
+        self.show_diff_in_side_window(*view, selected, fallback);
+    }
+    fn close_commit_diff_win(&mut self) {
+        if let Some(wid) = self.commit_diff_win.take()
+            && self.windows.len() > 1
+            && self.windows.iter().any(|w| w.id == wid)
+        {
+            let _ = self.close_window(wid);
+        }
+    }
+    /// global-git-commit-mode: a message file Git asked Fred to edit
+    /// (git-commit-filename-regexp) gets the commit draft keys; finishing it
+    /// (Space m c c / C-c C-c) saves and quits, as with-editor-finish.
+    pub(super) fn attach_git_commit_mode(&mut self) {
         let Some(path) = self.ed.path.clone() else {
             return;
         };
-        let named = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| NAMES.contains(&n));
+        let named = Self::is_git_commit_path(&path);
         // Fred's own drafts (also after a restart) live in its state directory.
-        let own = path.starts_with(self.swap_dir.with_file_name("magit"))
-            || self.magit_drafts.contains_key(&path);
-        if !named
-            || own
-            || self.ed.commit_repo.is_some()
-            || !crate::magit::options::flag("global-git-commit-mode", true)
-        {
+        let own = self.is_own_draft(&path);
+        let enabled = self
+            .global_git_commit_mode
+            .unwrap_or_else(|| crate::magit::options::flag("global-git-commit-mode", true));
+        if !named || own || self.ed.commit_repo.is_some() || !enabled {
             return;
         }
-        // Git runs the editor in the worktree; the file is in the git dir.
-        let worktree = path
+        // Linked worktrees store a `gitdir` file beside `COMMIT_EDITMSG` pointing back
+        // to the worktree's `.git` file; otherwise prefer CWD when its git-dir owns `path`,
+        // falling back to `.git`'s parent or `path`'s parent.
+        let canon_path = swap::canonical(&path);
+        let linked_worktree = path
+            .parent()
+            .and_then(|d| std::fs::read_to_string(d.join("gitdir")).ok())
+            .map(|s| PathBuf::from(s.trim()))
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .and_then(|d| Repo::discover(&d).ok());
+        let cwd_matching = std::env::current_dir()
+            .ok()
+            .and_then(|d| Repo::discover(&d).ok())
+            .filter(|r| {
+                r.read(&["rev-parse", "--git-dir"])
+                    .ok()
+                    .map(|o| {
+                        let gd = PathBuf::from(String::from_utf8_lossy(&o).trim());
+                        let full = if gd.is_absolute() {
+                            gd
+                        } else {
+                            r.root.join(gd)
+                        };
+                        swap::canonical(&full)
+                    })
+                    .is_some_and(|gd| canon_path.starts_with(&gd))
+            });
+        let ancestor_worktree = path
             .ancestors()
             .find(|d| d.file_name().is_some_and(|n| n == ".git"))
             .and_then(Path::parent)
             .map(Path::to_path_buf)
-            .or_else(|| std::env::current_dir().ok());
-        if let Some(repo) = worktree.and_then(|d| Repo::discover(&d).ok()) {
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .and_then(|d| Repo::discover(&d).ok());
+        let fallback_cwd = std::env::current_dir()
+            .ok()
+            .and_then(|d| Repo::discover(&d).ok());
+        if let Some(repo) = linked_worktree
+            .or(cwd_matching)
+            .or(ancestor_worktree)
+            .or(fallback_cwd)
+        {
+            self.ed.commit_comment_char = crate::magit::message::comment_char(Some(&repo));
             self.ed.commit_repo = Some(repo);
+            self.ed.commit_external = true;
             self.ed.commit_mode = crate::magit::CommitMode::New;
             self.ed.commit_args = vec![];
         }
     }
     pub(super) fn attach_commit_repo(&mut self) {
-        if let Some((repo, mode, args)) =
-            self.ed.path.as_ref().and_then(|p| self.magit_drafts.get(p))
+        if let Some((repo, mode, args)) = self
+            .ed
+            .path
+            .as_ref()
+            .and_then(|p| self.magit_drafts.get(&swap::canonical(p)))
+            .cloned()
         {
-            self.ed.commit_repo = Some(repo.clone());
-            self.ed.commit_mode = mode.clone();
-            self.ed.commit_args = args.clone();
+            self.ed.commit_comment_char = crate::magit::message::comment_char(Some(&repo));
+            self.ed.commit_repo = Some(repo);
+            self.ed.commit_external = false;
+            self.ed.commit_mode = mode;
+            self.ed.commit_args = args;
             crate::magit::sync_commit_options(&mut self.ed);
         }
     }
@@ -6360,23 +6991,49 @@ impl Session {
     }
     /// Finish the commit draft (or the message Git is waiting for).
     fn commit_draft(&mut self) {
-        if self
-            .ed
-            .path
-            .as_ref()
-            .is_some_and(|p| !self.magit_drafts.contains_key(p))
-            && !self
-                .ed
-                .path
-                .as_ref()
-                .is_some_and(|p| p.starts_with(self.swap_dir.with_file_name("magit")))
-        {
-            return self.perform(crate::ex::ExEffect::Write {
+        // with-editor-pre-finish-hook: save non-empty message to the message ring.
+        crate::magit::message::save_message_quiet(&self.ed);
+        if self.ed.commit_external {
+            self.close_commit_diff_win();
+            let repo_root = self.ed.commit_repo.as_ref().map(|r| r.root.clone());
+            self.perform(crate::ex::ExEffect::Write {
                 path: None,
                 force: false,
                 range: None,
                 then_quit: true,
             });
+            if self.quit
+                && let Some(root) = repo_root
+            {
+                crate::magit::options::run_hook("git-commit-post-finish-hook", &root);
+            }
+            return;
+        }
+        let own_draft = self
+            .ed
+            .path
+            .as_deref()
+            .is_some_and(|p| self.is_own_draft(p));
+        if !own_draft {
+            // Manually toggled `:Magit git-commit-mode` on a normal file: save if visiting a file,
+            // disable commit mode, and run the post-finish hook without wiping the file.
+            self.close_commit_diff_win();
+            let repo_root = self.ed.commit_repo.as_ref().map(|r| r.root.clone());
+            if self.ed.path.is_some() {
+                self.perform(crate::ex::ExEffect::Write {
+                    path: None,
+                    force: false,
+                    range: None,
+                    then_quit: false,
+                });
+            }
+            self.ed.commit_repo = None;
+            self.ed.commit_external = false;
+            self.ed.commit_comment_char = '#';
+            if let Some(root) = repo_root {
+                crate::magit::options::run_hook("git-commit-post-finish-hook", &root);
+            }
+            return;
         }
         if let Some(repo) = self.ed.commit_repo.clone() {
             if self.ed.readonly {
@@ -7333,11 +7990,21 @@ impl Session {
         if self.auto_revert {
             self.auto_revert_buffers(&inv.repo.root);
         }
-        // git-commit-post-finish-hook after a draft's commit, and
-        // magit-post-commit-hook after commits made without one.
-        if inv.draft.is_some() {
+        // git-commit-post-finish-hook after commits with an edited message,
+        // and magit-post-commit-hook after commits made without editing one
+        // (extend, fixup, squash, instant-fixup, instant-squash; NOT -C/--reuse-message or plain `r f`).
+        let is_commit = inv.subcommand() == Some("commit");
+        let has_edit = inv.args.iter().any(|a| a == "--edit");
+        let has_reuse = inv.args.iter().any(|a| {
+            a.to_str()
+                .is_some_and(|s| s.starts_with("--reuse-message="))
+        });
+        let is_instant_autosquash = inv.subcommand() == Some("rebase")
+            && inv.args.iter().any(|a| a == "--autosquash")
+            && inv.args.iter().any(|a| a == "sequence.editor=true");
+        if inv.draft.is_some() || (is_commit && has_edit) {
             crate::magit::options::run_hook("git-commit-post-finish-hook", &inv.repo.root);
-        } else if inv.args.first().is_some_and(|a| a == "commit") {
+        } else if (is_commit && !has_reuse) || is_instant_autosquash {
             crate::magit::options::run_hook("magit-post-commit-hook", &inv.repo.root);
         }
         // magit-wip-after-apply-mode: record the state Git left behind.
@@ -7373,6 +8040,7 @@ impl Session {
             return;
         }
         if let Some(path) = inv.draft {
+            self.close_commit_diff_win();
             let stamp = match fileio::write(&path, &[], inv.draft_stamp.as_ref(), false) {
                 Ok(stamp) => stamp,
                 Err(e) => {
@@ -7380,15 +8048,25 @@ impl Session {
                     return;
                 }
             };
+            let canon_draft = swap::canonical(&path);
             for ed in self.editors_mut() {
-                if ed.path.as_ref() == Some(&path) {
+                if ed
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| swap::canonical(p) == canon_draft)
+                {
                     ed.buf = Buffer::default();
                     ed.undo = crate::undo::Undo::default();
                     ed.saved_state = 0;
                     ed.set_cursor(0, 0);
                 }
             }
-            if self.ed.path.as_ref() == Some(&path) {
+            if self
+                .ed
+                .path
+                .as_deref()
+                .is_some_and(|p| swap::canonical(p) == canon_draft)
+            {
                 self.stamp = Some(stamp.clone());
                 self.release_swap();
                 self.lock();
@@ -7397,7 +8075,12 @@ impl Session {
                 self.ed.set_msg("Committed staged changes");
             }
             for parked in self.bufs.iter_mut().flatten() {
-                if parked.ed.path.as_ref() == Some(&path) {
+                if parked
+                    .ed
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| swap::canonical(p) == canon_draft)
+                {
                     parked.stamp = Some(stamp.clone());
                     release(&parked.swap_path);
                     parked.swap_state = SwapState::None;
@@ -8267,6 +8950,125 @@ fn refresh_refs(view: &mut View) -> Result<(), String> {
 }
 
 /// GIT_COMMITTER_DATE set to HEAD's (magit-rev-format "%cD").
+/// Resolve a commit revision (`-C` / `-c`) safely via `--end-of-options`,
+/// rejecting empty or control-character inputs and returning its verified OID.
+fn resolve_commit_oid(repo: &Repo, rev: &str) -> Result<String, String> {
+    if rev.is_empty() || rev.chars().any(char::is_control) {
+        return Err(format!("unknown commit {rev:?}"));
+    }
+    let spec = format!("{rev}^{{commit}}");
+    let out = repo
+        .read(&["rev-parse", "--verify", "-q", "--end-of-options", &spec])
+        .map_err(|_| format!("unknown commit {rev:?}"))?;
+    let oid = String::from_utf8_lossy(&out).trim().to_owned();
+    if oid.is_empty() {
+        return Err(format!("unknown commit {rev:?}"));
+    }
+    Ok(oid)
+}
+
+/// Complete `magit-commit-create` (after `commit_ready` or `DraftAll`/`DraftMergeUnstaged`):
+/// `--reuse-message` commits directly with a verified OID; `--reedit-message` seeds the draft
+/// from that commit and preserves its author and date unless overridden.
+fn finish_commit_create(
+    repo: Repo,
+    mut rest: Vec<String>,
+    reuse: Option<String>,
+    reedit: Option<String>,
+) -> Result<Outcome, String> {
+    if let Some(r) = reuse {
+        let oid = resolve_commit_oid(&repo, &r)?;
+        let mut args: Vec<OsString> = vec!["commit".into()];
+        args.extend(rest.iter().map(OsString::from));
+        args.push(format!("--reuse-message={oid}").into());
+        return Ok(Outcome::Git(GitInvocation {
+            expected_head: None,
+            repo,
+            args,
+            input: None,
+            draft: None,
+            draft_stamp: None,
+            editor: false,
+            env: vec![],
+            after: None,
+        }));
+    }
+    let message = match reedit {
+        Some(r) => {
+            let oid = resolve_commit_oid(&repo, &r)?;
+            let msg = repo
+                .read(&["log", "-1", "--format=%B", "--end-of-options", &oid])
+                .map_err(|_| format!("unknown commit {r:?}"))?;
+            // Preserve author & author date like `git commit -c REV` unless overridden.
+            if !rest
+                .iter()
+                .any(|a| a == "--reset-author" || a.starts_with("--author="))
+                && let Ok(a) =
+                    repo.read(&["log", "-1", "--format=%an <%ae>", "--end-of-options", &oid])
+            {
+                let a = String::from_utf8_lossy(&a).trim().to_owned();
+                if !a.is_empty() {
+                    rest.push(format!("--author={a}"));
+                }
+            }
+            if !rest
+                .iter()
+                .any(|a| a == "--reset-author" || a.starts_with("--date="))
+                && let Ok(d) = repo.read(&[
+                    "log",
+                    "-1",
+                    "--format=%ad",
+                    "--date=raw",
+                    "--end-of-options",
+                    &oid,
+                ])
+            {
+                let d = String::from_utf8_lossy(&d).trim().to_owned();
+                if !d.is_empty() {
+                    rest.push(format!("--date={d}"));
+                }
+            }
+            msg
+        }
+        None => initial_commit_message(&repo),
+    };
+    Ok(Outcome::Draft(
+        repo,
+        crate::magit::CommitMode::New,
+        message,
+        rest,
+    ))
+}
+
+/// Initial commit message for `magit-commit-create`: `MERGE_MSG`, `SQUASH_MSG`,
+/// or `git config commit.template` (supporting `~/` expansion).
+fn initial_commit_message(repo: &Repo) -> Vec<u8> {
+    for name in ["MERGE_MSG", "SQUASH_MSG"] {
+        if let Ok(p) = repo.read(&["rev-parse", "--git-path", name]) {
+            let path = repo.root.join(String::from_utf8_lossy(&p).trim());
+            if let Ok(bytes) = std::fs::read(&path)
+                && !bytes.is_empty()
+            {
+                return bytes;
+            }
+        }
+    }
+    if let Ok(t) = repo.read(&["config", "--path", "commit.template"]) {
+        let s = String::from_utf8_lossy(&t).trim().to_owned();
+        if !s.is_empty() {
+            let p = PathBuf::from(&s);
+            let full = if p.is_absolute() {
+                p
+            } else {
+                repo.root.join(p)
+            };
+            if let Ok(bytes) = std::fs::read(&full) {
+                return bytes;
+            }
+        }
+    }
+    vec![]
+}
 fn keep_committer_date(repo: &Repo) -> Option<(String, String)> {
     repo.read(&["log", "-1", "--format=%cD", "HEAD"])
         .ok()

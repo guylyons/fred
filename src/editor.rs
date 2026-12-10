@@ -242,6 +242,8 @@ pub struct Editor {
     pub commit_args: Vec<String>,
     /// git-commit-prev-message position and the draft text it replaced.
     pub commit_history: Option<(usize, String)>,
+    /// git-commit-search-message-backward/forward last search substring.
+    pub commit_search_last: Option<String>,
     pub magit_menu: Option<char>,
     /// True only when `open_menu` just opened a fresh transient menu (so
     /// `Session` may seed buffer arguments without clobbering `ReadOption` / `C-x l`).
@@ -251,6 +253,11 @@ pub struct Editor {
     pub revision_stack: Vec<(String, std::path::PathBuf)>,
     pub commit_mode: crate::magit::CommitMode,
     pub commit_repo: Option<crate::magit::repo::Repo>,
+    /// True only when attached by `global-git-commit-mode` to an external Git-owned
+    /// message file (so `C-c C-k` exits with status 1 instead of closing an ordinary file).
+    pub commit_external: bool,
+    /// Cached `core.commentChar` for `git-commit-mode` rendering (default `'#'`).
+    pub commit_comment_char: char,
     /// File operation requested by an ex command, performed by the app.
     pub pending_effect: Option<ExEffect>,
     pub win_height: usize,
@@ -343,12 +350,15 @@ impl Editor {
             rebase_text: false,
             commit_args: vec![],
             commit_history: None,
+            commit_search_last: None,
             magit_menu: None,
             magit_menu_fresh: false,
             magit_prompt: None,
             revision_stack: vec![],
             commit_mode: crate::magit::CommitMode::New,
             commit_repo: None,
+            commit_external: false,
+            commit_comment_char: '#',
             pending_effect: None,
             win_height: 12,
             viewport: None,

@@ -210,6 +210,16 @@ pub enum Action {
     CopyDiff,
     /// git-commit-save-message.
     SaveMessage,
+    /// Abort/cancel a commit message draft (with-editor-cancel / C-c C-k).
+    CommitAbort,
+    /// git-commit-prev-message (true) / git-commit-next-message (false).
+    CommitHistory(bool),
+    /// git-commit-search-message-backward (true) / -forward (false).
+    CommitHistorySearch(bool),
+    /// git-commit-mode: toggle commit editing keys on the current buffer.
+    GitCommitMode,
+    /// global-git-commit-mode: toggle automatic commit mode on Git message files.
+    GlobalGitCommitMode,
     /// magit-margin-settings' suffixes: L toggle, l cycle style, d details,
     /// x shortstat (magit-toggle-log-margin-style).
     Margin(char),
@@ -1545,6 +1555,7 @@ fn menu_key_name(k: &Key) -> String {
     match k.code {
         KeyCode::Char(c) if k.ctrl => format!("C-{c}"),
         KeyCode::Char(c) => c.to_string(),
+        KeyCode::Tab => "C-i".into(),
         _ => String::new(),
     }
 }
@@ -1604,12 +1615,13 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         } else {
             &entries
         };
-        // Keys typed so far: "-f", "am", "C-a" (control keys spelled C-x).
-        let typed = matches!(k.code, KeyCode::Char(_) if !k.alt).then(|| {
-            let mut s: String = ed.vim.pending.iter().map(menu_key_name).collect();
-            s.push_str(&menu_key_name(&k));
-            s
-        });
+        // Keys typed so far: "-f", "am", "C-a" (control keys spelled C-x; Tab == C-i).
+        let typed =
+            (matches!(k.code, KeyCode::Char(_) if !k.alt) || k.code == KeyCode::Tab).then(|| {
+                let mut s: String = ed.vim.pending.iter().map(menu_key_name).collect();
+                s.push_str(&menu_key_name(&k));
+                s
+            });
         if let Some(t) = &typed
             && !lookup.iter().any(|e| e.0 == t)
             && ((!ed.magit_menu_help && t == "C-x")
@@ -1714,6 +1726,9 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                         ed.magit_menu = None;
                         prompt(ed, Prompt::OptionValue(menu, prefix));
                     } else {
+                        if ed.commit_repo.is_some() && arg_menu(menu) == 'C' {
+                            ed.commit_args = commit_arguments(ed);
+                        }
                         crate::pick::magit_menu(ed, menu);
                     }
                     return true;
@@ -1834,6 +1849,11 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             return true;
         }
     }
+    // git-commit-mode keys in a commit draft work in both Normal and Insert mode
+    // (C-c chords and M-p/M-n/M-k/M-j; gk/gj remain Normal-only inside message::key).
+    if ed.zap.is_none() && ed.explain.is_none() && message::key(ed, k) {
+        return true;
+    }
     // Overlays that keep Normal mode (word-jump, explain) own their keys.
     if ed.mode != Mode::Normal || ed.zap.is_some() || ed.explain.is_some() {
         return false;
@@ -1841,10 +1861,6 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     if ed.vim.pending == [Key::ch(' ')] && k.char() == Some('m') {
         ed.vim.pending.clear();
         open_menu(ed, '*');
-        return true;
-    }
-    // git-commit-mode keys in a commit draft.
-    if message::key(ed, k) {
         return true;
     }
     // smerge's C-c ^ keys on a conflict in a file buffer.
@@ -2964,6 +2980,8 @@ pub enum Prompt {
     /// git-commit-check-style-conventions: the remaining "Commit anyway?"
     /// questions.
     CommitStyle(Vec<String>),
+    /// git-commit-search-message-backward (true) / -forward (false).
+    CommitSearch(bool),
     /// git-rebase-cancel-confirm: abandon an edited todo list?
     TodoCancel,
     /// transient-set-level: prefix level (None) or a specific suffix key (Some).
@@ -3063,7 +3081,26 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::Merge(merge::Op::Dirty(..)) => "merge-dirty",
                 Question::Rebase(rebase::Op::Abort) => "abort-rebase",
                 Question::Rebase(rebase::Op::Published(..)) => "rebase-published",
-                Question::Commit(commit::Op::Published(..)) => "amend-published",
+                Question::Commit(commit::Op::Published(inner, ..)) => {
+                    if matches!(
+                        **inner,
+                        commit::Op::InstantFixup | commit::Op::InstantSquash
+                    ) {
+                        "amend-published"
+                    } else {
+                        "rebase-published"
+                    }
+                }
+                Question::Commit(
+                    commit::Op::ExtendPublished
+                    | commit::Op::AmendPublished
+                    | commit::Op::RewordPublished,
+                ) => "amend-published",
+                Question::Commit(
+                    commit::Op::AbsorbModulesPublished(_)
+                    | commit::Op::AbsorbPublished(_)
+                    | commit::Op::AutofixupPublished(_),
+                ) => "rebase-published",
                 Question::Sequence(sequence::Op::Abort) => {
                     if text.contains("revert") {
                         "abort-revert"
@@ -3089,6 +3126,32 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Default commit revision for `-C` (`--reuse-message=`) and `-c` (`--reedit-message=`):
+/// commit at point, current patch/diff commit, else `ORIG_HEAD` if present.
+fn commit_default_rev(ed: &Editor) -> Option<String> {
+    if let Some(v) = ed.magit.as_ref() {
+        if let Some(RowAction::Commit(id)) = v.action_at(ed.cur.line) {
+            return Some(id);
+        }
+        if let Kind::Patch(id) | Kind::Diff(diff::Target::Commit(id), _) = &v.kind {
+            return Some(id.clone());
+        }
+        if v.repo
+            .read(&["rev-parse", "--verify", "-q", "ORIG_HEAD"])
+            .is_ok()
+        {
+            return Some("ORIG_HEAD".into());
+        }
+    } else if let Some(repo) = ed.commit_repo.as_ref()
+        && repo
+            .read(&["rev-parse", "--verify", "-q", "ORIG_HEAD"])
+            .is_ok()
+    {
+        return Some("ORIG_HEAD".into());
+    }
+    None
+}
+
 pub fn prompt(ed: &mut Editor, question: Prompt) {
     // magit-no-confirm: answer yes without asking.
     if let Some(action) = confirm_action(&question)
@@ -3104,7 +3167,18 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         Prompt::Ask(_, _, _, prompts, answers) => prompts[answers.len()].clone(),
         Prompt::InitDir(_) => "Create repository in: ".into(),
         Prompt::RebaseLine(_, prompt) => (*prompt).into(),
-        Prompt::Trailer(key) => format!("{key}: "),
+        Prompt::Trailer(key) => {
+            let me = ed
+                .commit_repo
+                .as_ref()
+                .map(message::ident)
+                .unwrap_or_default();
+            if me.is_empty() {
+                format!("{key}: ")
+            } else {
+                format!("{key} (default {me}): ")
+            }
+        }
         // The reader's choices: magit-push-options, the default signing key.
         Prompt::MenuLevel(menu, None) => format!(
             "Set level (1-7 for menu [now {}], or suffix key): ",
@@ -3130,8 +3204,18 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
                 None => "--gpg-sign=".into(),
             }
         }
+        Prompt::OptionValue(_, prefix @ ("--reuse-message=" | "--reedit-message=")) => {
+            match commit_default_rev(ed) {
+                Some(rev) => format!("{prefix} (default {rev}) "),
+                None => (*prefix).into(),
+            }
+        }
         Prompt::OptionValue(_, prefix) => (*prefix).into(),
         Prompt::CommitStyle(qs) => qs.first().cloned().unwrap_or_default(),
+        Prompt::CommitSearch(_) => match ed.commit_search_last.as_deref() {
+            Some(last) if !last.is_empty() => format!("Comment substring (default {last}): "),
+            _ => "Comment substring: ".into(),
+        },
         Prompt::TodoCancel => "Abort this rebase? (y or n) ".into(),
         Prompt::SaveBuffer(p, ..) => format!("Save file {}? (y or n) ", p.display()),
         Prompt::InitConfirm(_, question) => question.clone(),
@@ -3207,8 +3291,9 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 prompt(ed, Prompt::CommitStyle(qs));
             }
         }
+        Some(Prompt::CommitSearch(older)) => message::search_message(ed, older, text),
         Some(Prompt::RebaseLine(verb, _)) => rebase::insert_line(ed, verb, text),
-        Some(Prompt::Trailer(key)) => message::insert_trailer(ed, key, text),
+        Some(Prompt::Trailer(key)) => message::insert_trailer_ident(ed, key, text),
         Some(Prompt::MenuLevel(menu, None)) => {
             let trimmed = text.trim();
             if let Ok(n @ 1..=7) = trimmed.parse::<u8>() {
@@ -3246,18 +3331,23 @@ pub fn answer(ed: &mut Editor, text: &str) {
             _ => ed.set_err("Suffix level must be between 0 and 7"),
         },
         Some(Prompt::OptionValue(menu, prefix)) => {
-            // magit-openpgp-default-signing-key answers an empty key prompt.
-            let default_key = (prefix == "--gpg-sign=")
-                .then(|| options::string("magit-openpgp-default-signing-key", None))
-                .flatten();
-            let text = match (text.is_empty(), &default_key) {
+            // magit-openpgp-default-signing-key and commit-at-point/ORIG_HEAD defaults.
+            let default_val = match prefix {
+                "--gpg-sign=" => options::string("magit-openpgp-default-signing-key", None),
+                "--reuse-message=" | "--reedit-message=" => commit_default_rev(ed),
+                _ => None,
+            };
+            let text = match (text.is_empty(), &default_val) {
                 (true, Some(k)) => k.as_str(),
                 _ => text,
             };
             let trimmed = text.trim();
-            // transient-read-number-N0 for -U; magit-read-similarity-index for -M/-C.
-            if prefix == "-U" && !trimmed.is_empty() && trimmed.parse::<usize>().is_err() {
-                ed.set_err("Context lines must be a non-negative integer");
+            // transient-read-number-N0 for -U, --context=, --strict=; magit-read-similarity-index for -M/-C.
+            if matches!(prefix, "-U" | "--context=" | "--strict=")
+                && !trimmed.is_empty()
+                && trimmed.parse::<usize>().is_err()
+            {
+                ed.set_err("Value must be a non-negative integer");
                 ed.magit_menu = Some(menu);
                 crate::pick::magit_menu(ed, menu);
                 return;
@@ -3275,9 +3365,16 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 }
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), trimmed.to_owned());
+            } else if prefix == "--gpg-sign=" {
+                // :allow-empty t: empty input enables `--gpg-sign=` (Git's default user.signingkey).
+                ed.magit_values
+                    .insert((arg_menu(menu), prefix), trimmed.to_owned());
             } else if !text.is_empty() {
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), text.to_owned());
+            }
+            if ed.commit_repo.is_some() && arg_menu(menu) == 'C' {
+                ed.commit_args = commit_arguments(ed);
             }
             // Return to the open transient, not a fresh one seeded from the buffer.
             ed.magit_menu = Some(menu);

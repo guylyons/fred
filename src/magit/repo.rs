@@ -990,16 +990,101 @@ impl Repo {
         message: Vec<u8>,
         draft: PathBuf,
     ) -> Result<GitInvocation, String> {
-        if message.iter().all(|b| b.is_ascii_whitespace()) {
-            return Err("empty commit message".into());
-        }
+        let cleanup = self
+            .read(&["config", "--get", "commit.cleanup"])
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o).trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let (cleanup_arg, cleaned) = match cleanup.as_str() {
+            "verbatim" => {
+                if message.is_empty() {
+                    return Err("empty commit message".into());
+                }
+                ("--cleanup=verbatim", message)
+            }
+            "whitespace" => {
+                if message.iter().all(|b| b.is_ascii_whitespace()) {
+                    return Err("empty commit message".into());
+                }
+                ("--cleanup=whitespace", message)
+            }
+            "scissors" => {
+                let cc = super::message::comment_char(Some(self));
+                let body = match std::str::from_utf8(&message) {
+                    Ok(text) => {
+                        let kept: Vec<&str> = text
+                            .lines()
+                            .take_while(|l| !super::message::is_scissors(l, cc))
+                            .collect();
+                        let s = kept.join("\n");
+                        if s.trim().is_empty() {
+                            return Err("empty commit message".into());
+                        }
+                        format!("{s}\n").into_bytes()
+                    }
+                    Err(_) => {
+                        if message.iter().all(|b| b.is_ascii_whitespace()) {
+                            return Err("empty commit message".into());
+                        }
+                        message
+                    }
+                };
+                ("--cleanup=scissors", body)
+            }
+            _ => {
+                let raw_cc = self
+                    .read(&["config", "--get", "core.commentChar"])
+                    .ok()
+                    .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                    .unwrap_or_default();
+                let cleaned = match std::str::from_utf8(&message) {
+                    Ok(text) if raw_cc.eq_ignore_ascii_case("auto") => {
+                        // core.commentChar=auto: do not blindly strip `#` lines; strip
+                        // from a scissors line if present, else let Git clean up.
+                        let kept: Vec<&str> = text
+                            .lines()
+                            .take_while(|l| !super::message::is_scissors(l, '#'))
+                            .collect();
+                        let s = kept.join("\n");
+                        if s.trim().is_empty() {
+                            return Err("empty commit message".into());
+                        }
+                        format!("{s}\n").into_bytes()
+                    }
+                    Ok(text) => {
+                        let cc = super::message::comment_char(Some(self));
+                        let Some(body) = super::message::buffer_message_with_cc(text, cc) else {
+                            return Err("empty commit message".into());
+                        };
+                        body.into_bytes()
+                    }
+                    Err(_) => {
+                        if message.iter().all(|b| b.is_ascii_whitespace()) {
+                            return Err("empty commit message".into());
+                        }
+                        message
+                    }
+                };
+                (
+                    if raw_cc.eq_ignore_ascii_case("auto") {
+                        "--cleanup=whitespace"
+                    } else {
+                        "--cleanup=strip"
+                    },
+                    cleaned,
+                )
+            }
+        };
         let draft_stamp = crate::fileio::load(&draft)?.stamp;
         Ok(GitInvocation {
             expected_head: None,
             draft_stamp,
             repo: self.clone(),
-            args: ["commit", "-F", "-"].iter().map(OsString::from).collect(),
-            input: Some(message),
+            args: ["commit", cleanup_arg, "-F", "-"]
+                .iter()
+                .map(OsString::from)
+                .collect(),
+            input: Some(cleaned),
             draft: Some(draft),
             editor: false,
             env: vec![],
@@ -1009,6 +1094,18 @@ impl Repo {
 }
 
 impl GitInvocation {
+    /// The actual Git subcommand, skipping leading `-c key=val` pairs.
+    pub fn subcommand(&self) -> Option<&str> {
+        let mut i = 0;
+        while i < self.args.len() {
+            if self.args[i] == "-c" {
+                i += 2;
+                continue;
+            }
+            return self.args[i].to_str();
+        }
+        None
+    }
     pub fn validate(&self) -> Result<(), String> {
         if let Some(expected) = &self.expected_head {
             let head = self.repo.read(&["rev-parse", "--verify", "HEAD"])?;

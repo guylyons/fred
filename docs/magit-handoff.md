@@ -1,4 +1,4 @@
-# Magit port: handoff notes (2026-12-09)
+# Magit port: handoff notes (2026-12-10)
 
 The owner's request: **finish porting Magit to Fred, in a separate worktree.**
 "Finished" means full parity with upstream Magit at commit
@@ -20,7 +20,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 ## Where things are
 
 - **Worktree**: `/Users/glyons/github/personal/fred.magit-parity`, branch
-  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 6. Do
+  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 5, 6. Do
   all Magit parity work here. Never touch `main` unless asked. Never push.
 - **Worktree tool**: the owner uses worktrunk (`wt list`, `wt switch --create
   <branch> -y`, `wt remove`, `wt merge`), not raw `git worktree`.
@@ -40,7 +40,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 
 ## Score and tracks
 
-The roadmap score is **35/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), and 6 (stash) are accepted. A track
+The roadmap score is **43/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), 5 (commit/message editing), and 6 (stash) are accepted. A track
 earns its points only when **all five gates** pass:
 
 1. Source and option mapping is done.
@@ -56,9 +56,9 @@ Partial work scores 0.
 | 2 menus/sections | magit-section.el, magit-mode.el, transient behavior | **accepted (7/7)** |
 | 3 status/refresh | magit-status.el | **accepted (7/7)** |
 | 4 diff/apply/reset | magit-diff.el, magit-apply.el, magit-reset.el, magit-files.el | **accepted (10/10)** |
-| 5 commit | magit-commit.el, git-commit.el | next |
+| 5 commit | magit-commit.el, git-commit.el | **accepted (8/8)** |
 | 6 stash | magit-stash.el | **accepted (6/6)** |
-| 7 sequence/merge | magit-sequence.el, git-rebase.el, magit-merge.el, magit-ediff.el | not started |
+| 7 sequence/merge | magit-sequence.el, git-rebase.el, magit-merge.el, magit-ediff.el | next |
 | 8–16 | log, branch, network, tags/notes, blame/bisect, modules, repo files, patch/bundle, config | not started |
 
 The empty worktrees `fred.magit-t02-menus`, `-t03-status`, `-t04-diff`,
@@ -96,7 +96,7 @@ them. **Work one track at a time and commit after each closed item.**
   args with `--unidiff-zero` hunk apply, `magit-status-margin` stamps for
   collapsed sections, `magit-init` Tab completion, Gate 5 reviewed
   (`src/session/tests/magit_t03_status.rs`).
-- Track 4 `feat(magit): complete Track 4 (diff, staging, discard, reset and blobs) parity`
+- `a1ec836` `feat(magit): complete Track 4 (diff, staging, discard, reset and blobs) parity`
   (accepted 10/10, roadmap 35/100): Visual sub-hunk/multi-hunk/multi-file region
   operations in Status and Diff buffers, CRLF-preserving smerge across file/Status/Diff,
   all 18 diff infixes & `+`/`=`/`~` context across all section modes, `M-Tab`
@@ -104,20 +104,29 @@ them. **Work one track at a time and commit after each closed item.**
   `visit_offset` & rename-aware `restore_line`, reset message-ring saving &
   worktree-index RAII cleanup, all 6 Track 4 `gap:` notes closed, Gate 5 reviewed
   (`src/session/tests/magit_t04_diff.rs`).
+- Track 5 `feat(magit): complete Track 5 (commit and message editing) parity`
+  (accepted 8/8, roadmap 43/100): full `commit_ready` (`MERGE_MSG` conflict/unstaged,
+  rebase-continue, 4-mode `ask-to-stage` incl. `verbose`), OID-verified `-C`/`-c`
+  across prompts, `amend`/`extend`/`reword` published & date-override options,
+  fixup/squash/alter/augment/revise/instant non-ancestor/published/merges guards,
+  `reshelve`/`reshelve-since` (incl. root commit), `absorb`/`autofixup`/`absorb-modules`,
+  full `git-commit` trailers/changelogs/history-ring/search/style-checks/font-lock/
+  `core.commentChar`/`commit.cleanup`/`$GIT_EDITOR` swap cleanup & hooks, Gate 5
+  reviewed (`src/session/tests/magit_t05_commit.rs`).
 
-## Next up: Track 5 (Commit and message editing, 8 points)
+## Next up: Track 7 (History rewriting and conflicts, 9 points)
 
 Start here next — working tree on `magit-parity`:
 
 - **Upstream reference**: `/private/tmp/fred-magit-upstream/lisp/` —
-  `magit-commit.el`, `git-commit.el`.
-- **Scenario file**: `src/session/tests/magit_t05_commit.rs`.
+  `magit-sequence.el`, `git-rebase.el`, `magit-merge.el`, `magit-ediff.el`.
+- **Scenario file**: `src/session/tests/magit_t07_sequence.rs`.
 - **Check gaps first**:
-  - `grep -E "^(magit-commit|git-commit)\.el," docs/magit-parity.csv`
-  - `grep -E "(magit-commit|git-commit)\.el" docs/magit-scenarios.md`
+  - `grep -E "^(magit-sequence|git-rebase|magit-merge|magit-ediff)\.el," docs/magit-parity.csv`
+  - `grep -E "(magit-sequence|git-rebase|magit-merge|magit-ediff)\.el" docs/magit-scenarios.md`
 - Follow the five gates below (including Gate 5 independent review + fixes),
-  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 43/100),
-  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 5 commit.
+  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 52/100),
+  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 7 commit.
 - Subsequent tracks in roadmap order: Track 7 (sequence/merge/ediff, 9 pts),
   then 8–16.
 
