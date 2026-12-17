@@ -474,9 +474,15 @@ impl Session {
         }
         if action == Action::TodoHelp {
             return self.ed.set_msg(
-                "Rebase todo: p r e s f d set action  x exec  b break  l label  t reset  M merge  \
-                 M-j/M-k move  RET show  ZZ run  ZQ cancel",
+                "Rebase todo: p/c pick  r/w reword  e/m edit  s squash  S fixup -c  f fixup  \
+                 F/A fixup -C  d drop  C-k comment  x exec  b break  z noop  l label  t reset  \
+                 M M merge  M t toggle -c/-C  M u update-ref  y insert  M-j/M-k move  RET show  \
+                 ZZ/C-c C-c finish  ZQ/C-c C-k cancel  C-t/\\ text mode",
             );
+        }
+        if let Action::RebaseTodo(op) = action {
+            crate::magit::rebase::run_todo_op(&mut self.ed, op);
+            return;
         }
         if action == Action::ProcessKill {
             let n = Repo::discover(&self.magit_from())
@@ -489,6 +495,150 @@ impl Session {
         }
         if self.magit_job.is_some() || self.pending_git.is_some() || self.git_busy {
             self.ed.set_err("Git operation in progress");
+            return;
+        }
+        if action == Action::CheckoutStage {
+            let from = self.magit_from();
+            let file = match self
+                .ed
+                .magit
+                .as_deref()
+                .and_then(|v| v.action_at(self.ed.cur.line))
+            {
+                Some(RowAction::File(p, _) | RowAction::Hunk(p, ..)) => Some(p),
+                _ => self
+                    .hunk_defun()
+                    .map(|(f, _)| PathBuf::from(f))
+                    .or_else(|| {
+                        self.ed
+                            .path
+                            .as_deref()
+                            .filter(|_| !self.ed.generated())
+                            .and_then(|p| {
+                                Repo::discover(&from)
+                                    .ok()
+                                    .and_then(|r| repo_relative(&r, p).ok())
+                            })
+                    }),
+            };
+            let Ok(repo) = Repo::discover(&from) else {
+                return self.ed.set_err("Not in a Git repository");
+            };
+            let Some(file) = file else {
+                let default = repo.unmerged_files().into_iter().next().unwrap_or_default();
+                let prompt = if default.is_empty() {
+                    "Checkout stage for file: ".to_owned()
+                } else {
+                    format!("Checkout stage for file (default {default}): ")
+                };
+                crate::magit::prompt(
+                    &mut self.ed,
+                    crate::magit::Prompt::Ask(
+                        repo,
+                        Question::CheckoutStageFile,
+                        vec![default],
+                        vec![prompt],
+                        vec![],
+                    ),
+                );
+                return;
+            };
+            let label = crate::magit::repo::label(&file);
+            crate::magit::prompt(
+                &mut self.ed,
+                crate::magit::Prompt::Ask(
+                    repo,
+                    Question::CheckoutStage(file),
+                    vec![String::new()],
+                    vec![format!(
+                        "Checkout stage [o]urs, [t]heirs, [c]onflict for {label}: "
+                    )],
+                    vec![],
+                ),
+            );
+            return;
+        }
+        if let Action::Answered(repo, Question::CheckoutStageFile, answers, defaults) = action {
+            let merged = merge_answers(&answers, &defaults);
+            let f = merged.first().map(|s| s.trim()).unwrap_or("");
+            if f.is_empty() || f.chars().any(char::is_control) {
+                return self.ed.set_err("A file name is required");
+            }
+            let file = PathBuf::from(f);
+            let label = crate::magit::repo::label(&file);
+            crate::magit::prompt(
+                &mut self.ed,
+                crate::magit::Prompt::Ask(
+                    repo,
+                    Question::CheckoutStage(file),
+                    vec![String::new()],
+                    vec![format!(
+                        "Checkout stage [o]urs, [t]heirs, [c]onflict for {label}: "
+                    )],
+                    vec![],
+                ),
+            );
+            return;
+        }
+        if let Action::Answered(repo, Question::CheckoutStage(file), answers, _) = action {
+            let choice = answers.first().map(|s| s.trim()).unwrap_or("");
+            let flag = match choice {
+                "o" | "ours" => "--ours",
+                "t" | "theirs" => "--theirs",
+                "c" | "conflict" | "m" | "merge" => "--merge",
+                _ => return self.ed.set_msg("Abort"),
+            };
+            let origin = self.cur;
+            self.start_magit(move || {
+                let spec = crate::magit::repo::literal_pathspec(&file);
+                let spec_str = spec.to_string_lossy().into_owned();
+                // Handle delete/modify conflicts (DU/UA with --ours, UD/AU with --theirs)
+                // by removing the file, matching upstream `magit-checkout-stage`.
+                let status_out = repo
+                    .run(
+                        &[
+                            "status".into(),
+                            "--porcelain=v1".into(),
+                            "-z".into(),
+                            "--".into(),
+                            spec.clone(),
+                        ],
+                        None,
+                    )
+                    .unwrap_or_default();
+                let xy = status_out.get(0..2).unwrap_or(&[]);
+                let use_rm = (flag == "--ours" && (xy == b"DU" || xy == b"UA"))
+                    || (flag == "--theirs" && (xy == b"UD" || xy == b"AU"));
+                if use_rm {
+                    let argv = vec!["rm".to_owned(), "--".to_owned(), spec_str];
+                    return Ok(branch_outcome(
+                        repo,
+                        crate::magit::branch::Next::Git(argv),
+                        origin,
+                    ));
+                }
+                let argv = vec![
+                    "checkout".to_owned(),
+                    flag.to_owned(),
+                    "--".to_owned(),
+                    spec_str.clone(),
+                ];
+                let mut outcome =
+                    branch_outcome(repo, crate::magit::branch::Next::Git(argv), origin);
+                // Stage the resolved file after `--ours`/`--theirs` so rebase/merge/sequencer
+                // can continue cleanly (upstream `magit-checkout-stage`).
+                if matches!(flag, "--ours" | "--theirs")
+                    && let Outcome::Git(ref mut inv) = outcome
+                {
+                    inv.after = Some(crate::magit::repo::After::Git(vec![
+                        "add".into(),
+                        "-u".into(),
+                        "--".into(),
+                        spec_str,
+                    ]));
+                }
+                Ok(outcome)
+            });
             return;
         }
         // magit-pre-refresh-hook.
@@ -526,7 +676,10 @@ impl Session {
             return;
         }
         if let Action::Answered(repo, Question::Merge(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'M'));
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, 'M'),
+            );
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -1186,7 +1339,44 @@ impl Session {
             });
             return;
         }
+        if let Action::Answered(repo, Question::EdiffStageFile, answers, _) = action {
+            let file = answers.first().map(|s| s.trim()).unwrap_or("").to_owned();
+            if file.is_empty() || file.chars().any(char::is_control) {
+                return self.ed.set_err("A tracked file name is required");
+            }
+            let origin = self.cur;
+            self.start_magit(move || {
+                let spec = crate::magit::repo::literal_pathspec(Path::new(&file));
+                if repo
+                    .run(
+                        &[
+                            "ls-files".into(),
+                            "--error-unmatch".into(),
+                            "--".into(),
+                            spec.clone(),
+                        ],
+                        None,
+                    )
+                    .is_err()
+                {
+                    return Err(format!("{file} is not a tracked file"));
+                }
+                let argv = vec![
+                    "add".into(),
+                    "--patch".into(),
+                    "--".into(),
+                    spec.to_string_lossy().into_owned(),
+                ];
+                Ok(branch_outcome(
+                    repo,
+                    crate::magit::branch::Next::GitEditor(argv),
+                    origin,
+                ))
+            });
+            return;
+        }
         if matches!(action, Action::AsyncShell | Action::EdiffStage) {
+            let from = self.magit_from();
             let file = match self
                 .ed
                 .magit
@@ -1194,24 +1384,70 @@ impl Session {
                 .and_then(|v| v.action_at(self.ed.cur.line))
             {
                 Some(RowAction::File(p, _) | RowAction::Hunk(p, ..)) => Some(p),
-                _ => self.hunk_defun().map(|(f, _)| PathBuf::from(f)),
-            };
-            let Some(file) = file else {
-                return self.ed.set_err("No file at point");
+                _ => self
+                    .hunk_defun()
+                    .map(|(f, _)| PathBuf::from(f))
+                    .or_else(|| {
+                        (action == Action::EdiffStage)
+                            .then(|| {
+                                self.ed
+                                    .path
+                                    .as_deref()
+                                    .filter(|_| !self.ed.generated())
+                                    .and_then(|p| {
+                                        Repo::discover(&from)
+                                            .ok()
+                                            .and_then(|r| repo_relative(&r, p).ok())
+                                    })
+                            })
+                            .flatten()
+                    }),
             };
             if action == Action::AsyncShell {
+                let Some(file) = file else {
+                    return self.ed.set_err("No file at point");
+                };
                 return self.magit_action(Action::Misc(crate::magit::misc::Op::AsyncShell(file)));
             }
-            let (origin, from) = (self.cur, self.magit_from());
+            let Some(file) = file else {
+                let Ok(repo) = Repo::discover(&from) else {
+                    return self.ed.set_err("Not in a Git repository");
+                };
+                crate::magit::prompt(
+                    &mut self.ed,
+                    crate::magit::Prompt::Ask(
+                        repo,
+                        Question::EdiffStageFile,
+                        vec![String::new()],
+                        vec!["Stage file: ".into()],
+                        vec![],
+                    ),
+                );
+                return;
+            };
+            let origin = self.cur;
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
+                let spec = crate::magit::repo::literal_pathspec(&file);
+                if repo
+                    .run(
+                        &[
+                            "ls-files".into(),
+                            "--error-unmatch".into(),
+                            "--".into(),
+                            spec.clone(),
+                        ],
+                        None,
+                    )
+                    .is_err()
+                {
+                    return Err(format!("{} is not a tracked file", file.display()));
+                }
                 let argv = vec![
                     "add".into(),
                     "--patch".into(),
                     "--".into(),
-                    crate::magit::repo::literal_pathspec(&file)
-                        .to_string_lossy()
-                        .into_owned(),
+                    spec.to_string_lossy().into_owned(),
                 ];
                 Ok(branch_outcome(
                     repo,
@@ -1899,7 +2135,10 @@ impl Session {
             return crate::magit::message::insert_trailer(&mut self.ed, key, "");
         }
         if let Action::Answered(repo, Question::Ediff(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'V'));
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, 'V'),
+            );
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -1912,33 +2151,70 @@ impl Session {
         if matches!(action, Action::Ediff(_) | Action::EdiffDwim) {
             use crate::magit::ediff::Op as E;
             let from = self.magit_from();
-            let at = self
+            let view = self.ed.magit.as_ref();
+            let at = view.and_then(|v| v.action_at(self.ed.cur.line));
+            let kind = view.map(|v| &v.kind);
+            let mut file = match &at {
+                Some(RowAction::File(p, _) | RowAction::Hunk(p, ..)) => {
+                    Some(p.to_string_lossy().into_owned())
+                }
+                _ => self.hunk_defun().map(|(f, _)| f),
+            };
+            if file.is_none()
+                && view.is_none()
+                && let Some(p) = self.ed.path.as_deref().filter(|_| !self.ed.generated())
+                && let Ok(r) = Repo::discover(&from)
+                && let Ok(rel) = repo_relative(&r, p)
+            {
+                file = Some(rel.to_string_lossy().into_owned());
+            }
+            let commit = match (&at, kind) {
+                (Some(RowAction::Commit(id)), _) => Some(id.clone()),
+                (_, Some(Kind::Patch(id) | Kind::Diff(Target::Commit(id), _))) => Some(id.clone()),
+                _ => None,
+            };
+            let stash = match (&at, kind) {
+                (Some(RowAction::Stash(s)), _) => Some(s.selector.clone()),
+                (_, Some(Kind::StashPatch(s, _))) => Some(s.selector.clone()),
+                _ => None,
+            };
+            // magit-ediff-dwim: by the section/view at point, else open menu 'U'.
+            let at_conflict_hunk = matches!(&at, Some(RowAction::Hunk(p, false, ..)) if self
                 .ed
                 .magit
                 .as_ref()
-                .and_then(|v| v.action_at(self.ed.cur.line));
-            let (file, commit) = match &at {
-                Some(RowAction::File(p, _) | RowAction::Hunk(p, ..)) => {
-                    (Some(p.to_string_lossy().into_owned()), None)
-                }
-                Some(RowAction::Commit(id)) => (None, Some(id.clone())),
-                _ => (None, None),
+                .is_some_and(|v| v.repo.unmerged_files().iter().any(|u| Path::new(u) == p.as_path())));
+            let diff_range = match kind {
+                Some(Kind::Diff(Target::Range(r), _)) => Some(r.clone()),
+                _ => None,
             };
-            // magit-ediff-dwim: by the section at point, else the menu.
-            let op = match (action, &at) {
-                (Action::Ediff(op), _) => op,
-                (_, Some(RowAction::File(_, Section::Conflicts))) => E::Resolve,
-                (_, Some(RowAction::File(_, Section::Staged) | RowAction::Hunk(_, true, ..))) => {
-                    E::ShowStaged
+            let op = match (action, &at, kind) {
+                (Action::Ediff(op), _, _) => op,
+                (_, Some(RowAction::File(_, Section::Conflicts)), _) => E::ResolveRest,
+                (_, Some(RowAction::Hunk(_, false, ..)), _) if at_conflict_hunk => E::ResolveRest,
+                (_, Some(RowAction::File(_, Section::Untracked)), _) => {
+                    return crate::magit::open_menu(&mut self.ed, 'U');
                 }
-                (_, Some(RowAction::File(..) | RowAction::Hunk(..))) => E::ShowUnstaged,
-                (_, Some(RowAction::Commit(_))) => E::ShowCommit,
-                (_, Some(RowAction::Stash(_))) => E::ShowStash,
+                (
+                    _,
+                    Some(RowAction::File(_, Section::Staged) | RowAction::Hunk(_, true, ..)),
+                    _,
+                ) => E::ShowStaged,
+                (_, Some(RowAction::File(..) | RowAction::Hunk(..)), _) => E::ShowUnstaged,
+                (_, Some(RowAction::Commit(_)), _) => E::ShowCommit,
+                (_, Some(RowAction::Stash(_)), _) | (_, _, Some(Kind::StashPatch(..))) => {
+                    E::ShowStash
+                }
+                (_, _, Some(Kind::Patch(_) | Kind::Diff(Target::Commit(_), _))) => E::ShowCommit,
+                (_, _, Some(Kind::Diff(Target::Range(_), _))) => E::Compare,
+                (_, _, Some(Kind::Diff(Target::Staged, _))) if file.is_some() => E::ShowStaged,
+                (_, _, Some(Kind::Diff(Target::Unstaged, _))) if file.is_some() => E::ShowUnstaged,
                 _ => return crate::magit::open_menu(&mut self.ed, 'U'),
             };
+            let commit = commit.or(diff_range);
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
-                let (prompts, defaults) = repo.ediff_prompts(&op, file, commit);
+                let (prompts, defaults) = repo.ediff_prompts(&op, file, commit, stash)?;
                 Ok(Outcome::Ask(repo, Question::Ediff(op), defaults, prompts))
             });
             return;
@@ -2830,14 +3106,48 @@ impl Session {
             });
             return;
         }
-        if action == Action::RebaseShowCommit {
+        if action == Action::RebaseShowCommit || matches!(action, Action::RebaseScrollCommit(_)) {
             let Some(plan) = self.ed.rebase_todo.clone() else {
-                return;
+                return self.ed.set_err("Not in a rebase todo buffer");
             };
             let text = self.ed.buf.line(self.ed.cur.line);
-            let Some(id) = crate::magit::rebase::line_commit(&text).map(str::to_owned) else {
+            let cc = crate::magit::message::comment_char(Some(&plan.repo));
+            let Some(id) =
+                crate::magit::rebase::line_commit_with_cc(&text, Some(cc)).map(str::to_owned)
+            else {
                 return self.ed.set_err("No commit on this line");
             };
+            // git-rebase-show-or-scroll-up/down: if another window already displays
+            // this commit, scroll that window instead of replacing the todo buffer.
+            if let Action::RebaseScrollCommit(down) = action {
+                let target_buf = self.windows.iter().find_map(|w| {
+                    if w.buf == self.cur {
+                        return None;
+                    }
+                    let ed = self.ed_at(w.buf);
+                    let v = ed.magit.as_ref()?;
+                    let shown_id = match &v.kind {
+                        Kind::Diff(Target::Commit(c), _) | Kind::Patch(c) => c,
+                        _ => return None,
+                    };
+                    (shown_id.starts_with(&id) || id.starts_with(shown_id)).then_some(w.buf)
+                });
+                if let Some(b) = target_buf
+                    && let Some(slot) = self.bufs.get_mut(b).and_then(Option::as_mut)
+                {
+                    let page = (self.area.height as usize).saturating_sub(4).max(1);
+                    let max_line = slot.ed.buf.len_lines().saturating_sub(1);
+                    let cur_line = slot.ed.cur.line;
+                    let next = if down {
+                        (cur_line + page).min(max_line)
+                    } else {
+                        cur_line.saturating_sub(page)
+                    };
+                    slot.ed.set_cursor(next, 0);
+                    return;
+                }
+            }
+            let diff_args = self.direct_menu_args(&plan.repo, 'd');
             let origin = self.cur;
             self.start_magit(move || {
                 let full = plan
@@ -2854,7 +3164,7 @@ impl Session {
                 diff_view(
                     plan.repo,
                     crate::magit::diff::Target::Commit(full),
-                    vec!["--stat".into(), "--no-ext-diff".into()],
+                    diff_args,
                     origin,
                 )
             });
@@ -3330,7 +3640,10 @@ impl Session {
             return;
         }
         if let Action::Answered(repo, Question::Patch(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, op.menu()));
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, op.menu()),
+            );
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -3378,10 +3691,10 @@ impl Session {
                     .then(|| p.to_string_lossy().into_owned()),
                 _ => None,
             });
+            let args = crate::magit::effective_menu_arguments(&self.ed, op.menu());
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 let op = repo.patch_resolve(op)?;
-                let args = vec![];
                 let (prompts, defaults) = repo.patch_prompts(&op, commit, file);
                 if prompts.is_empty() {
                     let next = repo.patch_step(op, &[], &args)?;
@@ -3971,7 +4284,68 @@ impl Session {
             return;
         }
         if let Action::Answered(repo, Question::Rebase(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'r'));
+            use crate::magit::rebase::Op as R;
+            let origin = self.cur;
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'r');
+            // MergesInRange `[s]elect other`: reopen log-select for the original rebase op!
+            if let R::MergesInRange(ref inner, _) = op
+                && answers.first().map(|a| a.trim()) == Some("s")
+            {
+                let inner_op = (**inner).clone();
+                let verb = match inner_op {
+                    R::Interactive => "rebase it and all commits above it",
+                    R::EditCommit => "edit it",
+                    R::RewordCommit => "reword its message",
+                    _ => "remove it",
+                };
+                let msg = format!("Type . or C-c C-c on a commit to {verb}, or q to abort");
+                self.start_magit(move || {
+                    log_select(
+                        repo,
+                        Question::Rebase(inner_op),
+                        vec![],
+                        vec![String::new()],
+                        msg,
+                        None,
+                        origin,
+                    )
+                });
+                return;
+            }
+            // After answering `onto` in `magit-rebase-subset`, open `log-select` for the start commit!
+            if matches!(op, R::Subset | R::StrictSubset) {
+                let merged = merge_answers(&answers, &defaults);
+                let onto = merged.first().cloned().unwrap_or_default();
+                self.start_magit(move || {
+                    let onto = onto.trim().to_owned();
+                    if onto.is_empty()
+                        || onto.starts_with('-')
+                        || onto.chars().any(char::is_control)
+                    {
+                        return Err(format!("invalid revision {onto:?}"));
+                    }
+                    repo.read(&[
+                        "rev-parse",
+                        "--verify",
+                        "-q",
+                        "--end-of-options",
+                        &format!("{onto}^{{commit}}"),
+                    ])
+                    .map_err(|_| format!("unknown revision {onto:?}"))?;
+                    let msg =
+                        "Type . or C-c C-c on the first commit to rebase, or q to abort".to_owned();
+                    log_select(
+                        repo,
+                        Question::Rebase(R::SubsetStart(onto)),
+                        vec![],
+                        vec![String::new()],
+                        msg,
+                        None,
+                        origin,
+                    )
+                });
+                return;
+            }
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -3984,7 +4358,7 @@ impl Session {
         if let Action::Rebase(op) = action {
             use crate::magit::rebase::Op as R;
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'r');
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'r');
             let at_point =
                 self.ed
                     .magit
@@ -3999,8 +4373,9 @@ impl Session {
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 // Upstream's in-progress group: r continue, s skip, e edit todo, a abort.
+                // Strict* variants from direct `:Magit` never silently remap!
                 let op = match (repo.rebase_in_progress(), op) {
-                    (true, op @ (R::Continue | R::Abort)) => op,
+                    (true, op @ (R::Continue | R::Skip | R::EditTodo | R::Abort)) => op,
                     (true, R::Subset) => R::Skip,
                     (true, R::Elsewhere) => R::EditTodo,
                     (true, _) => {
@@ -4008,23 +4383,42 @@ impl Session {
                             "A rebase is in progress: r continue, s skip, e edit, a abort".into(),
                         );
                     }
-                    (false, R::Continue | R::Abort) => return Err("No rebase in progress".into()),
+                    (false, R::Continue | R::Skip | R::EditTodo | R::Abort) => {
+                        return Err("No rebase in progress".into());
+                    }
                     (false, op) => op,
                 };
-                // magit-rebase-interactive-1: the commit at point, else
-                // magit-log-select.
+                // magit-rebase-autosquash: when no upstream is configured, open log-select!
+                if op == R::Autosquash && repo.read(&["merge-base", "@{upstream}", "HEAD"]).is_err()
+                {
+                    let msg =
+                        "Type . or C-c C-c on the base commit to autosquash into, or q to abort"
+                            .to_owned();
+                    return log_select(
+                        repo,
+                        Question::Rebase(R::AutosquashBase),
+                        vec![],
+                        vec![String::new()],
+                        msg,
+                        at_point,
+                        origin,
+                    );
+                }
+                // magit-rebase-interactive-1: RemoveCommit always confirms via log-select;
+                // others use commit at point else log-select.
                 if matches!(
                     op,
                     R::Interactive | R::EditCommit | R::RewordCommit | R::RemoveCommit
                 ) {
+                    let always_confirm = op == R::RemoveCommit;
                     return match at_point {
-                        Some(id) => Ok(Outcome::Answer(
+                        Some(id) if !always_confirm => Ok(Outcome::Answer(
                             repo,
                             Question::Rebase(op),
                             vec![id.clone()],
                             vec![id],
                         )),
-                        None => {
+                        initial => {
                             let verb = match op {
                                 R::Interactive => "rebase it and all commits above it",
                                 R::EditCommit => "edit it",
@@ -4039,7 +4433,7 @@ impl Session {
                                 vec![],
                                 vec![String::new()],
                                 msg,
-                                None,
+                                initial,
                                 origin,
                             )
                         }
@@ -4074,6 +4468,30 @@ impl Session {
             let Some(plan) = self.ed.rebase_todo.take() else {
                 return self.ed.set_err("Not a rebase todo buffer");
             };
+            if plan.external {
+                if action == Action::RebaseCancel {
+                    let other_dirty =
+                        (0..self.bufs.len()).any(|i| i != self.cur && self.ed_at(i).buf.modified);
+                    if !other_dirty {
+                        self.exit_code = 1;
+                        self.quit = true;
+                    } else {
+                        self.ed.buf.modified = false;
+                        self.buffer(BufCmd::Delete, "", true);
+                    }
+                    return self.ed.set_msg("Rebase cancelled");
+                }
+                self.perform(crate::ex::ExEffect::Write {
+                    path: None,
+                    force: false,
+                    range: None,
+                    then_quit: true,
+                });
+                if !self.quit {
+                    self.ed.rebase_todo = Some(plan);
+                }
+                return;
+            }
             if action == Action::RebaseCancel {
                 let _ = std::fs::remove_file(&plan.todo);
                 self.buffer(BufCmd::Delete, "", true);
@@ -4099,7 +4517,10 @@ impl Session {
         }
         if let Action::Answered(repo, Question::Sequence(op), answers, defaults) = action {
             let menu = sequence_menu(&op);
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, menu));
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, menu),
+            );
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -4113,7 +4534,32 @@ impl Session {
             use crate::magit::sequence::Op as S;
             let origin = self.cur;
             let from = self.magit_from();
-            let at_point =
+            let is_revert = matches!(op, S::Revert | S::StrictRevert | S::RevertNoCommit);
+            let mut visual_ids = self.ed.magit_visual_commits.take().or_else(|| {
+                self.ed.visual_lines().and_then(|(lo, hi)| {
+                    let v = self.ed.magit.as_ref()?;
+                    let ids: Vec<String> = (lo..=hi)
+                        .filter_map(|l| match v.action_at(l) {
+                            Some(RowAction::Commit(id)) => Some(id),
+                            _ => None,
+                        })
+                        .collect();
+                    (!ids.is_empty()).then_some(ids)
+                })
+            });
+            if let Some(ref mut ids) = visual_ids {
+                self.ed.mode = Mode::Normal;
+                // Log buffers list newest first: cherry-pick wants oldest first,
+                // revert wants newest first (upstream magit-sequence.el:178, 397).
+                if !is_revert {
+                    ids.reverse();
+                }
+            }
+            let visual_commits = visual_ids.map(|ids| ids.join(" "));
+            let direct_visual = visual_commits.clone();
+            let seq_args =
+                crate::magit::effective_menu_arguments(&self.ed, if is_revert { 'v' } else { 'x' });
+            let at_point = visual_commits.or_else(|| {
                 self.ed
                     .magit
                     .as_ref()
@@ -4123,11 +4569,12 @@ impl Session {
                             Kind::Patch(id) | Kind::Diff(Target::Commit(id), _) => Some(id.clone()),
                             _ => None,
                         },
-                    });
+                    })
+            });
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 // Upstream's in-progress group shares keys with the suffixes.
-                // The in-progress group acts on whichever sequence is running.
+                // Strict* variants from direct `:Magit` NEVER silently remap!
                 let op = match (repo.sequencer(), op) {
                     (Some(_), S::Pick | S::Revert | S::Continue) => S::Continue,
                     (Some(_), S::Spinoff | S::Skip) => S::Skip,
@@ -4145,6 +4592,24 @@ impl Session {
                 if matches!(op, S::Continue | S::Skip) {
                     let next = repo
                         .sequence_step(op, &[], &[])
+                        .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
+                    return Ok(branch_outcome(repo, next, origin));
+                }
+                // Upstream acts directly on a Visual commit selection without re-prompting.
+                if let Some(ref commits) = direct_visual
+                    && matches!(
+                        op,
+                        S::Pick
+                            | S::StrictPick
+                            | S::Apply
+                            | S::StrictApply
+                            | S::Revert
+                            | S::StrictRevert
+                            | S::RevertNoCommit
+                    )
+                {
+                    let next = repo
+                        .sequence_step(op, std::slice::from_ref(commits), &seq_args)
                         .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
                     return Ok(branch_outcome(repo, next, origin));
                 }
@@ -4201,29 +4666,32 @@ impl Session {
         }
         if let Action::Merge(op) = action {
             use crate::magit::merge::Op as M;
-            let (origin, from) = (self.cur, self.magit_from());
-            let commit_args = crate::magit::commit_arguments(&self.ed);
+            let from = self.magit_from();
+            // Upstream's in-progress `m` routes through `Action::Commit` so `commit_ready()`
+            // blocks unresolved conflicts and warns on unstaged changes!
+            if op == M::Plain && Repo::discover(&from).is_ok_and(|r| r.merge_in_progress()) {
+                return self.magit_action(Action::Commit);
+            }
+            let at_point = self.ed.magit.as_ref().and_then(|v| {
+                v.start_point_at(self.ed.cur.line)
+                    .or_else(|| match v.action_at(self.ed.cur.line) {
+                        Some(RowAction::Commit(id)) => Some(id),
+                        _ => None,
+                    })
+            });
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 // Upstream's in-progress group: m commits the merge, a aborts it.
-                let op = match op {
-                    M::Plain if repo.merge_in_progress() => {
-                        let message = repo.merge_message();
-                        return Ok(Outcome::Draft(
-                            repo,
-                            crate::magit::CommitMode::New,
-                            message,
-                            commit_args,
-                        ));
-                    }
-                    M::Absorb if repo.merge_in_progress() => M::Abort,
-                    _ if repo.merge_in_progress() => {
+                // Strict* variants from direct `:Magit` NEVER silently remap!
+                let op = match (repo.merge_in_progress(), op) {
+                    (true, M::Absorb | M::Abort) => M::Abort,
+                    (true, _) => {
                         return Err("A merge is in progress: m commits it, a aborts it".into());
                     }
-                    op => op,
+                    (false, M::Abort) => return Err("No merge in progress".into()),
+                    (false, op) => op,
                 };
-                let (prompts, defaults) = repo.merge_prompts(&op)?;
-                let _ = origin;
+                let (prompts, defaults) = repo.merge_prompts(&op, at_point)?;
                 Ok(Outcome::Ask(repo, Question::Merge(op), defaults, prompts))
             });
             return;
@@ -4345,6 +4813,9 @@ impl Session {
                 | Question::Misc(_)
                 | Question::Wip(_)
                 | Question::Ediff(_)
+                | Question::EdiffStageFile
+                | Question::CheckoutStage(_)
+                | Question::CheckoutStageFile
                 | Question::ReverseDiff(..)
                 | Question::ReverseRegion(..)
                 | Question::DiscardDiff(..)
@@ -5894,9 +6365,15 @@ impl Session {
                     self.ed.set_err("Could not open the rebase todo list");
                     return true;
                 }
+                let formatted =
+                    crate::magit::rebase::format_todo_instructions(&plan.repo, &self.ed.buf.text());
+                if formatted != self.ed.buf.text() {
+                    crate::magit::message::replace_text(&mut self.ed, &formatted);
+                    self.ed.buf.modified = false;
+                }
                 self.ed.rebase_todo = Some(plan);
                 self.ed.set_msg(
-                    "Rebase todo: p r e s f d set action  x exec  M-j/M-k move  ZZ run  ZQ cancel",
+                    "Rebase todo: p r e s f d set action  x exec  M-j/M-k move  ZZ/C-c C-c run  ZQ/C-c C-k cancel",
                 );
             }
             Ok(Outcome::InitConfirm(dir, question)) => {
@@ -6050,9 +6527,10 @@ impl Session {
         }
         true
     }
-    /// Whether `path` matches `git-commit-filename-regexp` (excluded from recentf/save-place).
+    /// Whether `path` matches `git-commit-filename-regexp` or `git-rebase-todo`
+    /// (excluded from recentf/save-place).
     pub(super) fn is_git_commit_path(path: &Path) -> bool {
-        const NAMES: [&str; 10] = [
+        const NAMES: [&str; 11] = [
             "COMMIT_EDITMSG",
             "MERGE_MSG",
             "MSG",
@@ -6063,10 +6541,48 @@ impl Session {
             "NOTES_EDITMSG",
             "EDIT_DESCRIPTION",
             "BRANCH_DESCRIPTION",
+            "git-rebase-todo",
         ];
         path.file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| NAMES.contains(&n))
+    }
+    /// Attach `git-rebase-mode` automatically when opening `git-rebase-todo`
+    /// (e.g. `GIT_SEQUENCE_EDITOR=fred` or `git rebase --edit-todo`).
+    pub(super) fn attach_git_rebase_mode(&mut self) {
+        let Some(path) = self.ed.path.clone() else {
+            return;
+        };
+        if self.ed.rebase_todo.is_some() {
+            return;
+        }
+        let is_todo = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "git-rebase-todo");
+        if !is_todo {
+            return;
+        }
+        let worktree = path
+            .ancestors()
+            .find(|d| d.file_name().is_some_and(|n| n == ".git"))
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .or_else(|| std::env::current_dir().ok());
+        if let Some(repo) = worktree.and_then(|d| Repo::discover(&d).ok()).or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .and_then(|d| Repo::discover(&d).ok())
+        }) {
+            let formatted =
+                crate::magit::rebase::format_todo_instructions(&repo, &self.ed.buf.text());
+            if formatted != self.ed.buf.text() {
+                crate::magit::message::replace_text(&mut self.ed, &formatted);
+                self.ed.buf.modified = false;
+            }
+            self.ed.rebase_todo = Some(crate::magit::rebase::Plan::external(repo, path));
+        }
     }
     /// Whether `path` belongs to Fred's internal commit draft storage (canonicalized).
     fn is_own_draft(&self, path: &Path) -> bool {
@@ -7955,6 +8471,9 @@ impl Session {
             }
         }
         self.refresh_gutters();
+        if let Some(crate::magit::repo::After::RemoveFile(ref path)) = inv.after {
+            let _ = std::fs::remove_file(path);
+        }
         if let Err(raw_err) = result {
             // magit-show-process-buffer-hint.
             let e = if crate::magit::options::flag("magit-show-process-buffer-hint", true) {
@@ -8097,7 +8616,7 @@ impl Session {
 fn sequence_menu(op: &crate::magit::sequence::Op) -> char {
     use crate::magit::sequence::Op as S;
     match op {
-        S::Revert | S::RevertNoCommit => 'v',
+        S::Revert | S::StrictRevert | S::RevertNoCommit => 'v',
         S::Mainline(inner, _) => sequence_menu(inner),
         _ => 'x',
     }
@@ -8178,8 +8697,8 @@ fn branch_outcome(repo: Repo, next: crate::magit::branch::Next, origin: usize) -
             Ok(inv) => Outcome::Git(inv),
             Err(e) => Outcome::Saved(repo, Err(e)),
         },
-        Next::Draft(message) => {
-            Outcome::Draft(repo, crate::magit::CommitMode::New, message, vec![])
+        Next::Draft(message, commit_args) => {
+            Outcome::Draft(repo, crate::magit::CommitMode::New, message, commit_args)
         }
         Next::Show(target) => {
             match diff_view(

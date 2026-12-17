@@ -177,6 +177,12 @@ pub enum Action {
     /// transient-set (C-x s) or, when true, transient-save (C-x C-s): the
     /// menu's arguments become its defaults (saved: in later sessions too).
     TransientSet(bool),
+    /// git-rebase-mode command invoked via `:Magit git-rebase-*`.
+    RebaseTodo(rebase::TodoOp),
+    /// git-rebase-show-or-scroll-up (false) / -down (true).
+    RebaseScrollCommit(bool),
+    /// magit-checkout-stage: check out ours/theirs/merge stage for a file.
+    CheckoutStage,
     /// A magit-ediff.el command (difftool / mergetool in the terminal).
     Ediff(ediff::Op),
     /// magit-ediff-dwim: by the thing at point.
@@ -1579,8 +1585,15 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.mode = Mode::Normal;
             ed.magit_menu = None;
             ed.magit_history_pos = None;
+            ed.magit_visual_commits = None;
             ed.vim.pending.clear();
             ed.msg = None;
+            // Cancelling a menu discards unsaved one-shot toggles so subsequent direct
+            // `:Magit` calls or shortcuts never inherit aborted options.
+            let am = arg_menu(menu);
+            ed.magit_menus_init.remove(&am);
+            let saved = saved_or_default_arguments(ed, am);
+            set_menu_arguments(ed, am, &saved);
             return true;
         }
         // transient-history-prev / -next: M-p / M-n (and C-x p / C-x n below).
@@ -1835,6 +1848,28 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 return true;
             }
         }
+        if matches!(k.char(), Some('a' | 'A' | '_')) {
+            let commits: Vec<String> = (lo..=hi)
+                .filter_map(|line| match view.action_at(line) {
+                    Some(RowAction::Commit(id)) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            if !commits.is_empty() {
+                ed.magit_visual_commits = Some(commits);
+                ed.mode = Mode::Normal;
+                match k.char() {
+                    Some('a') => {
+                        ed.pending_effect =
+                            Some(ExEffect::Magit(Action::Sequence(sequence::Op::StrictApply)));
+                    }
+                    Some('A') => open_menu(ed, 'x'),
+                    Some('_') => open_menu(ed, 'v'),
+                    _ => unreachable!(),
+                }
+                return true;
+            }
+        }
         let region_kind = match k.char() {
             Some('s') => Some(apply::RegionKind::Stage),
             Some('u') => Some(apply::RegionKind::Unstage),
@@ -1863,8 +1898,8 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         open_menu(ed, '*');
         return true;
     }
-    // smerge's C-c ^ keys on a conflict in a file buffer.
-    if smerge::key(ed, k) {
+    // smerge's C-c ^ keys on a conflict in a file buffer (never steal C-c from git-rebase-mode).
+    if ed.rebase_todo.is_none() && smerge::key(ed, k) {
         return true;
     }
     if ed.magit.is_none() {
@@ -2519,7 +2554,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             Some(Action::Sequence(if c == '-' {
                 sequence::Op::RevertNoCommit
             } else {
-                sequence::Op::Apply
+                sequence::Op::StrictApply
             }))
         }
         // magit-apply on status changes (a on untracked opens magit-am; on
@@ -2970,9 +3005,8 @@ pub enum Prompt {
     InitConfirm(PathBuf, String),
     /// A chain of prompts: repo, question, arguments, prompts, answers so far.
     Ask(Repo, Question, Vec<String>, Vec<String>, Vec<String>),
-    /// A todo line to add below point: its verb (exec, label, reset, merge,
-    /// pick) and prompt.
-    RebaseLine(&'static str, &'static str),
+    /// A todo line to add or edit in-place: verb, prompt, in_place.
+    RebaseLine(&'static str, &'static str, bool),
     /// A trailer by someone: its key.
     Trailer(&'static str),
     /// A transient-option value for (menu, argument prefix); returns to the menu.
@@ -3018,6 +3052,11 @@ pub enum Question {
     Misc(misc::Op),
     Wip(wip::Op),
     Ediff(ediff::Op),
+    /// Prompt for a tracked file to pass to `magit-ediff-stage`.
+    EdiffStageFile,
+    /// Prompt `[o]urs/[t]heirs/[m]erge` for `magit-checkout-stage`.
+    CheckoutStage(PathBuf),
+    CheckoutStageFile,
     /// magit-reverse in a diff buffer: confirm, with the line at point.
     /// Reverse the hunk at this line: in the worktree, or (true) the index.
     ReverseDiff(usize, bool),
@@ -3043,6 +3082,8 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
     match question {
         Question::Branch(B::Create | B::CreateCheckout | B::Spinoff | B::Spinout) => i == 0,
         Question::Branch(B::Rename | B::StartFirst(_)) => i == 1,
+        Question::Sequence(sequence::Op::NewBranch(..)) => i == 0,
+        Question::Sequence(sequence::Op::NewBranchStartFirst(..)) => i == 1,
         Question::Stash(stash::Op::Branch | stash::Op::BranchHere) => i == 1,
         Question::Configure(configure::Op::Orphan) => i == 0,
         _ => prompts.get(i).is_some_and(|p| p.contains("branch named")),
@@ -3051,6 +3092,7 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
 /// The magit-confirm action a yes-or-no question stands for.
 fn confirm_action(p: &Prompt) -> Option<&'static str> {
     Some(match p {
+        Prompt::TodoCancel => "abort-rebase",
         Prompt::Ask(_, q, _, prompts, answers) => {
             let text = prompts.get(answers.len())?;
             if !(text.contains("(y or n)") || text.contains("(yes or no)")) {
@@ -3160,13 +3202,17 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         ed.magit_prompt = Some(question);
         return answer(ed, "yes");
     }
-    // magit-slow-confirm: these need a typed "yes".
-    let slow = confirm_action(&question).is_some_and(options::slow_confirm);
+    // magit-slow-confirm: these need a typed "yes" (AbsorbMain always requires "yes").
+    let slow = confirm_action(&question).is_some_and(options::slow_confirm)
+        || matches!(
+            question,
+            Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+        );
     let text = match &question {
         Prompt::Workflow(_, operation, _) => operation.prompt().unwrap_or("").to_owned(),
         Prompt::Ask(_, _, _, prompts, answers) => prompts[answers.len()].clone(),
         Prompt::InitDir(_) => "Create repository in: ".into(),
-        Prompt::RebaseLine(_, prompt) => (*prompt).into(),
+        Prompt::RebaseLine(_, prompt, _) => (*prompt).into(),
         Prompt::Trailer(key) => {
             let me = ed
                 .commit_repo
@@ -3210,6 +3256,9 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
                 None => (*prefix).into(),
             }
         }
+        Prompt::OptionValue(_, "--strategy-option=") => {
+            "--strategy-option= (ours, theirs, patience) ".into()
+        }
         Prompt::OptionValue(_, prefix) => (*prefix).into(),
         Prompt::CommitStyle(qs) => qs.first().cloned().unwrap_or_default(),
         Prompt::CommitSearch(_) => match ed.commit_search_last.as_deref() {
@@ -3232,12 +3281,14 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
     }
 }
 pub fn answer(ed: &mut Editor, text: &str) {
-    // magit-slow-confirm: only a typed "yes" confirms.
-    let slow = ed
-        .magit_prompt
-        .as_ref()
-        .and_then(confirm_action)
-        .is_some_and(options::slow_confirm);
+    // magit-slow-confirm: only a typed "yes" confirms (AbsorbMain always requires "yes").
+    let slow = ed.magit_prompt.as_ref().is_some_and(|p| {
+        confirm_action(p).is_some_and(options::slow_confirm)
+            || matches!(
+                p,
+                Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+            )
+    });
     let text = if slow && text.trim() != "yes" {
         "no"
     } else {
@@ -3292,7 +3343,9 @@ pub fn answer(ed: &mut Editor, text: &str) {
             }
         }
         Some(Prompt::CommitSearch(older)) => message::search_message(ed, older, text),
-        Some(Prompt::RebaseLine(verb, _)) => rebase::insert_line(ed, verb, text),
+        Some(Prompt::RebaseLine(verb, _, in_place)) => {
+            rebase::insert_line(ed, verb, text, in_place)
+        }
         Some(Prompt::Trailer(key)) => message::insert_trailer_ident(ed, key, text),
         Some(Prompt::MenuLevel(menu, None)) => {
             let trimmed = text.trim();
@@ -3342,12 +3395,21 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 _ => text,
             };
             let trimmed = text.trim();
-            // transient-read-number-N0 for -U, --context=, --strict=; magit-read-similarity-index for -M/-C.
+            // transient-read-number-N0 for -U, --context=, --strict=; N+ for --mainline= and -p.
             if matches!(prefix, "-U" | "--context=" | "--strict=")
                 && !trimmed.is_empty()
                 && trimmed.parse::<usize>().is_err()
             {
                 ed.set_err("Value must be a non-negative integer");
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+                return;
+            }
+            if matches!(prefix, "--mainline=" | "-p")
+                && !trimmed.is_empty()
+                && !trimmed.parse::<usize>().is_ok_and(|n| n >= 1)
+            {
+                ed.set_err("Value must be a positive integer");
                 ed.magit_menu = Some(menu);
                 crate::pick::magit_menu(ed, menu);
                 return;
@@ -3365,8 +3427,8 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 }
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), trimmed.to_owned());
-            } else if prefix == "--gpg-sign=" {
-                // :allow-empty t: empty input enables `--gpg-sign=` (Git's default user.signingkey).
+            } else if matches!(prefix, "--gpg-sign=" | "-p") {
+                // :allow-empty t: empty input enables `--gpg-sign=` or bare `-p`.
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), trimmed.to_owned());
             } else if !text.is_empty() {
@@ -3424,6 +3486,7 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
     // session (C-x s), else the saved one (C-x C-s), else the prefix's
     // :value; what an earlier invocation changed without setting is gone.
     let am = arg_menu(menu);
+    ed.magit_menus_init.insert(am);
     let start = ed
         .magit_set
         .get(&am)
@@ -4757,8 +4820,13 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
             use ediff::Op as E;
             vec![
                 ("E", "Ediff", "Dwim", EdiffDwim),
-                ("m", "Resolve", "Resolve rest", Ediff(E::Resolve)),
-                ("M", "Resolve", "Resolve all conflicts", Ediff(E::Resolve)),
+                ("m", "Resolve", "Resolve rest", Ediff(E::ResolveRest)),
+                (
+                    "M",
+                    "Resolve",
+                    "Resolve all conflicts",
+                    Ediff(E::ResolveAll),
+                ),
                 ("t", "Resolve", "Resolve using mergetool", Menu('V')),
                 ("u", "Show", "Show unstaged", Ediff(E::ShowUnstaged)),
                 ("i", "Show", "Show staged", Ediff(E::ShowStaged)),
@@ -4820,7 +4888,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 "m",
                 "Actions",
                 "Invoke mergetool",
-                Ediff(ediff::Op::Resolve),
+                Ediff(ediff::Op::ResolveRest),
             ),
         ],
         // magit-run: git subcommands and shell commands in the terminal, and
@@ -5133,7 +5201,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ReadOption("--gpg-sign="),
                 ),
                 (
-                    "-s",
+                    "+s",
                     "Arguments",
                     "Add Signed-off-by lines",
                     sw("--signoff"),
@@ -6669,6 +6737,23 @@ fn cycle_choice(ed: &mut Editor, menu: char, prefix: &'static str) {
             .insert(MenuOption::Choice(menu, prefix, next));
     }
 }
+/// Arguments for `menu`: if the menu has been opened/edited in this buffer,
+/// return its active `menu_arguments`; otherwise seed from `saved_or_default_arguments`
+/// so direct `:Magit` suffixes and direct keys (`a`, `-`) honor transient `:value` defaults.
+pub fn effective_menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
+    let am = arg_menu(menu);
+    if ed.magit_menus_init.contains(&am) {
+        menu_arguments(ed, am)
+    } else {
+        let cur = menu_arguments(ed, am);
+        if cur.is_empty() {
+            saved_or_default_arguments(ed, am)
+        } else {
+            cur
+        }
+    }
+}
+
 pub fn menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
     let mut args: Vec<_> = ed
         .magit_options

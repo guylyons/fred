@@ -210,17 +210,12 @@ impl Repo {
                     .unwrap_or_else(|_| h[..h.len().min(7)].to_owned())
                 })
                 .collect();
-            let rows = heads
-                .first()
-                .and_then(|h| {
-                    self.read(&[
-                        "log",
-                        "--format=%H%x00%h%x00%D%x00%s",
-                        &format!("HEAD..{h}"),
-                        "--",
-                    ])
-                    .ok()
-                })
+            let mut log_args: Vec<&str> = vec!["log", "--format=%H%x00%h%x00%D%x00%s"];
+            log_args.extend(heads.iter().copied());
+            log_args.extend(["--not", "HEAD", "--"]);
+            let rows = self
+                .read(&log_args)
+                .ok()
                 .map(|o| {
                     String::from_utf8_lossy(&o)
                         .lines()
@@ -264,22 +259,35 @@ impl Repo {
                 .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
                 .unwrap_or_else(|_| onto[..onto.len().min(7)].to_owned());
             let mut rows = vec![];
-            // The remaining todo, last to be applied first.
+            // The remaining todo, last to be applied first, honoring core.commentChar.
+            let cc = super::message::comment_char(Some(self));
             if let Some(todo) = file("rebase-merge/git-rebase-todo") {
                 for line in todo
                     .lines()
                     .rev()
-                    .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+                    .filter(|l| !l.starts_with(cc) && !l.trim().is_empty())
                 {
-                    let mut w = line.splitn(3, ' ');
-                    let (cmd, target) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
-                    // magit-rebase-insert-merge-sequence: the action, the
-                    // abbreviated commit and its subject.
-                    let commit = self
-                        .summary_line(target)
-                        .filter(|_| !matches!(cmd, "exec" | "x" | "label" | "l" | "reset" | "t"));
+                    let mut words = line.split_whitespace();
+                    let cmd = words.next().unwrap_or("");
+                    let flag = words.next().filter(|w| matches!(*w, "-c" | "-C"));
+                    let label_tail = if matches!(cmd, "merge" | "m") && flag.is_some() {
+                        // merge -C <hash> <label> [# subject]
+                        let _hash = words.next();
+                        words.next().map(|l| format!(" {l}"))
+                    } else {
+                        None
+                    };
+                    let prefix = match flag {
+                        Some(f) => format!("{cmd} {f}"),
+                        None => cmd.to_owned(),
+                    };
+                    let commit =
+                        super::rebase::line_commit(line).and_then(|hash| self.summary_line(hash));
                     match commit {
-                        Some((full, text)) => rows.push((format!("{cmd} {text}"), Some(full))),
+                        Some((full, text)) => rows.push((
+                            format!("{prefix} {text}{}", label_tail.unwrap_or_default()),
+                            Some(full),
+                        )),
                         None => rows.push((line.to_owned(), None)),
                     }
                 }
@@ -308,32 +316,105 @@ impl Repo {
                     .unwrap_or("")
                     .trim_start_matches("[PATCH] ")
                     .to_owned();
+                let oid = patch
+                    .lines()
+                    .next()
+                    .and_then(|l| l.strip_prefix("From "))
+                    .and_then(|l| l.split_whitespace().next())
+                    .filter(|h| h.len() >= 7 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .and_then(|h| self.summary_line(h).map(|(full, _)| full));
                 let kind = if i == next { "stop" } else { "pick" };
-                rows.push((format!("{kind} {i:04} {subject}"), None));
+                rows.push((format!("{kind} {i:04} {subject}"), oid));
             }
             rows.extend(self.sequence_rows(None, "ORIG_HEAD"));
             out.push((Section::Sequence, "Applying patches".into(), rows));
         } else if let Some(onto) = file("rebase-apply/onto") {
+            let onto = onto.trim().to_owned();
             let name = file("rebase-apply/head-name")
                 .map(|n| n.trim().trim_start_matches("refs/heads/").to_owned())
                 .unwrap_or_default();
+            let onto_name = self
+                .read(&[
+                    "name-rev",
+                    "--name-only",
+                    "--no-undefined",
+                    "--refs=refs/heads/*",
+                    &onto,
+                ])
+                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .unwrap_or_else(|_| onto[..onto.len().min(7)].to_owned());
             let stop = file("rebase-apply/original-commit").map(|s| s.trim().to_owned());
-            let rows = self.sequence_rows(stop.as_deref(), onto.trim());
+            let rewritten: std::collections::HashSet<String> = file("rebase-apply/rewritten")
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.split_whitespace().next().map(str::to_owned))
+                .collect();
+            let mut rows = vec![];
+            let next: usize = file("rebase-apply/next")
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or(1);
+            let last: usize = file("rebase-apply/last")
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or(0);
+            for i in ((next + 1)..=last).rev() {
+                let patch = file(&format!("rebase-apply/{i:04}")).unwrap_or_default();
+                let subject = patch
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Subject: "))
+                    .unwrap_or("")
+                    .trim_start_matches("[PATCH] ")
+                    .to_owned();
+                let raw_oid = patch
+                    .lines()
+                    .next()
+                    .and_then(|l| l.strip_prefix("From "))
+                    .and_then(|l| l.split_whitespace().next());
+                if raw_oid.is_some_and(|h| rewritten.contains(h)) {
+                    continue;
+                }
+                let resolved = raw_oid.and_then(|h| self.summary_line(h));
+                match resolved {
+                    Some((full, summary)) => rows.push((format!("pick {summary}"), Some(full))),
+                    None => rows.push((format!("pick {i:04} {subject}"), None)),
+                }
+            }
+            rows.extend(self.sequence_rows(stop.as_deref(), &onto));
             out.push((
                 Section::Sequence,
-                format!("Rebasing {name} onto {}", onto.trim()),
+                format!("Rebasing {name} onto {onto_name}"),
                 rows,
             ));
         }
-        // Cherry-pick or revert sequence.
-        let picking = file("CHERRY_PICK_HEAD").is_some();
-        if picking || file("REVERT_HEAD").is_some() {
+        // Cherry-pick or revert sequence (including --no-commit fallback via sequencer/todo).
+        let seq_todo = file("sequencer/todo");
+        let todo_kind = seq_todo
+            .as_deref()
+            .and_then(|t| t.split_whitespace().next())
+            .and_then(|w| match w {
+                "pick" | "p" => Some(true),
+                "revert" => Some(false),
+                _ => None,
+            });
+        let picking = file("CHERRY_PICK_HEAD").is_some()
+            || (file("REVERT_HEAD").is_none() && todo_kind == Some(true));
+        let reverting = file("REVERT_HEAD").is_some()
+            || (file("CHERRY_PICK_HEAD").is_none() && todo_kind == Some(false));
+        if picking || reverting {
             let mut rows = vec![];
-            if let Some(todo) = file("sequencer/todo") {
-                for line in todo.lines().skip(1).collect::<Vec<_>>().into_iter().rev() {
+            if let Some(todo) = seq_todo {
+                let skip_first = usize::from(
+                    file("CHERRY_PICK_HEAD").is_some() || file("REVERT_HEAD").is_some(),
+                );
+                for line in todo
+                    .lines()
+                    .skip(skip_first)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                {
                     let mut w = line.splitn(3, ' ');
                     let (cmd, hash) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
-                    if matches!(cmd, "pick" | "revert") {
+                    if matches!(cmd, "pick" | "p" | "revert") {
                         rows.push((line.to_owned(), self.summary_line(hash).map(|(f, _)| f)));
                     }
                 }

@@ -696,6 +696,8 @@ pub enum After {
     Clone(super::clone::After),
     /// Another terminal Git command (fetch, then checkout FETCH_HEAD).
     Git(Vec<String>),
+    /// Temporary file to remove once the terminal Git command finishes (pass or fail).
+    RemoveFile(PathBuf),
 }
 impl Repo {
     pub fn file_history(&self, file: &Path, follow: bool) -> Result<Vec<Commit>, String> {

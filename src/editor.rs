@@ -218,7 +218,11 @@ pub struct Editor {
     pub magit_options: std::collections::HashSet<crate::magit::MenuOption>,
     /// Free-form transient-option values by (menu, argument prefix).
     pub magit_values: std::collections::BTreeMap<(char, &'static str), String>,
-    /// Menus whose default arguments have been applied in this buffer.
+    /// Menus whose arguments have been initialized via `open_menu` in this buffer.
+    pub magit_menus_init: std::collections::HashSet<char>,
+    /// Commit OIDs captured from a Visual selection in a Magit Log buffer (newest-first)
+    /// when opening `magit-cherry-pick` (`A`), `magit-revert` (`_`), or direct `a`.
+    pub magit_visual_commits: Option<Vec<String>>,
     /// Menu levels set with C-x l (transient-set-level).
     pub magit_levels: std::collections::HashMap<char, u8>,
     /// Per-suffix levels set with C-x l <suffix> (transient-set-level).
@@ -338,6 +342,8 @@ impl Editor {
             magit_input_generation: 0,
             magit_options: std::collections::HashSet::new(),
             magit_values: std::collections::BTreeMap::new(),
+            magit_menus_init: std::collections::HashSet::new(),
+            magit_visual_commits: None,
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
             magit_suffix_levels: std::collections::HashMap::new(),

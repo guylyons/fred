@@ -587,31 +587,6 @@ does something else; `missing`: not in Fred's menu.
 Ported commands `:Magit NAME` cannot run: they are bound
 in a buffer's keymap only.
 
-- git-rebase-pick
-- git-rebase-drop
-- git-rebase-reword
-- git-rebase-edit
-- git-rebase-squash
-- git-rebase-squish
-- git-rebase-fixup
-- git-rebase-alter
-- git-rebase-move-line-down
-- git-rebase-move-line-up
-- git-rebase-kill-line
-- git-rebase-insert
-- git-rebase-exec
-- git-rebase-label
-- git-rebase-reset
-- git-rebase-update-ref
-- git-rebase-merge
-- git-rebase-merge-toggle-editmsg
-- git-rebase-noop
-- git-rebase-break
-- git-rebase-undo
-- git-rebase-show-commit
-- git-rebase-show-or-scroll-up
-- git-rebase-show-or-scroll-down
-- git-rebase-backward-line
 - magit-whitespace-disallowed
 - magit-blame-visit-other-file
 - magit-blame-next-chunk
@@ -633,7 +608,6 @@ in a buffer's keymap only.
 - magit-log-double-commit-limit
 - magit-log-move-to-parent
 - magit-log-select-mode
-- magit-checkout-stage
 - magit-delete-thing
 - magit-visit-ref
 - magit-section-forward

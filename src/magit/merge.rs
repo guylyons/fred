@@ -6,10 +6,14 @@ use super::repo::Repo;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Plain,
+    /// Explicit `:Magit magit-merge-plain` (never silently remaps when merging).
+    StrictPlain,
     /// e: merge without committing, then edit MERGE_MSG in Fred's commit draft.
     EditMsg,
     NoCommit,
     Absorb,
+    /// Explicit `:Magit magit-merge-absorb` (never silently aborts when merging).
+    StrictAbsorb,
     /// Absorbing the main branch needs a typed "yes".
     AbsorbMain(String),
     /// magit-merge-assert confirmed for a dirty worktree: the op and its answer.
@@ -67,30 +71,41 @@ impl Repo {
             .unwrap_or_default()
     }
 
-    pub fn merge_prompts(&self, op: &Op) -> Result<(Vec<String>, Vec<String>), String> {
-        let other = self.previous_branch();
+    pub fn merge_prompts(
+        &self,
+        op: &Op,
+        at_point: Option<String>,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
         let current = self.current_branch().ok();
-        Ok(match op {
-            Op::Plain | Op::EditMsg | Op::NoCommit => {
-                (vec![format!("Merge (default {other}): ")], vec![other])
+        let other = at_point
+            .filter(|p| !p.is_empty() && current.as_deref() != Some(p.as_str()))
+            .unwrap_or_else(|| self.previous_branch());
+        let ask = |label: &str, d: &str| {
+            if d.is_empty() {
+                format!("{label}: ")
+            } else {
+                format!("{label} (default {d}): ")
             }
-            Op::Squash => (vec![format!("Squash (default {other}): ")], vec![other]),
-            Op::Preview => (
-                vec![format!("Preview merge (default {other}): ")],
-                vec![other],
-            ),
-            Op::Absorb => (
-                vec![format!("Absorb branch (default {other}): ")],
-                vec![other],
-            ),
+        };
+        Ok(match op {
+            Op::Plain | Op::StrictPlain | Op::EditMsg | Op::NoCommit => {
+                (vec![ask("Merge", &other)], vec![other])
+            }
+            Op::Squash => (vec![ask("Squash", &other)], vec![other]),
+            Op::Preview => (vec![ask("Preview merge", &other)], vec![other]),
+            Op::Absorb | Op::StrictAbsorb => (vec![ask("Absorb branch", &other)], vec![other]),
             Op::Dissolve => {
                 let into = current
                     .as_deref()
                     .and_then(|b| self.upstream_local(b))
                     .unwrap_or_default();
-                let from = current.unwrap_or_else(|| "HEAD".into());
+                let from = current.unwrap_or_else(|| {
+                    self.read(&["rev-parse", "--short", "HEAD"])
+                        .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                        .unwrap_or_else(|_| "HEAD".into())
+                });
                 (
-                    vec![format!("Merge `{from}' into (default {into}): ")],
+                    vec![ask(&format!("Merge `{from}' into"), &into)],
                     vec![into],
                 )
             }
@@ -130,6 +145,11 @@ impl Repo {
                     .read(&["diff", "--cached", "--quiet", "--ignore-submodules"])
                     .is_err()
         };
+        let op = match op {
+            Op::StrictPlain => Op::Plain,
+            Op::StrictAbsorb => Op::Absorb,
+            other => other,
+        };
         if check && matches!(op, Op::Plain | Op::EditMsg | Op::NoCommit | Op::Squash) && dirty() {
             return Ok(Next::Ask(
                 Question::Merge(Op::Dirty(Box::new(op), at(0).to_owned())),
@@ -144,9 +164,6 @@ impl Repo {
                     .filter(|x| !(drop_ff_only && *x == "--ff-only"))
                     .cloned(),
             );
-            if extra.contains(&"--no-ff") {
-                argv.dedup();
-            }
             argv.push("--".into());
             argv.extend(revs);
             argv
@@ -174,7 +191,8 @@ impl Repo {
                 if op == Op::NoCommit {
                     return git(argv);
                 }
-                // magit-merge-editmsg: Fred edits MERGE_MSG in its own commit draft.
+                // magit-merge-editmsg: Fred edits MERGE_MSG in its own commit draft,
+                // preserving `-S` (`--gpg-sign*`) and `+s` (`--signoff`) from menu `'M'`.
                 let mut full = vec!["merge".to_owned()];
                 full.extend(argv);
                 let full: Vec<std::ffi::OsString> = full.into_iter().map(Into::into).collect();
@@ -182,9 +200,20 @@ impl Repo {
                 if !self.merge_in_progress() {
                     return Ok(Next::Done(Ok("Already up to date".into())));
                 }
-                Ok(Next::Draft(self.merge_message()))
+                let commit_args: Vec<String> = args
+                    .iter()
+                    .filter(|a| a.starts_with("--gpg-sign") || *a == "--signoff")
+                    .cloned()
+                    .collect();
+                Ok(Next::Draft(self.merge_message(), commit_args))
             }
-            Op::Squash => git(vec!["--squash".into(), "--".into(), rev(at(0))?.into()]),
+            Op::Squash => {
+                let mut revs = self.merge_revs(at(0))?;
+                if revs.len() != 1 {
+                    return Err("Squash merge takes a single revision".into());
+                }
+                git(vec!["--squash".into(), "--".into(), revs.remove(0)])
+            }
             Op::Preview => {
                 let mut revs = self.merge_revs(at(0))?;
                 if revs.len() != 1 {
@@ -205,6 +234,9 @@ impl Repo {
                     .to_owned();
                 if tree.len() < 40 || !tree.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+                }
+                if self.read(&["diff", "--quiet", "HEAD", &tree]).is_ok() {
+                    return Ok(Next::Done(Ok("Already up to date".into())));
                 }
                 Ok(Next::Show(super::diff::Target::Range(format!(
                     "HEAD..{tree}"
@@ -236,7 +268,11 @@ impl Repo {
                 self.read(&["checkout", &into, "--"])?;
                 match current {
                     Some(branch) => self.absorb(branch, args),
-                    None => git(with_args(&["--no-edit"], false, vec![head])),
+                    None => {
+                        let mut argv = with_args(&[], false, vec![head]);
+                        argv.insert(0, "merge".into());
+                        Ok(Next::GitEditor(argv))
+                    }
                 }
             }
             Op::Abort => {
@@ -248,18 +284,21 @@ impl Repo {
                 }
                 git(vec!["--abort".into()])
             }
+            Op::StrictPlain | Op::StrictAbsorb => unreachable!(),
         }
     }
-    /// magit--merge-absorb: absorbing the main branch must be confirmed.
-    fn absorb(&self, branch: String, args: &[String]) -> Result<Next, String> {
-        let main = self
-            .config("init.defaultBranch")
+    fn default_main_branch(&self) -> Option<String> {
+        self.config("init.defaultBranch")
             .into_iter()
             .chain(["main", "master", "trunk", "development"].map(String::from))
             .find(|b| {
                 self.read(&["show-ref", "--verify", "-q", &format!("refs/heads/{b}")])
                     .is_ok()
-            });
+            })
+    }
+    /// magit--merge-absorb: absorbing the main branch must be confirmed.
+    fn absorb(&self, branch: String, args: &[String]) -> Result<Next, String> {
+        let main = self.default_main_branch();
         if main.as_deref() == Some(branch.as_str()) {
             return Ok(Next::Ask(
                 Question::Merge(Op::AbsorbMain(branch.clone())),
@@ -275,12 +314,27 @@ impl Repo {
     // ponytail: the pre-merge force push to the push target and PR remotes are not
     // ported; deletion runs only after a successful in-process merge.
     fn absorb_1(&self, branch: &str, args: &[String]) -> Result<Next, String> {
+        let pr = self.config(&format!("branch.{branch}.pullRequest"));
+        let current = self.current_branch().ok();
+        let main = self.default_main_branch();
+        let pr_msg = pr.map(|n| {
+            if let Some(cur) = current.as_deref().filter(|c| main.as_deref() != Some(*c)) {
+                format!("Merge branch '{branch}' into {cur} [#{n}]")
+            } else {
+                format!("Merge branch '{branch}' [#{n}]")
+            }
+        });
         let mut argv: Vec<&str> = vec!["merge"];
         argv.extend(args.iter().map(String::as_str));
-        argv.extend(["--no-edit", "--", branch]);
+        if let Some(msg) = pr_msg.as_deref() {
+            argv.extend(["-m", msg]);
+        } else {
+            argv.push("--no-edit");
+        }
+        argv.extend(["--", branch]);
         self.read(&argv)?;
-        self.read(&["branch", "-D", "--", branch])?;
         let _ = self.read(&["config", "--unset", &format!("branch.{branch}.pushRemote")]);
+        self.read(&["branch", "-D", "--", branch])?;
         Ok(Next::Done(Ok(format!("Merged and removed {branch}"))))
     }
 }

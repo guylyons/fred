@@ -1798,12 +1798,12 @@ fn merge_suffixes_follow_magit_merge() {
         Next::Done(Ok(m)) if m == "Already up to date"
     ));
     match r.merge_step(Op::EditMsg, &s(&["a"]), &[]).unwrap() {
-        Next::Draft(msg) => assert!(String::from_utf8_lossy(&msg).contains("Merge branch 'a'")),
+        Next::Draft(msg, _) => assert!(String::from_utf8_lossy(&msg).contains("Merge branch 'a'")),
         _ => panic!("edit-message merge opens a draft"),
     }
     assert!(r.merge_in_progress());
     // Abort asks first.
-    let (prompts, _) = r.merge_prompts(&Op::Abort).unwrap();
+    let (prompts, _) = r.merge_prompts(&Op::Abort, None).unwrap();
     assert_eq!(prompts, ["Abort merge? (y or n) "]);
     assert!(r.merge_step(Op::Abort, &s(&["n"]), &[]).is_err());
     run(r.merge_step(Op::Abort, &s(&["y"]), &[]).unwrap()).unwrap();
@@ -2124,8 +2124,8 @@ fn cherry_pick_and_revert_suffixes_follow_magit_sequence() {
     let e = commit("e");
     let _f = commit("f");
     match r.sequence_step(Op::Spinout, &s(&[&e]), &[]).unwrap() {
-        Next::Ask(Q::Sequence(op @ Op::NewBranch(..)), _, _) => {
-            run(r.sequence_step(op, &s(&["side", "HEAD~2"]), &[]).unwrap()).unwrap()
+        Next::Ask(Q::Sequence(op @ Op::NewBranchStartFirst(..)), _, _) => {
+            run(r.sequence_step(op, &s(&["HEAD~2", "side"]), &[]).unwrap()).unwrap()
         }
         other => panic!("{other:?}"),
     }
@@ -3827,18 +3827,29 @@ fn ediff_runs_difftool_and_mergetool() {
     };
     assert_eq!(
         argv(Op::ShowStaged, &["f"], &[]),
-        s(&["difftool", "-y", "--cached", "--", "f"])
+        s(&["difftool", "-y", "--cached", "--", ":(literal)f"])
     );
     assert_eq!(
         argv(Op::ShowCommit, &["HEAD"], &["--tool=vimdiff"]),
-        s(&["difftool", "-y", "--tool=vimdiff", "HEAD^", "HEAD", "--"])
+        s(&[
+            "difftool",
+            "-y",
+            "--end-of-options",
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            "HEAD",
+            "--"
+        ])
     );
     assert!(
-        r.ediff_step(Op::Resolve, &s(&["f"]), &[]).is_err(),
+        r.ediff_step(Op::ResolveRest, &s(&["f"]), &[]).is_err(),
         "no conflict"
     );
-    assert!(r.ediff_step(Op::ShowUnstaged, &s(&["-x"]), &[]).is_err());
-    let (_, def) = r.ediff_prompts(&Op::ShowCommit, None, None);
+    assert!(r.ediff_step(Op::ShowCommit, &s(&["-x"]), &[]).is_err());
+    assert_eq!(
+        argv(Op::ShowUnstaged, &["-x"], &[]),
+        s(&["difftool", "-y", "--", ":(literal)-x"])
+    );
+    let (_, def) = r.ediff_prompts(&Op::ShowCommit, None, None, None).unwrap();
     assert_eq!(def, s(&["HEAD"]));
 }
 

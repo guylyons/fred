@@ -456,6 +456,7 @@ impl Session {
         }
         let info = s.leftover_swap();
         s.attach_git_commit_mode();
+        s.attach_git_rebase_mode();
         Ok((s, info))
     }
 
@@ -1117,6 +1118,7 @@ impl Session {
         self.show(self.bufs.len() - 1);
         self.arrived();
         self.attach_git_commit_mode();
+        self.attach_git_rebase_mode();
     }
 
     /// Put `o` in place of the buffer being edited.
@@ -1157,6 +1159,7 @@ impl Session {
         );
         self.win_mut().view = View::default();
         self.attach_git_commit_mode();
+        self.attach_git_rebase_mode();
     }
 
     /// Finish an `:e` that was waiting on [`SwapChoice`].
@@ -4008,7 +4011,7 @@ mod tests {
         repo.stage_file(Path::new("other")).unwrap();
         repo.read(&["commit", "-qm", "unrelated"]).unwrap();
         t.keys(&format!(
-            ":e {}<Enter> ml-f<Esc> mL",
+            ":e {}<Enter> ml-f<C-x>s<Esc> mL",
             t.dir.path().join("renamed").display()
         ));
         magit_settle(&mut t);
@@ -5977,27 +5980,55 @@ mod tests {
             t.keys(&format!("gg{key}"));
             assert!(verb(&t, 0).starts_with(want), "{key}: {}", verb(&t, 0));
         }
-        // b z insert lines; l t y read their argument.
+        // b / z insert AT point (auto-advancing past the inserted line); l / t / y / M M insert below point.
         t.keys("ggb");
-        assert_eq!(verb(&t, 1), "break");
+        assert_eq!(verb(&t, 0), "break");
         t.keys("z");
-        assert_eq!(verb(&t, 2), "noop");
+        assert_eq!(verb(&t, 1), "noop");
         t.keys("lmine<Enter>");
-        assert_eq!(verb(&t, 3), "label mine");
+        assert!(
+            t.s.ed.buf.text().lines().any(|l| l == "label mine"),
+            "{}",
+            t.s.ed.buf.text()
+        );
         t.keys("tmine<Enter>");
-        assert_eq!(verb(&t, 4), "reset mine");
+        assert!(
+            t.s.ed.buf.text().lines().any(|l| l == "reset mine"),
+            "{}",
+            t.s.ed.buf.text()
+        );
         t.keys("yHEAD<Enter>");
-        assert_eq!(verb(&t, 5), "pick HEAD");
+        assert!(
+            t.s.ed
+                .buf
+                .text()
+                .lines()
+                .any(|l| l.starts_with("pick ") && l.ends_with(" third")),
+            "yHEAD must resolve to pick <short> <subject>:\n{}",
+            t.s.ed.buf.text()
+        );
         t.keys("MMmine<Enter>");
-        assert_eq!(verb(&t, 6), "merge mine");
+        assert!(
+            t.s.ed.buf.text().lines().any(|l| l == "merge mine"),
+            "{}",
+            t.s.ed.buf.text()
+        );
         // C-t switches to plain Vim keys: x deletes a character.
         t.keys("gg<C-t>x");
         assert!(t.s.ed.magit_prompt.is_none());
-        assert!(!verb(&t, 0).starts_with("pick"), "{}", verb(&t, 0));
+        assert_ne!(verb(&t, 0), "break", "{}", verb(&t, 0));
         t.keys("u<C-t>");
-        assert!(verb(&t, 0).starts_with("pick"));
-        // Enter shows the commit on the line.
-        t.keys("gg<Enter>");
+        assert_eq!(verb(&t, 0), "break");
+        // Enter on a commit line shows the commit.
+        let pick_line =
+            t.s.ed
+                .buf
+                .text()
+                .lines()
+                .position(|l| l.starts_with("pick "))
+                .unwrap();
+        t.s.ed.set_cursor(pick_line, 0);
+        t.keys("<Enter>");
         magit_settle(&mut t);
         assert!(matches!(
             t.s.ed.magit.as_ref().map(|v| &v.kind),

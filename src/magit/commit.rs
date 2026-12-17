@@ -284,7 +284,7 @@ impl Repo {
                 {
                     return Err(format!("invalid commit {since:?}"));
                 }
-                if let Some(q) = self.rebase_published_confirm(since, true) {
+                if let Some(q) = self.rebase_published_confirm(since, true, "rebase-published") {
                     return Ok(Next::Ask(
                         Question::Commit(Op::AbsorbModulesPublished(since.to_owned())),
                         vec![q],
@@ -328,7 +328,8 @@ impl Repo {
                     if !staged && !unstaged {
                         return Err("There are no changes that could be absorbed".into());
                     }
-                    if let Some(q) = self.rebase_published_confirm(&base, true) {
+                    if let Some(q) = self.rebase_published_confirm(&base, true, "rebase-published")
+                    {
                         return Ok(Next::Ask(
                             Question::Commit(Op::AutofixupPublished(base)),
                             vec![q],
@@ -350,7 +351,7 @@ impl Repo {
                         vec![String::new()],
                     ));
                 }
-                if let Some(q) = self.rebase_published_confirm(&base, true) {
+                if let Some(q) = self.rebase_published_confirm(&base, true, "rebase-published") {
                     return Ok(Next::Ask(
                         Question::Commit(Op::AbsorbPublished(base)),
                         vec![q],
@@ -384,7 +385,7 @@ impl Repo {
                 if !matches!(at(0).trim(), "y" | "yes") {
                     return Err("Abort".into());
                 }
-                if let Some(q) = self.rebase_published_confirm(&base, true) {
+                if let Some(q) = self.rebase_published_confirm(&base, true, "rebase-published") {
                     self.read(&["add", "-u", "--", ":/"])?;
                     return Ok(Next::Ask(
                         Question::Commit(Op::AbsorbPublished(base)),
@@ -530,7 +531,17 @@ impl Repo {
             }
         }
         // magit-rebase-interactive-assert / magit-commit-amend-assert: rewriting published history asks.
-        if !confirmed && let Some(q) = self.rebase_published_confirm(&id, !rebase) {
+        if !confirmed
+            && let Some(q) = self.rebase_published_confirm(
+                &id,
+                !rebase,
+                if rebase {
+                    "rebase-published"
+                } else {
+                    "amend-published"
+                },
+            )
+        {
             return Ok(Next::Ask(
                 Question::Commit(Op::Published(Box::new(op), id, all)),
                 vec![q],
@@ -656,12 +667,8 @@ impl Repo {
         &self,
         commit: &str,
         delay_edit_confirm: bool,
+        confirm_key: &str,
     ) -> Option<String> {
-        let confirm_key = if delay_edit_confirm {
-            "rebase-published"
-        } else {
-            "amend-published"
-        };
         if !super::options::confirm(confirm_key) {
             return None;
         }
