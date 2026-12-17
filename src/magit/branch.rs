@@ -55,8 +55,8 @@ pub enum Next {
     Ask(super::Question, Vec<String>, Vec<String>),
     /// A network command for the terminal (delete on a remote).
     Git(Vec<String>),
-    /// Open Fred's commit draft with this message (merge --edit).
-    Draft(Vec<u8>),
+    /// Open Fred's commit draft with this message and commit args (merge --edit).
+    Draft(Vec<u8>, Vec<String>),
     /// Show a diff (merge preview).
     Show(super::diff::Target),
     /// A terminal Git command that may open an editor (Fred, like with-editor).

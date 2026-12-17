@@ -27,13 +27,49 @@ pub enum Op {
     /// magit-commit-absorb (needs git-absorb).
     Absorb,
     /// magit-commit-create with nothing staged: commit everything (--all)?
-    DraftAll,
+    DraftAll {
+        reuse: Option<String>,
+        reedit: Option<String>,
+    },
     /// magit-reshelve-since: the first commit (picked in a log), then the
     /// date for it.
     ReshelveSince,
     ReshelveSinceDate(String),
     /// Nothing staged: confirm absorbing all unstaged changes.
     AbsorbAll(String),
+    /// Absorb / autofixup targeting published commits: confirm.
+    AbsorbPublished(String),
+    AutofixupPublished(String),
+    /// Nothing staged during an in-progress rebase: confirm `git rebase --continue`.
+    RebaseContinue,
+    /// `MERGE_MSG` with unstaged changes: confirm proceeding with merge.
+    MergeUnstaged(Box<Op>, String),
+    /// `MERGE_MSG` with unstaged changes during `magit-commit-create` or `extend`.
+    DraftMergeUnstaged {
+        extend: bool,
+        reuse: Option<String>,
+        reedit: Option<String>,
+    },
+    /// `magit-commit-extend` with nothing staged: confirm `--all`.
+    ExtendStageAll,
+    /// `magit-commit-extend` / `amend` / `reword` on a published HEAD: confirm.
+    ExtendPublished,
+    AmendPublished,
+    RewordPublished,
+    /// Instant fixup/squash on a commit that is not an ancestor of HEAD:
+    /// `[c]reate without rebasing, [s]elect other, [a]bort`.
+    NotAncestor(Box<Op>, String, bool),
+    /// `magit-commit-absorb-modules` on published commits: confirm.
+    AbsorbModulesPublished(String),
+}
+
+/// Result of `magit-commit-assert`'s readiness check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitReady {
+    Ready,
+    NeedStageAll,
+    RebaseContinue,
+    MergeUnstaged,
 }
 
 impl Op {
@@ -47,15 +83,28 @@ impl Op {
             Op::Revise => ("--fixup=reword:", true, true, false),
             Op::InstantFixup => ("--fixup=", false, false, true),
             Op::InstantSquash => ("--squash=", false, false, true),
-            Op::StageAll(op, _) | Op::Published(op, ..) | Op::Merges(op, ..) => op.shape(),
+            Op::StageAll(op, _)
+            | Op::Published(op, ..)
+            | Op::Merges(op, ..)
+            | Op::MergeUnstaged(op, _)
+            | Op::NotAncestor(op, ..) => op.shape(),
             Op::Reshelve
             | Op::AbsorbModules
+            | Op::AbsorbModulesPublished(_)
             | Op::Autofixup
+            | Op::AutofixupPublished(_)
             | Op::Absorb
             | Op::AbsorbAll(_)
+            | Op::AbsorbPublished(_)
             | Op::ReshelveSince
             | Op::ReshelveSinceDate(_)
-            | Op::DraftAll => ("", false, true, false),
+            | Op::DraftAll { .. }
+            | Op::RebaseContinue
+            | Op::DraftMergeUnstaged { .. }
+            | Op::ExtendStageAll
+            | Op::ExtendPublished
+            | Op::AmendPublished
+            | Op::RewordPublished => ("", false, true, false),
         }
     }
     fn verb(&self) -> &'static str {
@@ -65,17 +114,33 @@ impl Op {
             Op::Alter => "Alter",
             Op::Augment => "Augment",
             Op::Revise => "Revise",
-            Op::StageAll(op, _) | Op::Published(op, ..) | Op::Merges(op, ..) => op.verb(),
+            Op::StageAll(op, _)
+            | Op::Published(op, ..)
+            | Op::Merges(op, ..)
+            | Op::MergeUnstaged(op, _)
+            | Op::NotAncestor(op, ..) => op.verb(),
             Op::Reshelve | Op::ReshelveSince | Op::ReshelveSinceDate(_) => "Reshelve",
-            Op::DraftAll => "Commit",
-            Op::AbsorbModules | Op::Autofixup | Op::Absorb | Op::AbsorbAll(_) => "Absorb into",
+            Op::DraftAll { .. }
+            | Op::RebaseContinue
+            | Op::DraftMergeUnstaged { .. }
+            | Op::ExtendStageAll
+            | Op::ExtendPublished
+            | Op::AmendPublished
+            | Op::RewordPublished => "Commit",
+            Op::AbsorbModules
+            | Op::AbsorbModulesPublished(_)
+            | Op::Autofixup
+            | Op::AutofixupPublished(_)
+            | Op::Absorb
+            | Op::AbsorbAll(_)
+            | Op::AbsorbPublished(_) => "Absorb into",
         }
     }
     /// The transient whose arguments this suffix reads instead of magit-commit's.
     pub fn arg_menu(&self) -> Option<char> {
         match self {
-            Op::Autofixup => Some('H'),
-            Op::Absorb | Op::AbsorbAll(_) => Some('A'),
+            Op::Autofixup | Op::AutofixupPublished(_) => Some('H'),
+            Op::Absorb | Op::AbsorbAll(_) | Op::AbsorbPublished(_) => Some('A'),
             // magit-reshelve-since signs with magit-rebase-arguments' key.
             Op::ReshelveSince | Op::ReshelveSinceDate(_) => Some('r'),
             _ => None,
@@ -83,28 +148,59 @@ impl Op {
     }
 }
 
-/// magit-commit-ask-to-stage: None (nil) refuses, Some(false) (stage)
-/// commits everything without asking, Some(true) (t, verbose) asks.
-pub fn ask_to_stage() -> Option<bool> {
+/// `magit-commit-ask-to-stage`: `Never` (false), `Stage` ("stage"), `Ask` (true),
+/// or `Verbose` ("verbose", upstream default: show unstaged diff while asking).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskToStage {
+    Never,
+    Stage,
+    Ask,
+    Verbose,
+}
+
+pub fn ask_to_stage() -> AskToStage {
     match super::options::value("magit-commit-ask-to-stage") {
-        Some(toml::Value::Boolean(false)) => None,
-        Some(toml::Value::String(s)) if s == "stage" => Some(false),
-        _ => Some(true),
+        Some(toml::Value::Boolean(false)) => AskToStage::Never,
+        Some(toml::Value::Boolean(true)) => AskToStage::Ask,
+        Some(toml::Value::String(s)) if s == "stage" => AskToStage::Stage,
+        _ => AskToStage::Verbose,
     }
 }
+
+fn is_executable_file(p: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// magit-git-executable-find: NAME on PATH or in git's exec path
-/// ("git NAME --help" would open a man page instead).
-fn git_exec_exists(repo: &Repo, name: &str) -> bool {
+/// ("git NAME --help" would open a man page instead). Never probes CWD.
+pub(crate) fn git_exec_exists(repo: &Repo, name: &str) -> bool {
     let exec_path = repo
         .read(&["--exec-path"])
+        .ok()
         .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
-        .unwrap_or_default();
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .chain([std::path::PathBuf::from(exec_path)])
-        .any(|d| d.join(name).is_file())
+        .filter(|d| !d.as_os_str().is_empty())
+        .chain(exec_path)
+        .any(|d| is_executable_file(&d.join(name)))
 }
 
 impl Repo {
@@ -148,7 +244,21 @@ impl Repo {
                 let current = self
                     .current_branch()
                     .map_err(|_| "Refusing to reshelve detached head".to_owned())?;
-                let range = format!("{commit}^..{current}");
+                let full_ref = format!("refs/heads/{current}");
+                let has_parent = self
+                    .read(&[
+                        "rev-parse",
+                        "--verify",
+                        "-q",
+                        "--end-of-options",
+                        &format!("{commit}^"),
+                    ])
+                    .is_ok();
+                let range = if has_parent {
+                    format!("{commit}^..{full_ref}")
+                } else {
+                    full_ref
+                };
                 let count: i64 = String::from_utf8_lossy(&self.read(&[
                     "rev-list",
                     "--count",
@@ -168,7 +278,33 @@ impl Repo {
                 ));
             }
             Op::ReshelveSinceDate(commit) => return self.reshelve_since(&commit, at(0), args),
-            Op::AbsorbModules => return self.absorb_modules(at(0).trim()),
+            Op::AbsorbModules => {
+                let since = at(0).trim();
+                if since.is_empty() || since.starts_with('-') || since.chars().any(char::is_control)
+                {
+                    return Err(format!("invalid commit {since:?}"));
+                }
+                if let Some(q) = self.rebase_published_confirm(since, true, "rebase-published") {
+                    return Ok(Next::Ask(
+                        Question::Commit(Op::AbsorbModulesPublished(since.to_owned())),
+                        vec![q],
+                        vec![String::new()],
+                    ));
+                }
+                return self.absorb_modules(since);
+            }
+            Op::AbsorbModulesPublished(since) => {
+                if !matches!(at(0).trim(), "y" | "yes") {
+                    return Err("Abort".into());
+                }
+                return self.absorb_modules(&since);
+            }
+            Op::RebaseContinue => {
+                if !matches!(at(0).trim(), "y" | "yes") {
+                    return Err("Abort".into());
+                }
+                return Ok(Next::GitEditor(vec!["rebase".into(), "--continue".into()]));
+            }
             Op::Autofixup | Op::Absorb => {
                 let since = at(0).trim();
                 if since.is_empty() || since.starts_with('-') {
@@ -192,6 +328,14 @@ impl Repo {
                     if !staged && !unstaged {
                         return Err("There are no changes that could be absorbed".into());
                     }
+                    if let Some(q) = self.rebase_published_confirm(&base, true, "rebase-published")
+                    {
+                        return Ok(Next::Ask(
+                            Question::Commit(Op::AutofixupPublished(base)),
+                            vec![q],
+                            vec![String::new()],
+                        ));
+                    }
                     let mut argv = vec!["autofixup".to_owned()];
                     argv.extend(args.iter().cloned());
                     argv.push(base);
@@ -207,14 +351,47 @@ impl Repo {
                         vec![String::new()],
                     ));
                 }
+                if let Some(q) = self.rebase_published_confirm(&base, true, "rebase-published") {
+                    return Ok(Next::Ask(
+                        Question::Commit(Op::AbsorbPublished(base)),
+                        vec![q],
+                        vec![String::new()],
+                    ));
+                }
+                let mut argv = vec!["absorb".to_owned()];
+                argv.extend(args.iter().cloned());
+                argv.extend(["-b".into(), base]);
+                return Ok(Next::Git(argv));
+            }
+            Op::AutofixupPublished(base) => {
+                if !matches!(at(0).trim(), "y" | "yes") {
+                    return Err("Abort".into());
+                }
+                let mut argv = vec!["autofixup".to_owned()];
+                argv.extend(args.iter().cloned());
+                argv.push(base);
+                return Ok(Next::Git(argv));
+            }
+            Op::AbsorbPublished(base) => {
+                if !matches!(at(0).trim(), "y" | "yes") {
+                    return Err("Abort".into());
+                }
                 let mut argv = vec!["absorb".to_owned()];
                 argv.extend(args.iter().cloned());
                 argv.extend(["-b".into(), base]);
                 return Ok(Next::Git(argv));
             }
             Op::AbsorbAll(base) => {
-                if !matches!(at(0), "y" | "yes") {
+                if !matches!(at(0).trim(), "y" | "yes") {
                     return Err("Abort".into());
+                }
+                if let Some(q) = self.rebase_published_confirm(&base, true, "rebase-published") {
+                    self.read(&["add", "-u", "--", ":/"])?;
+                    return Ok(Next::Ask(
+                        Question::Commit(Op::AbsorbPublished(base)),
+                        vec![q],
+                        vec![String::new()],
+                    ));
                 }
                 self.read(&["add", "-u", "--", ":/"])?;
                 let mut argv = vec!["absorb".to_owned()];
@@ -224,36 +401,60 @@ impl Repo {
             }
             _ => {}
         }
-        let (op, target, args, confirmed) = match op {
+        let (op, target, args, confirmed, merge_ok, force_no_rebase) = match op {
             Op::StageAll(op, target) => {
-                if !matches!(at(0), "y" | "yes") {
+                if !matches!(at(0).trim(), "y" | "yes") {
                     return Err("Abort".into());
                 }
                 let mut args = args.to_vec();
                 args.push("--all".into());
-                (*op, target, args, false)
+                (*op, target, args, false, false, false)
             }
-            Op::Published(op, target, all) => {
-                if !matches!(at(0), "y" | "yes") {
+            Op::MergeUnstaged(op, target) => {
+                if !matches!(at(0).trim(), "y" | "yes") {
                     return Err("Abort".into());
                 }
+                (*op, target, args.to_vec(), false, true, false)
+            }
+            Op::NotAncestor(op, target, all) => {
                 let mut args = args.to_vec();
-                if all {
+                if all && !args.iter().any(|a| a == "--all") {
                     args.push("--all".into());
                 }
-                (*op, target, args, true)
+                match at(0).trim() {
+                    "c" => {
+                        let downgraded = match *op {
+                            Op::InstantFixup => Op::Fixup,
+                            Op::InstantSquash => Op::Squash,
+                            other => other,
+                        };
+                        (downgraded, target, args, false, true, true)
+                    }
+                    "a" | "" => return Err("Abort".into()),
+                    _ => return Err("Abort".into()),
+                }
             }
-            Op::Merges(op, target, all) => {
-                if !matches!(at(0), "y" | "yes") {
+            Op::Published(op, target, all) => {
+                if !matches!(at(0).trim(), "y" | "yes") {
                     return Err("Abort".into());
                 }
                 let mut args = args.to_vec();
-                if all {
+                if all && !args.iter().any(|a| a == "--all") {
+                    args.push("--all".into());
+                }
+                (*op, target, args, true, true, false)
+            }
+            Op::Merges(op, target, all) => {
+                if !matches!(at(0).trim(), "y" | "yes") {
+                    return Err("Abort".into());
+                }
+                let mut args = args.to_vec();
+                if all && !args.iter().any(|a| a == "--all") {
                     args.push("--all".into());
                 }
                 return self.commit_now(*op, target, args);
             }
-            op => (op, at(0).to_owned(), args.to_vec(), false),
+            op => (op, at(0).to_owned(), args.to_vec(), false, false, false),
         };
         if target.is_empty() || target.starts_with('-') || target.chars().any(char::is_control) {
             return Err(format!("invalid commit {target:?}"));
@@ -271,23 +472,45 @@ impl Repo {
         )
         .trim()
         .to_owned();
-        let (_, edit, nopatch, rebase) = op.shape();
+        let (_, edit, nopatch, mut rebase) = op.shape();
+        if force_no_rebase {
+            rebase = false;
+        }
         // magit-commit-assert, with magit-commit-ask-to-stage.
         let mut args = args;
-        if !nopatch && !self.commit_ready(&args, !edit)? {
-            match ask_to_stage() {
-                None => return Err("Nothing staged".into()),
-                Some(false) => args.push("--all".into()),
-                Some(true) => {}
+        if !nopatch && !merge_ok {
+            match self.commit_ready(&args, !edit)? {
+                CommitReady::Ready => {}
+                CommitReady::RebaseContinue => {
+                    return Ok(Next::Ask(
+                        Question::Commit(Op::RebaseContinue),
+                        vec!["Nothing staged.  Continue in-progress rebase? (y or n) ".into()],
+                        vec![String::new()],
+                    ));
+                }
+                CommitReady::MergeUnstaged => {
+                    return Ok(Next::Ask(
+                        Question::Commit(Op::MergeUnstaged(Box::new(op), id)),
+                        vec!["Proceed with merge despite unstaged changes? (y or n) ".into()],
+                        vec![String::new()],
+                    ));
+                }
+                CommitReady::NeedStageAll => match ask_to_stage() {
+                    AskToStage::Never => return Err("Nothing staged".into()),
+                    AskToStage::Stage => args.push("--all".into()),
+                    AskToStage::Ask | AskToStage::Verbose => {
+                        return Ok(Next::Ask(
+                            Question::Commit(Op::StageAll(Box::new(op), id)),
+                            vec![
+                                "Nothing staged.  Commit all uncommitted changes? (y or n) ".into(),
+                            ],
+                            vec![String::new()],
+                        ));
+                    }
+                },
             }
         }
-        if !nopatch && !self.commit_ready(&args, !edit)? {
-            return Ok(Next::Ask(
-                Question::Commit(Op::StageAll(Box::new(op), id)),
-                vec!["Nothing staged.  Commit all uncommitted changes? (y or n) ".into()],
-                vec![String::new()],
-            ));
-        }
+        let all = args.iter().any(|x| x == "--all");
         if rebase {
             // An instant rebase must not run inside another operation: the
             // in-process commit would become a merge commit that autosquash drops.
@@ -298,51 +521,32 @@ impl Repo {
                 .read(&["merge-base", "--is-ancestor", &id, "HEAD"])
                 .is_err()
             {
-                return Err(format!("{target} isn't an ancestor of HEAD"));
-            }
-        }
-        let all = args.iter().any(|x| x == "--all");
-        // magit-rebase-interactive-assert: rewriting published history asks.
-        if !confirmed {
-            let published = self
-                .read(&[
-                    "branch",
-                    "-r",
-                    "--format=%(refname:short) %(objectname)",
-                    "--contains",
-                    &id,
-                ])
-                .map(|o| {
-                    // delay-edit-confirm: branches exactly at the target are not
-                    // modified by adding a fixup after it.
-                    String::from_utf8_lossy(&o)
-                        .lines()
-                        .filter_map(|l| l.split_once(' '))
-                        .filter(|(name, oid)| !name.ends_with("/HEAD") && *oid != id)
-                        // magit-list-publishing-branches: magit-published-branches only.
-                        .filter(|(name, _)| {
-                            super::options::strings("magit-published-branches", &["origin/master"])
-                                .iter()
-                                .any(|l| l == name)
-                        })
-                        .map(|(name, _)| name.to_owned())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            if !published.is_empty() {
                 return Ok(Next::Ask(
-                    Question::Commit(Op::Published(Box::new(op), id, all)),
+                    Question::Commit(Op::NotAncestor(Box::new(op), id, all)),
                     vec![format!(
-                        "Some of these commits have already been published to {}.  Do you really want to modify them? (y or n) ",
-                        if published.len() == 1 {
-                            published[0].clone()
-                        } else {
-                            format!("{} public branches", published.len())
-                        }
+                        "{target} isn't an ancestor of HEAD.  [c]reate without rebasing, [s]elect other, [a]bort: "
                     )],
                     vec![String::new()],
                 ));
             }
+        }
+        // magit-rebase-interactive-assert / magit-commit-amend-assert: rewriting published history asks.
+        if !confirmed
+            && let Some(q) = self.rebase_published_confirm(
+                &id,
+                !rebase,
+                if rebase {
+                    "rebase-published"
+                } else {
+                    "amend-published"
+                },
+            )
+        {
+            return Ok(Next::Ask(
+                Question::Commit(Op::Published(Box::new(op), id, all)),
+                vec![q],
+                vec![String::new()],
+            ));
         }
         // Instant rebases would flatten merges in their range: ask first.
         if rebase
@@ -397,25 +601,100 @@ impl Repo {
         }
         Ok(Next::GitEditor(rebase))
     }
-    /// Something to commit: staged changes, or unstaged ones with --all, or
-    /// (for non-strict variants) an argument that makes an empty commit useful.
-    pub(crate) fn commit_ready(&self, args: &[String], strict: bool) -> Result<bool, String> {
+    /// `magit-list-publishing-branches`: branches listed in `magit-published-branches`
+    /// that contain `commit` (skipping `*/HEAD`, and skipping branches equal to `commit`
+    /// when `delay_edit_confirm` is true).
+    pub(crate) fn published_branches(&self, commit: &str, delay_edit_confirm: bool) -> Vec<String> {
+        let id = match self.read(&[
+            "rev-parse",
+            "--verify",
+            "-q",
+            "--end-of-options",
+            &format!("{commit}^{{commit}}"),
+        ]) {
+            Ok(o) => String::from_utf8_lossy(&o).trim().to_owned(),
+            Err(_) => return vec![],
+        };
+        let allowed = super::options::strings("magit-published-branches", &["origin/master"]);
+        if allowed.is_empty() {
+            return vec![];
+        }
+        self.read(&[
+            "branch",
+            "-a",
+            "--format=%(refname:short) %(objectname)",
+            "--contains",
+            &id,
+        ])
+        .map(|o| {
+            let matching: Vec<(String, String)> = String::from_utf8_lossy(&o)
+                .lines()
+                .filter_map(|l| l.split_once(' '))
+                .filter(|(name, _)| !name.ends_with("/HEAD"))
+                .filter(|(name, _)| allowed.iter().any(|a| a == name))
+                .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
+                .collect();
+            if delay_edit_confirm && matching.iter().all(|(_, oid)| oid == &id) {
+                vec![]
+            } else {
+                matching.into_iter().map(|(name, _)| name).collect()
+            }
+        })
+        .unwrap_or_default()
+    }
+    /// `magit-commit-amend-assert`: confirmation prompt if `commit` (default HEAD)
+    /// is published and `amend-published` is not in `magit-no-confirm`.
+    pub(crate) fn amend_published_confirm(&self, commit: &str) -> Option<String> {
+        if !super::options::confirm("amend-published") {
+            return None;
+        }
+        let published = self.published_branches(commit, false);
+        if published.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "This commit has already been published to {}.  Do you really want to modify it? (y or n) ",
+            if published.len() == 1 {
+                published[0].clone()
+            } else {
+                format!("{} public branches", published.len())
+            }
+        ))
+    }
+    /// `magit-rebase-interactive-assert`: confirmation prompt if commits at/above
+    /// `commit` are published and `rebase-published` is not in `magit-no-confirm`.
+    pub(crate) fn rebase_published_confirm(
+        &self,
+        commit: &str,
+        delay_edit_confirm: bool,
+        confirm_key: &str,
+    ) -> Option<String> {
+        if !super::options::confirm(confirm_key) {
+            return None;
+        }
+        let published = self.published_branches(commit, delay_edit_confirm);
+        if published.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "Some of these commits have already been published to {}.  Do you really want to modify them? (y or n) ",
+            if published.len() == 1 {
+                published[0].clone()
+            } else {
+                format!("{} public branches", published.len())
+            }
+        ))
+    }
+    /// Something to commit: check MERGE_MSG conflicts/unstaged first, then staged
+    /// changes, `--all`, non-strict empty-useful flags, or in-progress rebase continue.
+    pub(crate) fn commit_ready(
+        &self,
+        args: &[String],
+        strict: bool,
+    ) -> Result<CommitReady, String> {
         let staged = self.read(&["diff", "--cached", "--quiet"]).is_err();
         let unstaged = self.read(&["diff", "--quiet"]).is_err();
-        if staged || (unstaged && args.iter().any(|a| a == "--all")) {
-            return Ok(true);
-        }
-        if !strict
-            && args.iter().any(|a| {
-                a == "--allow-empty"
-                    || a == "--reset-author"
-                    || a == "--signoff"
-                    || a.starts_with("--author=")
-            })
-        {
-            return Ok(true);
-        }
-        // magit-commit-assert checks MERGE_MSG (merges, cherry-picks, reverts).
+        let all = args.iter().any(|a| a == "--all");
         if self.git_path_exists("MERGE_MSG") {
             let unmerged = self
                 .read(&["ls-files", "--unmerged"])
@@ -423,12 +702,33 @@ impl Repo {
             if unmerged {
                 return Err("Unresolved conflicts".into());
             }
-            return Ok(true);
+            if unstaged && !all {
+                return Ok(CommitReady::MergeUnstaged);
+            }
+            return Ok(CommitReady::Ready);
+        }
+        if staged || (unstaged && all) {
+            return Ok(CommitReady::Ready);
+        }
+        if !strict
+            && args.iter().any(|a| {
+                a == "--amend"
+                    || a == "--allow-empty"
+                    || a == "--reset-author"
+                    || a == "--signoff"
+                    || a.starts_with("--author=")
+                    || a.starts_with("--date=")
+            })
+        {
+            return Ok(CommitReady::Ready);
+        }
+        if self.rebase_in_progress() && !unstaged {
+            return Ok(CommitReady::RebaseContinue);
         }
         if !unstaged {
             return Err("Nothing staged (or unstaged)".into());
         }
-        Ok(false)
+        Ok(CommitReady::NeedStageAll)
     }
 }
 
@@ -448,8 +748,8 @@ impl Repo {
             self.read(a)
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .filter(|s| !s.is_empty())
         };
-        // magit-rev-author-p: same name or same email.
         let same = |me: &[&str], fmt: &str| {
             let me = get(me);
             me.is_some() && me == get(&["log", "-1", fmt, "HEAD"])
@@ -463,13 +763,11 @@ impl Repo {
         if date.is_empty() || date.starts_with('-') || date.chars().any(char::is_control) {
             return Err(format!("invalid date {date:?}"));
         }
-        // GIT_COMMITTER_DATE has no "now": use Git's raw "<seconds> <zone>".
         let date = if date == "now" {
             let secs = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_err(|e| e.to_string())?
                 .as_secs();
-            // The local zone, as upstream's %F %T %z default.
             let zone = self
                 .read(&["var", "GIT_COMMITTER_IDENT"])
                 .ok()
@@ -488,14 +786,16 @@ impl Repo {
         if self.author_is_me() {
             argv.push(format!("--date={date}"));
         }
-        // Only arguments that keep the commit's content and message.
         argv.extend(
             args.iter()
-                .filter(|a| a.starts_with("--gpg-sign") || *a == "--no-verify")
+                .filter(|a| {
+                    a.starts_with("--gpg-sign") || *a == "--no-verify" || *a == "--allow-empty"
+                })
                 .cloned(),
         );
         let out = self
             .command()
+            .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_COMMITTER_DATE", &date)
             .args(&argv)
             .output()
@@ -521,7 +821,6 @@ impl Repo {
         let current = self
             .current_branch()
             .map_err(|_| "Refusing to reshelve detached head".to_owned())?;
-        // git's own date parser, through --since.
         let parsed =
             String::from_utf8_lossy(&self.read(&["rev-parse", &format!("--since={date}")])?)
                 .trim()
@@ -533,11 +832,29 @@ impl Repo {
         let zone = date
             .split_whitespace()
             .last()
-            .filter(|z| (z.starts_with('+') || z.starts_with('-')) && z.len() == 5)
+            .filter(|z| {
+                (z.starts_with('+') || z.starts_with('-'))
+                    && z.len() == 5
+                    && z[1..].bytes().all(|b| b.is_ascii_digit())
+            })
             .unwrap_or("+0000")
             .to_owned();
-        let range = format!("{commit}^..{current}");
-        let old_tip = String::from_utf8_lossy(&self.read(&["rev-parse", &current])?)
+        let full_ref = format!("refs/heads/{current}");
+        let has_parent = self
+            .read(&[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "--end-of-options",
+                &format!("{commit}^"),
+            ])
+            .is_ok();
+        let range = if has_parent {
+            format!("{commit}^..{full_ref}")
+        } else {
+            full_ref.clone()
+        };
+        let old_tip = String::from_utf8_lossy(&self.read(&["rev-parse", "--verify", &full_ref])?)
             .trim()
             .to_owned();
         let revs = String::from_utf8_lossy(&self.read(&[
@@ -630,11 +947,24 @@ impl Repo {
         if since.is_empty() || since.starts_with('-') || since.chars().any(char::is_control) {
             return Err(format!("invalid commit {since:?}"));
         }
+        let since_oid = String::from_utf8_lossy(
+            &self
+                .read(&[
+                    "rev-parse",
+                    "--verify",
+                    "-q",
+                    "--end-of-options",
+                    &format!("{since}^{{commit}}"),
+                ])
+                .map_err(|_| format!("unknown commit {since:?}"))?,
+        )
+        .trim()
+        .to_owned();
         self.read(&[
             "merge-base",
             "--is-ancestor",
             "--end-of-options",
-            since,
+            &since_oid,
             "HEAD",
         ])
         .map_err(|_| format!("{since} isn't an ancestor of HEAD"))?;
@@ -643,14 +973,18 @@ impl Repo {
             .iter()
             // Only a moved gitlink (submodule status "+"), not dirty contents.
             .filter(|m| {
-                self.read(&[
-                    "diff",
-                    "--quiet",
-                    "--ignore-submodules=dirty",
-                    "HEAD",
-                    "--",
-                    m,
-                ])
+                let spec = super::repo::literal_pathspec(std::path::Path::new(m));
+                self.run(
+                    &[
+                        "diff".into(),
+                        "--quiet".into(),
+                        "--ignore-submodules=dirty".into(),
+                        "HEAD".into(),
+                        "--".into(),
+                        spec,
+                    ],
+                    None,
+                )
                 .is_err()
             })
             .collect();
@@ -658,21 +992,36 @@ impl Repo {
             return Err("There are no modified modules that could be absorbed".into());
         }
         let (mut made, mut failed) = (0, vec![]);
+        let range = format!("{since_oid}..");
         for m in modified {
-            let subject =
-                self.read(&["log", "-1", "--format=%s", &format!("{since}.."), "--", m])?;
+            let spec = super::repo::literal_pathspec(std::path::Path::new(m));
+            let subject = self.run(
+                &[
+                    "log".into(),
+                    "-1".into(),
+                    "--format=%s".into(),
+                    "--end-of-options".into(),
+                    range.clone().into(),
+                    "--".into(),
+                    spec.clone(),
+                ],
+                None,
+            )?;
             let subject = String::from_utf8_lossy(&subject).trim().to_owned();
             if subject.is_empty() {
                 continue;
             }
-            if let Err(e) = self.read(&[
-                "commit",
-                "-m",
-                &format!("fixup! {subject}"),
-                "--only",
-                "--",
-                m,
-            ]) {
+            if let Err(e) = self.run(
+                &[
+                    "commit".into(),
+                    "-m".into(),
+                    format!("fixup! {subject}").into(),
+                    "--only".into(),
+                    "--".into(),
+                    spec,
+                ],
+                None,
+            ) {
                 failed.push(format!("{m}: {e}"));
                 continue;
             }

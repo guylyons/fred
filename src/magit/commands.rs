@@ -90,7 +90,9 @@ pub fn by_name(name: &str) -> Option<Action> {
 pub(super) fn explicit(name: &str) -> Option<Action> {
     let menu = |c| Some(Menu(c));
     match name {
-        "magit" | "magit-status" | "magit-status-quick" | "magit-status-here" => Some(Status),
+        "magit" | "magit-status" => Some(Status),
+        "magit-status-here" => Some(StatusHere),
+        "magit-status-quick" => Some(StatusQuick),
         "magit-dispatch" => menu('?'),
         "magit-branch" => menu('b'),
         "magit-branch-configure" => menu('c'),
@@ -255,6 +257,12 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
         "magit-diff-toggle-refine-hunk" => Some(DiffToggle('t')),
         "magit-diff-toggle-fontify-hunk" => Some(DiffToggle('T')),
         "git-commit-save-message" => Some(SaveMessage),
+        "git-commit-prev-message" => Some(CommitHistory(true)),
+        "git-commit-next-message" => Some(CommitHistory(false)),
+        "git-commit-search-message-backward" => Some(CommitHistorySearch(true)),
+        "git-commit-search-message-forward" => Some(CommitHistorySearch(false)),
+        "git-commit-mode" => Some(GitCommitMode),
+        "global-git-commit-mode" => Some(GlobalGitCommitMode),
         "git-commit-insert-changelog-gnu" | "magit-generate-changelog" => Some(Changelog(true)),
         "git-commit-insert-changelog-plain" => Some(Changelog(false)),
         "magit-commit-add-log" => Some(CommitAddLog),
@@ -290,7 +298,24 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
             Some(super::Action::Branch(super::branch::Op::UpdateDefault))
         }
         "magit-section-toggle" | "magit-mouse-toggle-section" => Some(Toggle),
-        "magit-visit-thing" | "magit-diff-visit-file" => Some(Visit),
+        "magit-visit-thing"
+        | "magit-diff-visit-file"
+        | "magit-diff-visit-file-other-window"
+        | "magit-diff-visit-file-other-frame"
+        | "magit-diff-show-or-scroll-up"
+        | "magit-diff-show-or-scroll-down" => Some(Visit),
+        "magit-diff-visit-worktree-file"
+        | "magit-diff-visit-worktree-file-other-window"
+        | "magit-diff-visit-worktree-file-other-frame" => Some(VisitWorktree),
+        "magit-jump-to-diffstat-or-diff" => Some(RevisionJump("toggle")),
+        "magit-diff-more-context" => Some(DiffContext(1, 1)),
+        "magit-diff-less-context" => Some(DiffContext(-1, 1)),
+        "magit-diff-default-context" => Some(DiffContext(0, 1)),
+        "magit-smerge-keep-current" => Some(Smerge(super::smerge::Keep::Current)),
+        "magit-smerge-keep-upper" => Some(Smerge(super::smerge::Keep::Upper)),
+        "magit-smerge-keep-base" => Some(Smerge(super::smerge::Keep::Base)),
+        "magit-smerge-keep-lower" => Some(Smerge(super::smerge::Keep::Lower)),
+        "magit-smerge-keep-all" => Some(Smerge(super::smerge::Keep::All)),
         "magit-section-show" => Some(Fold(Fold::Show)),
         "magit-section-hide" => Some(Fold(Fold::Hide)),
         "magit-section-show-children" => Some(Fold(Fold::ShowChildren)),
@@ -319,11 +344,53 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
         "magit-fetch-modules" => menu('Z'),
         "magit-git-mergetool" => menu('V'),
         "magit-am-continue" => Some(Patch(super::patch::Op::AmContinue)),
+        "magit-am-skip" => Some(Patch(super::patch::Op::AmSkip)),
         "magit-am-abort" => Some(Patch(super::patch::Op::AmAbort)),
+        "magit-am-apply-patches" => Some(Patch(super::patch::Op::StrictAmPatches)),
         "magit-sequencer-continue" => Some(Sequence(super::sequence::Op::Continue)),
+        "magit-sequencer-skip" => Some(Sequence(super::sequence::Op::Skip)),
+        "magit-sequencer-abort" => Some(Sequence(super::sequence::Op::Abort)),
+        "magit-cherry-copy" => Some(Sequence(super::sequence::Op::StrictPick)),
+        "magit-cherry-apply" => Some(Sequence(super::sequence::Op::StrictApply)),
+        "magit-cherry-spinoff" => Some(Sequence(super::sequence::Op::StrictSpinoff)),
+        "magit-revert-and-commit" => Some(Sequence(super::sequence::Op::StrictRevert)),
         "magit-rebase-skip" => Some(Rebase(super::rebase::Op::Skip)),
         "magit-rebase-edit" => Some(Rebase(super::rebase::Op::EditTodo)),
+        "magit-rebase-branch" => Some(Rebase(super::rebase::Op::StrictElsewhere)),
+        "magit-rebase-subset" => Some(Rebase(super::rebase::Op::StrictSubset)),
         "magit-merge-abort" => Some(Merge(super::merge::Op::Abort)),
+        "magit-merge-plain" => Some(Merge(super::merge::Op::StrictPlain)),
+        "magit-merge-absorb" => Some(Merge(super::merge::Op::StrictAbsorb)),
+        "magit-checkout-stage" => Some(CheckoutStage),
+        "git-rebase-pick" => Some(RebaseTodo(super::rebase::TodoOp::Pick)),
+        "git-rebase-drop" => Some(RebaseTodo(super::rebase::TodoOp::Drop)),
+        "git-rebase-reword" => Some(RebaseTodo(super::rebase::TodoOp::Reword)),
+        "git-rebase-edit" => Some(RebaseTodo(super::rebase::TodoOp::Edit)),
+        "git-rebase-squash" => Some(RebaseTodo(super::rebase::TodoOp::Squash)),
+        "git-rebase-squish" => Some(RebaseTodo(super::rebase::TodoOp::Squish)),
+        "git-rebase-fixup" => Some(RebaseTodo(super::rebase::TodoOp::Fixup)),
+        "git-rebase-alter" => Some(RebaseTodo(super::rebase::TodoOp::Alter)),
+        "git-rebase-move-line-down" => Some(RebaseTodo(super::rebase::TodoOp::MoveDown)),
+        "git-rebase-move-line-up" => Some(RebaseTodo(super::rebase::TodoOp::MoveUp)),
+        "git-rebase-kill-line" => Some(RebaseTodo(super::rebase::TodoOp::KillLine)),
+        "git-rebase-insert" => Some(RebaseTodo(super::rebase::TodoOp::Insert)),
+        "git-rebase-exec" => Some(RebaseTodo(super::rebase::TodoOp::Exec)),
+        "git-rebase-label" => Some(RebaseTodo(super::rebase::TodoOp::Label)),
+        "git-rebase-reset" => Some(RebaseTodo(super::rebase::TodoOp::Reset)),
+        "git-rebase-update-ref" => Some(RebaseTodo(super::rebase::TodoOp::UpdateRef)),
+        "git-rebase-merge" => Some(RebaseTodo(super::rebase::TodoOp::Merge)),
+        "git-rebase-merge-toggle-editmsg" => {
+            Some(RebaseTodo(super::rebase::TodoOp::MergeToggleEditmsg))
+        }
+        "git-rebase-noop" => Some(RebaseTodo(super::rebase::TodoOp::Noop)),
+        "git-rebase-break" => Some(RebaseTodo(super::rebase::TodoOp::Break)),
+        "git-rebase-undo" => Some(RebaseTodo(super::rebase::TodoOp::Undo)),
+        "git-rebase-show-commit" => Some(RebaseTodo(super::rebase::TodoOp::ShowCommit)),
+        "git-rebase-show-or-scroll-up" => Some(RebaseTodo(super::rebase::TodoOp::ShowOrScrollUp)),
+        "git-rebase-show-or-scroll-down" => {
+            Some(RebaseTodo(super::rebase::TodoOp::ShowOrScrollDown))
+        }
+        "git-rebase-backward-line" => Some(RebaseTodo(super::rebase::TodoOp::BackwardLine)),
         "magit-bisect-bad" => Some(Bisect(super::bisect::Op::Bad)),
         "magit-notes-merge-commit" => Some(Notes(super::notes::Op::MergeCommit)),
         "magit-core.notesRef" => Some(Notes(super::notes::Op::NotesRef(false))),
@@ -335,7 +402,8 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
         "magit-dired-log" => Some(FileLog),
         "magit-ediff" => menu('U'),
         "magit-ediff-dwim" => Some(EdiffDwim),
-        "magit-ediff-resolve-rest" | "magit-ediff-resolve-all" => Some(Ediff(ediff::Op::Resolve)),
+        "magit-ediff-resolve-rest" => Some(Ediff(ediff::Op::ResolveRest)),
+        "magit-ediff-resolve-all" => Some(Ediff(ediff::Op::ResolveAll)),
         "magit-ediff-show-unstaged" => Some(Ediff(ediff::Op::ShowUnstaged)),
         "magit-ediff-show-staged" => Some(Ediff(ediff::Op::ShowStaged)),
         "magit-ediff-show-working-tree" => Some(Ediff(ediff::Op::ShowWorktree)),

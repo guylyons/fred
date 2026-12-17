@@ -667,8 +667,16 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
     let opts = crate::magit::options::value;
     let paint = match opts("magit-diff-paint-whitespace") {
         Some(toml::Value::Boolean(false)) => false,
+        Some(toml::Value::String(s)) if s == "status" => view.kind == crate::magit::Kind::Status,
         Some(toml::Value::String(s)) if s == "uncommitted" => {
-            !crate::magit::committed_diff(&view.kind)
+            view.kind == crate::magit::Kind::Status
+                || matches!(
+                    view.kind,
+                    crate::magit::Kind::Diff(
+                        crate::magit::diff::Target::Staged | crate::magit::diff::Target::Unstaged,
+                        _
+                    )
+                )
         }
         _ => true,
     };
@@ -683,7 +691,10 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
         && lines_ok
         && let Some(toml::Value::Array(rules)) = opts("magit-diff-highlight-indentation")
     {
-        let root = view.repo.root.to_string_lossy().into_owned();
+        let mut root = view.repo.root.to_string_lossy().into_owned();
+        if !root.ends_with('/') {
+            root.push('/');
+        }
         let indent = rules
             .iter()
             .rev()
@@ -699,12 +710,12 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
         let content = &line[start.min(line.len())..];
         let lead = content.len() - content.trim_start_matches([' ', '\t']).len();
         let bad = match indent {
-            Some(toml::Value::String(t)) if t == "tabs" => content[..lead]
-                .find('\t')
-                .map(|i| i..content[..lead].rfind('\t').map_or(i, |j| j + 1)),
+            Some(toml::Value::String(t)) if t == "tabs" => {
+                content[..lead].contains('\t').then_some(0..lead)
+            }
             Some(toml::Value::Integer(n)) if n > 0 => content[..lead]
-                .find(&" ".repeat(n as usize))
-                .map(|i| i..lead),
+                .contains(&" ".repeat(n as usize))
+                .then_some(0..lead),
             _ => None,
         };
         if let Some(r) = bad {
@@ -741,6 +752,134 @@ fn magit_styles(ed: &Editor, hl: &Highlighter, l: usize, line: &str) -> LineStyl
         }
     }
     spans
+}
+
+/// Precomputed once per frame for `git-commit-mode` highlighting: comment char,
+/// summary line index, start of inline diff/scissors, and configured trailers.
+fn git_commit_scan(ed: &Editor) -> (char, Option<usize>, Option<usize>, Vec<String>) {
+    let cc = ed.commit_comment_char;
+    let need_summary = !ed
+        .path
+        .as_deref()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "NOTES_EDITMSG");
+    let mut summary_idx: Option<usize> = None;
+    let mut diff_start: Option<usize> = None;
+    for i in 0..ed.buf.len_lines() {
+        let cur = ed.buf.line(i);
+        if crate::magit::message::is_scissors(&cur, cc) || cur.starts_with("diff --git ") {
+            diff_start = Some(i);
+            break;
+        }
+        if need_summary && summary_idx.is_none() && !cur.starts_with(cc) && !cur.trim().is_empty() {
+            summary_idx = Some(i);
+        }
+    }
+    (
+        cc,
+        summary_idx,
+        diff_start,
+        crate::magit::message::known_trailers(),
+    )
+}
+
+/// Highlight `[keyword]` tags (`git-commit-keyword`) within `limit` bytes of `line`.
+fn paint_commit_keywords(mut spans: LineStyles, line: &str, limit: usize) -> LineStyles {
+    let prefix = &line[..limit];
+    let mut pos = 0;
+    while let Some(rel_open) = prefix[pos..].find('[') {
+        let start = pos + rel_open;
+        let after = start + 1;
+        if let Some(rel_close) = prefix[after..].find(']') {
+            let inner = &prefix[after..after + rel_close];
+            let end = after + rel_close + 1;
+            if !inner.is_empty() && !inner.contains('[') {
+                spans = paint_range(spans, start..end, Style::default().fg(Color::Yellow));
+            }
+            pos = end;
+        } else {
+            break;
+        }
+    }
+    spans
+}
+
+/// `git-commit-mode` font-lock highlighting: summary line, overlong summary tail
+/// (`git-commit-summary-max-length`), `[keyword]` tags, non-empty second line,
+/// known trailers (`git-commit-trailers`), `<cc>` comments, and inline `--verbose` diffs.
+fn git_commit_styles(
+    l: usize,
+    line: &str,
+    cc: char,
+    summary_idx: Option<usize>,
+    diff_start: Option<usize>,
+    known: &[String],
+) -> LineStyles {
+    if line.is_empty() {
+        return vec![];
+    }
+    if diff_start.is_some_and(|d| l >= d) {
+        let color = if line.starts_with('+') && !line.starts_with("+++") {
+            Color::Green
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            Color::Red
+        } else if line.starts_with("@@") {
+            Color::Cyan
+        } else if line.starts_with("diff --git ") {
+            Color::Yellow
+        } else if line.starts_with(cc) {
+            Color::DarkGray
+        } else {
+            return vec![];
+        };
+        return vec![(Style::default().fg(color), 0..line.len())];
+    }
+    if line.starts_with(cc) {
+        return vec![(Style::default().fg(Color::DarkGray), 0..line.len())];
+    }
+    // Summary line takes precedence over trailer matching (upstream git-commit.el).
+    if summary_idx == Some(l) {
+        let max = crate::magit::options::int("git-commit-summary-max-length", 68).max(0) as usize;
+        let split = line
+            .char_indices()
+            .nth(max)
+            .map_or(line.len(), |(byte, _)| byte);
+        let mut out = vec![];
+        if split > 0 {
+            out.push((Style::default().fg(Color::Cyan), 0..split));
+            out = paint_commit_keywords(out, line, split);
+        }
+        if split < line.len() {
+            out.push((
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                split..line.len(),
+            ));
+        }
+        return out;
+    }
+    if summary_idx.is_some_and(|s| l == s + 1) && !line.trim().is_empty() {
+        return vec![(
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            0..line.len(),
+        )];
+    }
+    if let Some((tok, _)) = crate::magit::message::match_trailer_line(line, known) {
+        let mut out = vec![(
+            Style::default()
+                .fg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+            0..tok.len(),
+        )];
+        if tok.len() < line.len() {
+            out.push((Style::default().fg(Color::Green), tok.len()..line.len()));
+        }
+        return out;
+    }
+    if line.contains('[') {
+        return paint_commit_keywords(vec![(Style::default(), 0..line.len())], line, line.len());
+    }
+    vec![]
 }
 
 /// Give RANGE of the spans STYLE's background (spans stay sorted).
@@ -947,6 +1086,7 @@ pub fn draw_window(
         .as_ref()
         .and_then(|(range, _)| (range.start <= view.top && view.top <= range.end).then_some(0));
     let mut ex_end = None;
+    let commit_meta = ed.commit_repo.is_some().then(|| git_commit_scan(ed));
     let mut y = 0usize;
     let mut l = view.top;
     while y < shown && l < n {
@@ -961,6 +1101,15 @@ pub fn draw_window(
         }
         let st = if ed.magit.is_some() {
             Some(magit_styles(ed, hl, l, &line))
+        } else if let Some((cc, summary_idx, diff_start, ref known)) = commit_meta {
+            Some(git_commit_styles(
+                l,
+                &line,
+                cc,
+                summary_idx,
+                diff_start,
+                known,
+            ))
         } else if ed.dired.is_some() {
             Some(crate::dired::styles(ed, l))
         } else if ed.occur.is_some() {

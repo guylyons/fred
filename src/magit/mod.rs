@@ -65,6 +65,10 @@ pub enum Action {
     Workflow(workflows::Operation),
     Submit(repo::Repo, workflows::Operation, String, Vec<String>),
     Status,
+    /// magit-status-here: save repo buffers and jump to the visited file's position.
+    StatusHere,
+    /// magit-status-quick: display an unshown status buffer without refreshing.
+    StatusQuick,
     Net(network::Op),
     Diff(diff::Op),
     Init,
@@ -173,6 +177,12 @@ pub enum Action {
     /// transient-set (C-x s) or, when true, transient-save (C-x C-s): the
     /// menu's arguments become its defaults (saved: in later sessions too).
     TransientSet(bool),
+    /// git-rebase-mode command invoked via `:Magit git-rebase-*`.
+    RebaseTodo(rebase::TodoOp),
+    /// git-rebase-show-or-scroll-up (false) / -down (true).
+    RebaseScrollCommit(bool),
+    /// magit-checkout-stage: check out ours/theirs/merge stage for a file.
+    CheckoutStage,
     /// A magit-ediff.el command (difftool / mergetool in the terminal).
     Ediff(ediff::Op),
     /// magit-ediff-dwim: by the thing at point.
@@ -194,12 +204,28 @@ pub enum Action {
     /// magit-apply / magit-reverse of the diff hunk or file at point (true
     /// reverses) to the worktree.
     ApplyDiff(bool),
+    /// Visual-mode region apply/stage/unstage/discard/reverse over lines `lo..=hi`.
+    Region(apply::RegionKind, usize, usize),
+    /// magit-smerge-keep-* on a conflict block in a file or Magit buffer.
+    Smerge(smerge::Keep),
+    /// magit-diff-more/less/default-context (delta: +1, -1, 0; count >= 1).
+    DiffContext(i8, usize),
     /// magit-reverse-in-index: reverse a committed change in the index only.
     ReverseInIndex,
     /// magit-copy-diff-as-kill.
     CopyDiff,
     /// git-commit-save-message.
     SaveMessage,
+    /// Abort/cancel a commit message draft (with-editor-cancel / C-c C-k).
+    CommitAbort,
+    /// git-commit-prev-message (true) / git-commit-next-message (false).
+    CommitHistory(bool),
+    /// git-commit-search-message-backward (true) / -forward (false).
+    CommitHistorySearch(bool),
+    /// git-commit-mode: toggle commit editing keys on the current buffer.
+    GitCommitMode,
+    /// global-git-commit-mode: toggle automatic commit mode on Git message files.
+    GlobalGitCommitMode,
     /// magit-margin-settings' suffixes: L toggle, l cycle style, d details,
     /// x shortstat (magit-toggle-log-margin-style).
     Margin(char),
@@ -329,10 +355,16 @@ pub enum Section {
     Untracked,
     Unstaged,
     Staged,
+    Tracked,
+    Ignored,
+    AssumeUnchanged,
+    SkipWorktree,
     Stashes,
     UnpushedPush,
     /// Unmerged into upstream, or recent commits.
     UnpushedUpstream,
+    /// Standalone `magit-insert-recent-commits` section.
+    Recent,
     UnpulledPush,
     UnpulledUpstream,
     /// magit-insert-merge-log, -rebase/-am/-sequencer-sequence and the
@@ -350,9 +382,14 @@ impl Section {
             Self::Untracked => "Untracked files",
             Self::Unstaged => "Unstaged changes",
             Self::Staged => "Staged changes",
+            Self::Tracked => "Tracked files",
+            Self::Ignored => "Ignored files",
+            Self::AssumeUnchanged => "Assume-unchanged files",
+            Self::SkipWorktree => "Skip-worktree files",
             Self::Stashes => "Stashes",
             Self::UnpushedPush => "Unpushed to <push-remote>",
             Self::UnpushedUpstream => "Unpushed to @{upstream}",
+            Self::Recent => "Recent commits",
             Self::UnpulledPush => "Unpulled from <push-remote>",
             Self::UnpulledUpstream => "Unpulled from @{upstream}",
             Self::Merging => "Merging",
@@ -475,6 +512,9 @@ pub struct View {
     pub text_mode: bool,
     /// Diff arguments used to render a `Kind::Patch` revision buffer.
     pub patch_args: Vec<String>,
+    /// Buffer-local diff/log arguments for `Kind::Status` (`magit-status-use-buffer-arguments`).
+    pub status_diff_args: Vec<String>,
+    pub status_log_args: Vec<String>,
 }
 /// magit-log-select's pick function: answer QUESTION with the commit, after
 /// the answers already given.
@@ -486,14 +526,44 @@ pub struct Select {
     pub message: String,
 }
 impl View {
+    /// Default `magit-status-mode` diff arguments (magit-status.el:475).
+    pub fn default_status_diff_args() -> Vec<String> {
+        vec!["--no-ext-diff".into(), "--ignore-submodules=none".into()]
+    }
+    /// Default `magit-status-mode` log arguments (magit-status.el:477).
+    pub fn default_status_log_args() -> Vec<String> {
+        vec!["-n256".into(), "--decorate".into()]
+    }
     /// A new status buffer: sections start hidden as upstream inserts them
     /// (magit-section-initial-visibility-alist and the log sections' HIDE).
-    pub fn new_status(repo: Repo, mut snapshot: Snapshot) -> Self {
-        snapshot.extra = repo.status_extra();
+    pub fn new_status(repo: Repo, snapshot: Snapshot) -> Self {
+        Self::new_status_with(
+            repo,
+            snapshot,
+            Self::default_status_diff_args(),
+            Self::default_status_log_args(),
+            None,
+        )
+    }
+    pub fn new_status_with(
+        repo: Repo,
+        mut snapshot: Snapshot,
+        diff_args: Vec<String>,
+        log_args: Vec<String>,
+        last_error: Option<&str>,
+    ) -> Self {
+        snapshot.extra = repo.status_extra_with(&diff_args, &log_args, last_error);
         let mut v = Self::status(repo, snapshot);
-        // magit-insert-files and magit-insert-stashes insert hidden.
+        v.status_diff_args = diff_args;
+        v.status_log_args = log_args;
+        // magit-insert-files, magit-insert-stashes and magit-insert-recent-commits insert hidden.
         v.closed.insert(Section::Untracked);
+        v.closed.insert(Section::Tracked);
+        v.closed.insert(Section::Ignored);
+        v.closed.insert(Section::AssumeUnchanged);
+        v.closed.insert(Section::SkipWorktree);
         v.closed.insert(Section::Stashes);
+        v.closed.insert(Section::Recent);
         for (section, heading, _) in &v.snapshot.extra.logs {
             if *section != Section::UnpushedUpstream || heading == "Recent commits" {
                 v.closed.insert(*section);
@@ -508,8 +578,13 @@ impl View {
                     "untracked" => &[Section::Untracked],
                     "unstaged" => &[Section::Unstaged],
                     "staged" => &[Section::Staged],
+                    "tracked" => &[Section::Tracked],
+                    "ignored" => &[Section::Ignored],
+                    "assume-unchanged" => &[Section::AssumeUnchanged],
+                    "skip-worktree" => &[Section::SkipWorktree],
                     "stashes" => &[Section::Stashes],
-                    "unpushed" | "recent" => &[Section::UnpushedPush, Section::UnpushedUpstream],
+                    "unpushed" => &[Section::UnpushedPush, Section::UnpushedUpstream],
+                    "recent" => &[Section::Recent, Section::UnpushedUpstream],
                     "unpulled" => &[Section::UnpulledPush, Section::UnpulledUpstream],
                     _ => &[],
                 };
@@ -529,39 +604,188 @@ impl View {
         v.rebuild();
         v
     }
+    /// Expand and locate `file` at 0-based `target_line` in Unstaged or Staged changes
+    /// (magit-status--goto-file-position & magit-diff--locate-file-position:
+    /// unstaged `+` > staged `+` > unstaged context > staged context >
+    /// unstaged past-last-hunk > staged past-last-hunk > unstaged file > staged file).
+    pub fn goto_file_position(
+        &mut self,
+        file: &std::path::Path,
+        target_line: usize,
+    ) -> Option<usize> {
+        #[derive(Clone, Copy)]
+        enum Target {
+            Line(usize),       // exact `+` or context line inside hunk_idx
+            HunkHeader(usize), // past last hunk -> land on hunk_idx's `@@` header
+            FileHeading,       // before/between hunks -> land on file heading
+        }
+        let has = |staged: bool| {
+            self.snapshot.entries.iter().any(|e| {
+                e.path == file && (if staged { e.staged } else { e.unstaged } || e.conflict)
+            })
+        };
+        let mut best: Option<(u8, bool, Target)> = None;
+        for staged in [false, true] {
+            if !has(staged) {
+                continue;
+            }
+            let diff = match self
+                .repo
+                .diff_with_args(file, staged, &self.status_diff_args)
+            {
+                Ok(d) => d,
+                Err(_) => continue,
+            };
+            let body = file_body(&diff, file, staged, &HashSet::new(), "");
+            let mut added_match = None;
+            let mut context_match = None;
+            let mut last_hunk: Option<(usize, usize)> = None; // (hunk_idx, max_line_in_hunk)
+            for r in &body {
+                let Some(RowAction::Hunk(_, _, h, l)) = &r.action else {
+                    continue;
+                };
+                if r.text.starts_with("@@") {
+                    last_hunk = Some((*h, *l));
+                    continue;
+                }
+                if r.text.starts_with('-') {
+                    continue;
+                }
+                if let Some((lh, max_l)) = &mut last_hunk
+                    && *lh == *h
+                    && *l > *max_l
+                {
+                    *max_l = *l;
+                }
+                if *l == target_line {
+                    if r.text.starts_with('+') && added_match.is_none() {
+                        added_match = Some(*h);
+                    } else if !r.text.starts_with('+') && context_match.is_none() {
+                        context_match = Some(*h);
+                    }
+                }
+            }
+            let candidate = if let Some(h) = added_match {
+                (if staged { 2 } else { 1 }, staged, Target::Line(h))
+            } else if let Some(h) = context_match {
+                (if staged { 4 } else { 3 }, staged, Target::Line(h))
+            } else if let Some((h, max_l)) = last_hunk
+                && target_line > max_l
+            {
+                (if staged { 6 } else { 5 }, staged, Target::HunkHeader(h))
+            } else {
+                (if staged { 8 } else { 7 }, staged, Target::FileHeading)
+            };
+            self.diffs.insert((file.to_path_buf(), staged), diff);
+            if best.is_none_or(|b| candidate.0 < b.0) {
+                best = Some(candidate);
+            }
+        }
+        let (_, staged, target) = best?;
+        let sec = if staged {
+            Section::Staged
+        } else {
+            Section::Unstaged
+        };
+        self.closed.remove(&sec);
+        match target {
+            Target::Line(h) => {
+                self.expanded.insert((file.to_path_buf(), staged));
+                self.closed_hunks.remove(&(file.to_path_buf(), staged, h));
+            }
+            Target::HunkHeader(h) => {
+                self.expanded.insert((file.to_path_buf(), staged));
+                self.closed_hunks.remove(&(file.to_path_buf(), staged, h));
+            }
+            Target::FileHeading => {}
+        }
+        self.rebuild();
+        // Search strictly within `sec` (bounded by the next Section heading).
+        let sec_start = self
+            .rows
+            .iter()
+            .position(|r| r.action == Some(RowAction::Section(sec)))?;
+        let sec_end = (sec_start + 1..self.rows.len())
+            .find(|&i| matches!(self.rows[i].action, Some(RowAction::Section(_))))
+            .unwrap_or(self.rows.len());
+        match target {
+            Target::Line(h) => (sec_start + 1..sec_end)
+                .find(|&i| {
+                    let r = &self.rows[i];
+                    !r.text.starts_with("@@")
+                        && !r.text.starts_with('-')
+                        && matches!(
+                            &r.action,
+                            Some(RowAction::Hunk(p, st, hi, l))
+                                if p == file && *st == staged && *hi == h && *l == target_line
+                        )
+                })
+                .or_else(|| {
+                    (sec_start + 1..sec_end).find(|&i| {
+                        matches!(&self.rows[i].action, Some(RowAction::File(p, _)) if p == file)
+                    })
+                }),
+            Target::HunkHeader(h) => (sec_start + 1..sec_end)
+                .find(|&i| {
+                    let r = &self.rows[i];
+                    r.text.starts_with("@@")
+                        && matches!(
+                            &r.action,
+                            Some(RowAction::Hunk(p, st, hi, _))
+                                if p == file && *st == staged && *hi == h
+                        )
+                })
+                .or_else(|| {
+                    (sec_start + 1..sec_end).find(|&i| {
+                        matches!(&self.rows[i].action, Some(RowAction::File(p, _)) if p == file)
+                    })
+                }),
+            Target::FileHeading => (sec_start + 1..sec_end).find(
+                |&i| matches!(&self.rows[i].action, Some(RowAction::File(p, _)) if p == file),
+            ),
+        }
+    }
     /// magit-status-goto-file-position (FILE's row), else
-    /// magit-status-initial-section: [N] for the Nth section, or section
-    /// names (untracked unstaged staged stashes unpushed unpulled recent).
-    pub fn initial_line(&self, file: Option<&std::path::Path>) -> usize {
-        if let Some(f) = file
-            && options::flag("magit-status-goto-file-position", false)
-            && let Some(i) = self
-                .rows
-                .iter()
-                .position(|r| matches!(&r.action, Some(RowAction::File(p, _)) if p == f))
+    /// magit-status-initial-section: [N] for the Nth section after headers
+    /// (`1` jumps over headers per upstream magit-status.el:102-103; `false`
+    /// stays on line 0), or section names (untracked unstaged staged tracked
+    /// ignored assume-unchanged skip-worktree stashes unpushed unpulled recent).
+    pub fn initial_line(
+        &mut self,
+        file: Option<(&std::path::Path, usize)>,
+        force_goto: bool,
+    ) -> usize {
+        if let Some((f, cur_line)) = file
+            && (force_goto || options::flag("magit-status-goto-file-position", false))
+            && let Some(i) = self.goto_file_position(f, cur_line)
         {
             return i;
         }
-        let headings: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| i == 0 || matches!(self.rows[i].action, Some(RowAction::Section(_))))
+        let sections_rows: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| matches!(self.rows[i].action, Some(RowAction::Section(_))))
             .collect();
         let wanted = match options::value("magit-status-initial-section") {
             Some(toml::Value::Array(a)) => a,
             Some(toml::Value::Boolean(false)) => return 0,
             _ => vec![toml::Value::Integer(1)],
         };
+        let mut target = None;
         for w in wanted {
             let found = match &w {
-                toml::Value::Integer(n) => headings.get((*n).max(1) as usize - 1).copied(),
+                toml::Value::Integer(n) if *n >= 1 => sections_rows.get(*n as usize - 1).copied(),
+                toml::Value::Integer(_) => Some(0),
                 toml::Value::String(name) => {
                     let sections: &[Section] = match name.as_str() {
                         "untracked" => &[Section::Untracked],
                         "unstaged" => &[Section::Unstaged],
                         "staged" => &[Section::Staged],
+                        "tracked" => &[Section::Tracked],
+                        "ignored" => &[Section::Ignored],
+                        "assume-unchanged" => &[Section::AssumeUnchanged],
+                        "skip-worktree" => &[Section::SkipWorktree],
                         "stashes" => &[Section::Stashes],
-                        "unpushed" | "recent" => {
-                            &[Section::UnpushedPush, Section::UnpushedUpstream]
-                        }
+                        "unpushed" => &[Section::UnpushedPush, Section::UnpushedUpstream],
+                        "recent" => &[Section::Recent, Section::UnpushedUpstream],
                         "unpulled" => &[Section::UnpulledPush, Section::UnpulledUpstream],
                         _ => &[],
                     };
@@ -572,10 +796,41 @@ impl View {
                 _ => None,
             };
             if let Some(i) = found {
-                return i;
+                target = Some(i);
+                break;
             }
         }
-        0
+        let Some(i) = target else {
+            return 0;
+        };
+        // magit-section-initial-visibility-alist: `magit-status-initial-section` entry.
+        if let Some(RowAction::Section(sec)) = self.rows.get(i).and_then(|r| r.action.clone())
+            && let Some(toml::Value::Table(t)) =
+                options::value("magit-section-initial-visibility-alist")
+            && let Some(vis) = t
+                .get("magit-status-initial-section")
+                .and_then(|v| v.as_str())
+        {
+            match vis {
+                "show" => {
+                    self.closed.remove(&sec);
+                    self.rebuild();
+                }
+                "hide" => {
+                    self.closed.insert(sec);
+                    self.rebuild();
+                }
+                _ => {}
+            }
+            if let Some(pos) = self
+                .rows
+                .iter()
+                .position(|r| r.action == Some(RowAction::Section(sec)))
+            {
+                return pos;
+            }
+        }
+        i
     }
     pub fn status(repo: Repo, snapshot: Snapshot) -> Self {
         let mut v = Self {
@@ -611,7 +866,9 @@ impl View {
             diff_closed_hunks: HashSet::new(),
             open_bisect_items: HashSet::new(),
             text_mode: false,
-            patch_args: vec![],
+            patch_args: default_arguments('d'),
+            status_diff_args: Self::default_status_diff_args(),
+            status_log_args: Self::default_status_log_args(),
         };
         v.rebuild();
         v
@@ -744,7 +1001,7 @@ impl View {
         let Some(m) = self.margin.clone().filter(|m| m.shown) else {
             return Ok(());
         };
-        let ids: Vec<String> = self
+        let mut id_set: HashSet<String> = self
             .rows
             .iter()
             .filter_map(|r| match &r.action {
@@ -752,13 +1009,27 @@ impl View {
                 Some(RowAction::Stash(s)) => Some(s.id.clone()),
                 _ => None,
             })
+            .collect();
+        if self.kind == Kind::Status {
+            for (_, _, commits) in &self.snapshot.extra.logs {
+                for c in commits {
+                    id_set.insert(c.id.clone());
+                }
+            }
+            for c in &self.snapshot.extra.recent_only {
+                id_set.insert(c.id.clone());
+            }
+            for s in &self.snapshot.extra.stashes {
+                id_set.insert(s.id.clone());
+            }
+        }
+        let ids: Vec<String> = id_set
+            .into_iter()
             .filter(|id| {
                 self.stamps
                     .get(id)
                     .is_none_or(|s| m.shortstat && s.stat.is_none())
             })
-            .collect::<HashSet<_>>()
-            .into_iter()
             .collect();
         // magit-refs--maybe-format-margin uses the committer.
         let committer = matches!(self.kind, Kind::Refs(..));
@@ -770,8 +1041,23 @@ impl View {
     }
     /// Show BYTES (git diff or show output) as upstream lays diffs out.
     pub fn set_diff(&mut self, bytes: Vec<u8>) {
+        let hide_cr = options::flag("magit-diff-hide-trailing-cr-characters", cfg!(windows));
         let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4 * 1024 * 1024)]).into_owned();
-        let lines: Vec<&str> = text.lines().collect();
+        let trimmed = text.strip_suffix('\n').unwrap_or(&text);
+        let lines: Vec<&str> = if trimmed.is_empty() {
+            vec![]
+        } else {
+            trimmed
+                .split('\n')
+                .map(|l| {
+                    if hide_cr {
+                        l.strip_suffix('\r').unwrap_or(l)
+                    } else {
+                        l
+                    }
+                })
+                .collect()
+        };
         let toggled = &self.diff_toggled;
         let closed_hunks = &self.diff_closed_hunks;
         let indicator = visibility_indicator();
@@ -815,12 +1101,16 @@ impl View {
     }
     /// Raw line K (without its newline).
     pub fn raw_line(&self, k: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let hide_cr = options::flag("magit-diff-hide-trailing-cr-characters", cfg!(windows));
         let start = *self.raw_starts.get(k)?;
         let end = self.raw_starts.get(k + 1).map_or(self.raw.len(), |e| e - 1);
         let line = self.raw.get(start..end.max(start))?;
-        Some(String::from_utf8_lossy(
-            line.strip_suffix(b"\r").unwrap_or(line),
-        ))
+        let line = if hide_cr {
+            line.strip_suffix(b"\r").unwrap_or(line)
+        } else {
+            line
+        };
+        Some(String::from_utf8_lossy(line))
     }
     /// The raw Git output's text (see set_diff).
     pub fn raw_text(&self) -> std::borrow::Cow<'_, str> {
@@ -856,25 +1146,31 @@ impl View {
         if self.kind != Kind::Status {
             return;
         }
-        // magit-status-mode as a terminal shows it: the headers, a blank
-        // line, then each section's heading ("…" when collapsed) and, when
-        // expanded, its body and a blank line.
-        let mut rows: Vec<Row> = self
-            .snapshot
-            .extra
-            .headers
-            .iter()
-            .map(|h| Row {
-                text: h.clone(),
-                action: None,
-            })
-            .collect();
-        rows.push(Row {
-            text: String::new(),
-            action: None,
-        });
+        // magit-status-mode as a terminal shows it: render sections in
+        // `magit-status-sections-hook` order (default matches upstream).
+        let mut rows: Vec<Row> = vec![];
         let closed = &self.closed;
         let indicator = visibility_indicator();
+        let show_counts = options::flag("magit-section-show-child-count", true);
+        let file_filters: Vec<String> = self
+            .status_diff_args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|rest| status::split_filter_paths(&self.repo.root, rest))
+            .collect();
+        let matches_filter = |p: &std::path::Path| -> bool {
+            if file_filters.is_empty() {
+                return true;
+            }
+            let s = p.to_string_lossy();
+            file_filters.iter().any(|f| {
+                let f = f.trim_end_matches('/');
+                f.is_empty()
+                    || f == "."
+                    || s == f
+                    || s.strip_prefix(f).is_some_and(|r| r.starts_with('/'))
+            })
+        };
         let section = |rows: &mut Vec<Row>, section: Section, heading: String, body: Vec<Row>| {
             let shut = closed.contains(&section);
             rows.push(Row {
@@ -889,175 +1185,353 @@ impl View {
                 });
             }
         };
-        // The in-progress sections of magit-status-sections-hook.
-        for (s, heading, lines) in &self.snapshot.extra.sequences {
-            if *s == Section::BisectLog {
-                let mut body = vec![];
-                for (idx, (cmd, details)) in self.snapshot.extra.bisect_log.iter().enumerate() {
-                    let open = self.open_bisect_items.contains(&idx);
-                    let suffix = if !open && !details.is_empty() {
-                        indicator.as_str()
-                    } else {
-                        ""
-                    };
-                    body.push(Row {
-                        text: format!("{}{suffix}", label(std::path::Path::new(cmd))),
-                        action: Some(RowAction::BisectItem(idx)),
-                    });
-                    if open {
-                        for (line, commit) in details {
-                            body.push(Row {
-                                text: label(std::path::Path::new(line)),
-                                action: commit.clone().map(RowAction::Commit),
-                            });
-                        }
-                    }
-                }
-                for (line, commit) in &self.snapshot.extra.bisect_tail {
-                    body.push(Row {
-                        text: label(std::path::Path::new(line)),
-                        action: commit.clone().map(RowAction::Commit),
-                    });
-                }
-                let n = self.snapshot.extra.bisect_log.len();
-                let h = if options::flag("magit-section-show-child-count", true) {
-                    format!("Bisect Log ({n})")
-                } else {
-                    "Bisect Log".into()
-                };
-                section(&mut rows, *s, h, body);
-                continue;
+        let emit_file_list = |rows: &mut Vec<Row>, sec: Section, list: &[PathBuf]| {
+            if list.is_empty() {
+                return;
             }
-            let body = lines
+            let count = list.len();
+            let limit = options::int("magit-status-file-list-limit", 100).max(0) as usize;
+            let mut body: Vec<Row> = list
                 .iter()
-                .map(|(text, commit)| Row {
-                    text: label(std::path::Path::new(text)),
-                    action: commit.clone().map(RowAction::Commit),
+                .take(limit)
+                .map(|p| Row {
+                    text: label(p),
+                    action: Some(RowAction::File(p.clone(), sec)),
                 })
                 .collect();
-            section(&mut rows, *s, heading.clone(), body);
-        }
-        for s in [Section::Untracked, Section::Unstaged, Section::Staged] {
-            // Conflicted paths are "unmerged" in both change sections.
-            let entries: Vec<_> = self
-                .snapshot
-                .entries
-                .iter()
-                .filter(|e| s.contains(e) || e.conflict && s != Section::Untracked)
-                .collect();
-            if entries.is_empty() {
-                continue;
-            }
-            let count = entries.len();
-            // magit-status-file-list-limit for the untracked file list.
-            let limit = if s == Section::Untracked {
-                options::int("magit-status-file-list-limit", 100).max(0) as usize
-            } else {
-                usize::MAX
-            };
-            let mut body = vec![];
-            for e in entries.iter().take(limit) {
-                let name = e.old_path.as_ref().map_or_else(
-                    || label(&e.path),
-                    |old| format!("{} -> {}", label(old), label(&e.path)),
-                );
-                if s == Section::Untracked {
-                    body.push(Row {
-                        text: name,
-                        action: Some(RowAction::File(e.path.clone(), s)),
-                    });
-                    continue;
-                }
-                let staged = s == Section::Staged;
-                let key = (e.path.clone(), staged);
-                let expanded = self.expanded.contains(&key);
-                let xy = e.xy.as_bytes();
-                let word = if e.conflict {
-                    "unmerged"
-                } else {
-                    status_word(xy[usize::from(!staged)])
-                };
-                // A staged conflict has no diff to show.
-                let more = if expanded || e.conflict && staged {
-                    ""
-                } else {
-                    indicator.as_str()
-                };
-                body.push(Row {
-                    text: format!("{word:<11}{name}{more}"),
-                    action: Some(RowAction::File(
-                        e.path.clone(),
-                        if e.conflict { Section::Conflicts } else { s },
-                    )),
-                });
-                if expanded && let Some(d) = self.diffs.get(&key) {
-                    body.extend(file_body(
-                        d,
-                        &e.path,
-                        staged,
-                        &self.closed_hunks,
-                        &indicator,
-                    ));
-                }
-            }
             if count > limit {
                 body.push(Row {
                     text: format!("{} files not listed", count - limit),
                     action: None,
                 });
             }
-            section(&mut rows, s, format!("{} ({count})", s.name()), body);
-        }
-        // magit-insert-stashes and the log sections of magit-status-sections-hook.
-        if !self.snapshot.extra.stashes.is_empty() {
-            let body: Vec<Row> = self
-                .snapshot
-                .extra
-                .stashes
-                .iter()
-                .map(|stash| Row {
-                    text: format!(
-                        "{} {}",
-                        stash.selector,
-                        label(std::path::Path::new(&stash.subject))
-                    ),
-                    action: Some(RowAction::Stash(stash.clone())),
-                })
-                .collect();
-            let n = body.len();
-            let heading = if options::flag("magit-section-show-child-count", true) {
-                format!("Stashes ({n})")
+            let heading = if show_counts {
+                format!("{} ({count})", sec.name())
             } else {
-                "Stashes".into()
+                sec.name().to_owned()
             };
-            section(&mut rows, Section::Stashes, heading, body);
-        }
-        for (s, heading, commits) in &self.snapshot.extra.logs {
-            let body: Vec<Row> = commits
-                .iter()
-                .map(|c| Row {
-                    text: [
-                        &c.id[..c.id.len().min(7)],
-                        &c.refs,
-                        &label(std::path::Path::new(&c.subject)),
-                    ]
+            section(rows, sec, heading, body);
+        };
+        let emit_log =
+            |rows: &mut Vec<Row>, s: Section, heading: &str, commits: &[repo::Commit]| {
+                if commits.is_empty() {
+                    return;
+                }
+                let body: Vec<Row> = commits
                     .iter()
-                    .filter(|p| !p.is_empty())
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                    action: Some(RowAction::Commit(c.id.clone())),
-                })
-                .collect();
-            // magit-section-show-child-count, except for recent commits.
-            let count = if heading == "Recent commits" {
-                String::new()
-            } else if body.len() >= status::LIMIT {
-                format!(" ({}+)", body.len())
-            } else {
-                format!(" ({})", body.len())
+                    .map(|c| Row {
+                        text: [
+                            &c.id[..c.id.len().min(7)],
+                            &c.refs,
+                            &label(std::path::Path::new(&c.subject)),
+                        ]
+                        .iter()
+                        .filter(|p| !p.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                        action: Some(RowAction::Commit(c.id.clone())),
+                    })
+                    .collect();
+                // magit-section-show-child-count, except for recent commits.
+                let count = if heading == "Recent commits" || !show_counts {
+                    String::new()
+                } else if body.len() >= status::LIMIT {
+                    format!(" ({}+)", body.len())
+                } else {
+                    format!(" ({})", body.len())
+                };
+                section(rows, s, format!("{heading}{count}"), body);
             };
-            section(&mut rows, *s, format!("{heading}{count}"), body);
+        let mut emitted_sequence = false;
+        for hook_fn in status::sections_hook() {
+            match hook_fn.as_str() {
+                "magit-insert-status-headers" => {
+                    rows.extend(self.snapshot.extra.headers.iter().map(|h| Row {
+                        text: h.clone(),
+                        action: None,
+                    }));
+                    rows.push(Row {
+                        text: String::new(),
+                        action: None,
+                    });
+                }
+                "magit-insert-merge-log" => {
+                    for (s, heading, lines) in &self.snapshot.extra.sequences {
+                        if *s == Section::Merging {
+                            let body = lines
+                                .iter()
+                                .map(|(text, commit)| Row {
+                                    text: label(std::path::Path::new(text)),
+                                    action: commit.clone().map(RowAction::Commit),
+                                })
+                                .collect();
+                            section(&mut rows, *s, heading.clone(), body);
+                        }
+                    }
+                }
+                "magit-insert-rebase-sequence"
+                | "magit-insert-am-sequence"
+                | "magit-insert-sequencer-sequence" => {
+                    if !emitted_sequence {
+                        emitted_sequence = true;
+                        for (s, heading, lines) in &self.snapshot.extra.sequences {
+                            if *s == Section::Sequence {
+                                let body = lines
+                                    .iter()
+                                    .map(|(text, commit)| Row {
+                                        text: label(std::path::Path::new(text)),
+                                        action: commit.clone().map(RowAction::Commit),
+                                    })
+                                    .collect();
+                                section(&mut rows, *s, heading.clone(), body);
+                            }
+                        }
+                    }
+                }
+                "magit-insert-bisect-output" => {
+                    for (s, heading, lines) in &self.snapshot.extra.sequences {
+                        if *s == Section::BisectOutput {
+                            let body = lines
+                                .iter()
+                                .map(|(text, commit)| Row {
+                                    text: label(std::path::Path::new(text)),
+                                    action: commit.clone().map(RowAction::Commit),
+                                })
+                                .collect();
+                            section(&mut rows, *s, heading.clone(), body);
+                        }
+                    }
+                }
+                "magit-insert-bisect-rest" => {
+                    for (s, heading, lines) in &self.snapshot.extra.sequences {
+                        if *s == Section::BisectRest {
+                            let body = lines
+                                .iter()
+                                .map(|(text, commit)| Row {
+                                    text: label(std::path::Path::new(text)),
+                                    action: commit.clone().map(RowAction::Commit),
+                                })
+                                .collect();
+                            section(&mut rows, *s, heading.clone(), body);
+                        }
+                    }
+                }
+                "magit-insert-bisect-log" => {
+                    for (s, _, _) in &self.snapshot.extra.sequences {
+                        if *s != Section::BisectLog {
+                            continue;
+                        }
+                        let mut body = vec![];
+                        for (idx, (cmd, details)) in
+                            self.snapshot.extra.bisect_log.iter().enumerate()
+                        {
+                            let open = self.open_bisect_items.contains(&idx);
+                            let suffix = if !open && !details.is_empty() {
+                                indicator.as_str()
+                            } else {
+                                ""
+                            };
+                            body.push(Row {
+                                text: format!("{}{suffix}", label(std::path::Path::new(cmd))),
+                                action: Some(RowAction::BisectItem(idx)),
+                            });
+                            if open {
+                                for (line, commit) in details {
+                                    body.push(Row {
+                                        text: label(std::path::Path::new(line)),
+                                        action: commit.clone().map(RowAction::Commit),
+                                    });
+                                }
+                            }
+                        }
+                        for (line, commit) in &self.snapshot.extra.bisect_tail {
+                            body.push(Row {
+                                text: label(std::path::Path::new(line)),
+                                action: commit.clone().map(RowAction::Commit),
+                            });
+                        }
+                        let n = self.snapshot.extra.bisect_log.len();
+                        let h = if show_counts {
+                            format!("Bisect Log ({n})")
+                        } else {
+                            "Bisect Log".into()
+                        };
+                        section(&mut rows, *s, h, body);
+                    }
+                }
+                "magit-insert-untracked-files"
+                | "magit-insert-unstaged-changes"
+                | "magit-insert-staged-changes" => {
+                    let s = match hook_fn.as_str() {
+                        "magit-insert-untracked-files" => Section::Untracked,
+                        "magit-insert-unstaged-changes" => Section::Unstaged,
+                        _ => Section::Staged,
+                    };
+                    // Conflicted paths are "unmerged" in both change sections.
+                    let entries: Vec<_> = self
+                        .snapshot
+                        .entries
+                        .iter()
+                        .filter(|e| {
+                            (s.contains(e) || e.conflict && s != Section::Untracked)
+                                && matches_filter(&e.path)
+                        })
+                        .collect();
+                    if entries.is_empty() {
+                        continue;
+                    }
+                    let count = entries.len();
+                    let limit = if s == Section::Untracked {
+                        options::int("magit-status-file-list-limit", 100).max(0) as usize
+                    } else {
+                        usize::MAX
+                    };
+                    let mut body = vec![];
+                    for e in entries.iter().take(limit) {
+                        let name = e.old_path.as_ref().map_or_else(
+                            || label(&e.path),
+                            |old| format!("{} -> {}", label(old), label(&e.path)),
+                        );
+                        if s == Section::Untracked {
+                            body.push(Row {
+                                text: name,
+                                action: Some(RowAction::File(e.path.clone(), s)),
+                            });
+                            continue;
+                        }
+                        let staged = s == Section::Staged;
+                        let key = (e.path.clone(), staged);
+                        let expanded = self.expanded.contains(&key);
+                        let xy = e.xy.as_bytes();
+                        let word = if e.conflict {
+                            "unmerged"
+                        } else {
+                            status_word(xy[usize::from(!staged)])
+                        };
+                        // A staged conflict has no diff to show.
+                        let more = if expanded || e.conflict && staged {
+                            ""
+                        } else {
+                            indicator.as_str()
+                        };
+                        body.push(Row {
+                            text: format!("{word:<11}{name}{more}"),
+                            action: Some(RowAction::File(
+                                e.path.clone(),
+                                if e.conflict { Section::Conflicts } else { s },
+                            )),
+                        });
+                        if expanded && let Some(d) = self.diffs.get(&key) {
+                            body.extend(file_body(
+                                d,
+                                &e.path,
+                                staged,
+                                &self.closed_hunks,
+                                &indicator,
+                            ));
+                        }
+                    }
+                    if count > limit {
+                        body.push(Row {
+                            text: format!("{} files not listed", count - limit),
+                            action: None,
+                        });
+                    }
+                    let heading = if show_counts {
+                        format!("{} ({count})", s.name())
+                    } else {
+                        s.name().to_owned()
+                    };
+                    section(&mut rows, s, heading, body);
+                }
+                "magit-insert-tracked-files" => {
+                    emit_file_list(&mut rows, Section::Tracked, &self.snapshot.extra.tracked);
+                }
+                "magit-insert-ignored-files" => {
+                    emit_file_list(&mut rows, Section::Ignored, &self.snapshot.extra.ignored);
+                }
+                "magit-insert-assume-unchanged-files" => {
+                    emit_file_list(
+                        &mut rows,
+                        Section::AssumeUnchanged,
+                        &self.snapshot.extra.assume_unchanged,
+                    );
+                }
+                "magit-insert-skip-worktree-files" => {
+                    emit_file_list(
+                        &mut rows,
+                        Section::SkipWorktree,
+                        &self.snapshot.extra.skip_worktree,
+                    );
+                }
+                "magit-insert-stashes" => {
+                    if !self.snapshot.extra.stashes.is_empty() {
+                        let body: Vec<Row> = self
+                            .snapshot
+                            .extra
+                            .stashes
+                            .iter()
+                            .map(|stash| Row {
+                                text: format!(
+                                    "{} {}",
+                                    stash.selector,
+                                    label(std::path::Path::new(&stash.subject))
+                                ),
+                                action: Some(RowAction::Stash(stash.clone())),
+                            })
+                            .collect();
+                        let n = body.len();
+                        let heading = if show_counts {
+                            format!("Stashes ({n})")
+                        } else {
+                            "Stashes".into()
+                        };
+                        section(&mut rows, Section::Stashes, heading, body);
+                    }
+                }
+                "magit-insert-unpushed-to-pushremote" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpushedPush {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                "magit-insert-unpushed-to-upstream-or-recent"
+                | "magit-insert-unpushed-to-upstream" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpushedUpstream
+                            && (hook_fn == "magit-insert-unpushed-to-upstream-or-recent"
+                                || heading != "Recent commits")
+                        {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                "magit-insert-recent-commits" => {
+                    emit_log(
+                        &mut rows,
+                        Section::Recent,
+                        "Recent commits",
+                        &self.snapshot.extra.recent_only,
+                    );
+                }
+                "magit-insert-unpulled-from-pushremote" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpulledPush {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                "magit-insert-unpulled-from-upstream" => {
+                    for (s, heading, commits) in &self.snapshot.extra.logs {
+                        if *s == Section::UnpulledUpstream {
+                            emit_log(&mut rows, *s, heading, commits);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         self.rows = rows;
     }
@@ -1087,6 +1561,7 @@ fn menu_key_name(k: &Key) -> String {
     match k.code {
         KeyCode::Char(c) if k.ctrl => format!("C-{c}"),
         KeyCode::Char(c) => c.to_string(),
+        KeyCode::Tab => "C-i".into(),
         _ => String::new(),
     }
 }
@@ -1110,8 +1585,15 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.mode = Mode::Normal;
             ed.magit_menu = None;
             ed.magit_history_pos = None;
+            ed.magit_visual_commits = None;
             ed.vim.pending.clear();
             ed.msg = None;
+            // Cancelling a menu discards unsaved one-shot toggles so subsequent direct
+            // `:Magit` calls or shortcuts never inherit aborted options.
+            let am = arg_menu(menu);
+            ed.magit_menus_init.remove(&am);
+            let saved = saved_or_default_arguments(ed, am);
+            set_menu_arguments(ed, am, &saved);
             return true;
         }
         // transient-history-prev / -next: M-p / M-n (and C-x p / C-x n below).
@@ -1146,12 +1628,13 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         } else {
             &entries
         };
-        // Keys typed so far: "-f", "am", "C-a" (control keys spelled C-x).
-        let typed = matches!(k.code, KeyCode::Char(_) if !k.alt).then(|| {
-            let mut s: String = ed.vim.pending.iter().map(menu_key_name).collect();
-            s.push_str(&menu_key_name(&k));
-            s
-        });
+        // Keys typed so far: "-f", "am", "C-a" (control keys spelled C-x; Tab == C-i).
+        let typed =
+            (matches!(k.code, KeyCode::Char(_) if !k.alt) || k.code == KeyCode::Tab).then(|| {
+                let mut s: String = ed.vim.pending.iter().map(menu_key_name).collect();
+                s.push_str(&menu_key_name(&k));
+                s
+            });
         if let Some(t) = &typed
             && !lookup.iter().any(|e| e.0 == t)
             && ((!ed.magit_menu_help && t == "C-x")
@@ -1256,6 +1739,9 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                         ed.magit_menu = None;
                         prompt(ed, Prompt::OptionValue(menu, prefix));
                     } else {
+                        if ed.commit_repo.is_some() && arg_menu(menu) == 'C' {
+                            ed.commit_args = commit_arguments(ed);
+                        }
                         crate::pick::magit_menu(ed, menu);
                     }
                     return true;
@@ -1340,24 +1826,68 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         }
         return false;
     }
-    // magit-stash-drop on a Visual region of stash rows.
+    // Visual-mode region operations in Magit buffers (stashes drop, stage,
+    // unstage, discard, reverse, apply).
     if let Some((lo, hi)) = ed.visual_lines()
-        && k == Key::ch('x')
+        && !k.ctrl
+        && !k.alt
         && let Some(view) = ed.magit.as_ref().filter(|v| !v.text_mode)
     {
-        let stashes: Vec<workflows::Stash> = (lo..=hi)
-            .filter_map(|line| match view.action_at(line) {
-                Some(RowAction::Stash(s)) => Some(s),
-                _ => None,
-            })
-            .collect();
-        if !stashes.is_empty() {
+        if k == Key::ch('x') {
+            let stashes: Vec<workflows::Stash> = (lo..=hi)
+                .filter_map(|line| match view.action_at(line) {
+                    Some(RowAction::Stash(s)) => Some(s),
+                    _ => None,
+                })
+                .collect();
+            if !stashes.is_empty() {
+                ed.mode = Mode::Normal;
+                ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
+                    stashes,
+                ))));
+                return true;
+            }
+        }
+        if matches!(k.char(), Some('a' | 'A' | '_')) {
+            let commits: Vec<String> = (lo..=hi)
+                .filter_map(|line| match view.action_at(line) {
+                    Some(RowAction::Commit(id)) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            if !commits.is_empty() {
+                ed.magit_visual_commits = Some(commits);
+                ed.mode = Mode::Normal;
+                match k.char() {
+                    Some('a') => {
+                        ed.pending_effect =
+                            Some(ExEffect::Magit(Action::Sequence(sequence::Op::StrictApply)));
+                    }
+                    Some('A') => open_menu(ed, 'x'),
+                    Some('_') => open_menu(ed, 'v'),
+                    _ => unreachable!(),
+                }
+                return true;
+            }
+        }
+        let region_kind = match k.char() {
+            Some('s') => Some(apply::RegionKind::Stage),
+            Some('u') => Some(apply::RegionKind::Unstage),
+            Some('x') => Some(apply::RegionKind::Discard),
+            Some('-') => Some(apply::RegionKind::Reverse),
+            Some('a') => Some(apply::RegionKind::Apply),
+            _ => None,
+        };
+        if let Some(kind) = region_kind {
             ed.mode = Mode::Normal;
-            ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
-                stashes,
-            ))));
+            ed.pending_effect = Some(ExEffect::Magit(Action::Region(kind, lo, hi)));
             return true;
         }
+    }
+    // git-commit-mode keys in a commit draft work in both Normal and Insert mode
+    // (C-c chords and M-p/M-n/M-k/M-j; gk/gj remain Normal-only inside message::key).
+    if ed.zap.is_none() && ed.explain.is_none() && message::key(ed, k) {
+        return true;
     }
     // Overlays that keep Normal mode (word-jump, explain) own their keys.
     if ed.mode != Mode::Normal || ed.zap.is_some() || ed.explain.is_some() {
@@ -1368,12 +1898,8 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         open_menu(ed, '*');
         return true;
     }
-    // git-commit-mode keys in a commit draft.
-    if message::key(ed, k) {
-        return true;
-    }
-    // smerge's C-c ^ keys on a conflict in a file buffer.
-    if smerge::key(ed, k) {
+    // smerge's C-c ^ keys on a conflict in a file buffer (never steal C-c from git-rebase-mode).
+    if ed.rebase_todo.is_none() && smerge::key(ed, k) {
         return true;
     }
     if ed.magit.is_none() {
@@ -1616,7 +2142,26 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.vim.pending = vec![k];
             return true;
         }
+        if ed.vim.pending == [Key::ctrl('c'), Key::ch('^')] {
+            ed.vim.pending.clear();
+            let how = match (k.char(), k.is(KeyCode::Enter)) {
+                (_, true) => Some(smerge::Keep::Current),
+                (Some('u'), _) => Some(smerge::Keep::Upper),
+                (Some('b'), _) => Some(smerge::Keep::Base),
+                (Some('l'), _) => Some(smerge::Keep::Lower),
+                (Some('a'), _) => Some(smerge::Keep::All),
+                _ => None,
+            };
+            if let Some(how) = how {
+                ed.pending_effect = Some(ExEffect::Magit(Action::Smerge(how)));
+            }
+            return true;
+        }
         if ed.vim.pending == [Key::ctrl('c')] {
+            if k == Key::ch('^') {
+                ed.vim.pending.push(k);
+                return true;
+            }
             ed.vim.pending.clear();
             if k == Key::ctrl('n') {
                 log_move_to_parent(ed);
@@ -1662,7 +2207,26 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.vim.pending = vec![k];
             return true;
         }
+        if ed.vim.pending == [Key::ctrl('c'), Key::ch('^')] {
+            ed.vim.pending.clear();
+            let how = match (k.char(), k.is(KeyCode::Enter)) {
+                (_, true) => Some(smerge::Keep::Current),
+                (Some('u'), _) => Some(smerge::Keep::Upper),
+                (Some('b'), _) => Some(smerge::Keep::Base),
+                (Some('l'), _) => Some(smerge::Keep::Lower),
+                (Some('a'), _) => Some(smerge::Keep::All),
+                _ => None,
+            };
+            if let Some(how) = how {
+                ed.pending_effect = Some(ExEffect::Magit(Action::Smerge(how)));
+            }
+            return true;
+        }
         if ed.vim.pending == [Key::ctrl('c')] {
+            if k == Key::ch('^') {
+                ed.vim.pending.push(k);
+                return true;
+            }
             ed.vim.pending.clear();
             let action = if k == Key::ctrl('r') {
                 Some(Action::NextReference(false))
@@ -1724,32 +2288,11 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     if !ed.vim.pending.is_empty() {
         return false;
     }
-    // magit-diff-less/more/default-context: = + ~ under evil-collection.
-    if let Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) =
-        ed.magit.as_mut().map(|v| &mut v.kind)
-        && !k.ctrl
-        && matches!(k.char(), Some('=' | '+' | '~'))
-    {
-        let current = args
-            .iter()
-            .find_map(|a| a.strip_prefix("-U").and_then(|n| n.parse::<usize>().ok()))
-            .unwrap_or(3);
-        let next = match k.char() {
-            Some('=') => Some(current.saturating_sub(1)),
-            Some('+') => Some(current + 1),
-            _ => None,
-        };
-        args.retain(|a| !a.starts_with("-U"));
-        if let Some(n) = next {
-            args.push(format!("-U{n}"));
-        }
-        ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
-        return true;
-    }
     // magit-log-toggle-commit-limit (=) and -double-commit-limit (+);
     // evil-collection leaves - to revert.
     if let Some(Kind::Log(_, args)) = ed.magit.as_mut().map(|v| &mut v.kind)
         && !k.ctrl
+        && !k.alt
         && matches!(k.char(), Some('=' | '+'))
     {
         let limit = log::limit(args);
@@ -1763,6 +2306,23 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         let next = next.filter(|n| *n > 0);
         *args = log::with_limit(args, next);
         ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
+        return true;
+    }
+    // magit-diff-less/more/default-context: = + ~ under evil-collection across
+    // all magit-mode-map buffers (reflog/stashes reserve +/= for log commit limit).
+    if let Some(view) = ed.magit.as_ref()
+        && !k.ctrl
+        && !k.alt
+        && matches!(k.char(), Some('=' | '+' | '~'))
+        && (k.char() == Some('~') || !matches!(view.kind, Kind::Reflog(_) | Kind::Stashes))
+    {
+        let count = 1;
+        let delta = match k.char() {
+            Some('=') => -1,
+            Some('+') => 1,
+            _ => 0,
+        };
+        ed.pending_effect = Some(ExEffect::Magit(Action::DiffContext(delta, count)));
         return true;
     }
     // magit-stashes-section-map: magit-delete-thing on Stashes heading is magit-stash-clear.
@@ -1805,8 +2365,17 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     let action = match k.code {
         KeyCode::Tab => Some(Action::Toggle),
         // evil-collection-magit-visit-worktree-file-on-return: in a file's
-        // diff RET visits the worktree file, S-RET the blob.
-        KeyCode::Enter if !k.shift && in_file_diff(ed) => Some(Action::VisitWorktree),
+        // diff (or status hunk) RET visits the worktree file, S-RET the blob.
+        KeyCode::Enter
+            if !k.shift
+                && (in_file_diff(ed)
+                    || ed.magit.as_ref().is_some_and(|v| {
+                        v.kind == Kind::Status
+                            && matches!(v.action_at(ed.cur.line), Some(RowAction::Hunk(..)))
+                    })) =>
+        {
+            Some(Action::VisitWorktree)
+        }
         // magit-refs-set-show-commit-count.
         KeyCode::Char('y')
             if k.ctrl
@@ -1877,20 +2446,32 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         {
             Some(Action::ReverseInIndex)
         }
-        // magit-stage / magit-unstage on a file, hunk or section, else
+        // magit-stage / magit-unstage on a file, hunk, module or section, else
         // magit-stage-files / magit-unstage-files read the files.
         KeyCode::Char('s') if !k.ctrl => Some(
-            if on_changes(ed, &[Section::Unstaged, Section::Untracked]) {
+            if on_changes(ed, &[Section::Unstaged, Section::Untracked])
+                || ed
+                    .magit
+                    .as_ref()
+                    .is_some_and(|v| matches!(v.action_at(ed.cur.line), Some(RowAction::Module(_))))
+            {
                 Action::Stage
             } else {
                 Action::Misc(misc::Op::StageFiles(false))
             },
         ),
-        KeyCode::Char('u') if !k.ctrl => Some(if on_changes(ed, &[Section::Staged]) {
-            Action::Unstage
-        } else {
-            Action::Misc(misc::Op::UnstageFiles)
-        }),
+        KeyCode::Char('u') if !k.ctrl => Some(
+            if on_changes(ed, &[Section::Staged])
+                || ed
+                    .magit
+                    .as_ref()
+                    .is_some_and(|v| matches!(v.action_at(ed.cur.line), Some(RowAction::Module(_))))
+            {
+                Action::Unstage
+            } else {
+                Action::Misc(misc::Op::UnstageFiles)
+            },
+        ),
         // evil-collection: I stages an untracked file with intent to add.
         KeyCode::Char('I')
             if !k.ctrl
@@ -1973,8 +2554,32 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             Some(Action::Sequence(if c == '-' {
                 sequence::Op::RevertNoCommit
             } else {
-                sequence::Op::Apply
+                sequence::Op::StrictApply
             }))
+        }
+        // magit-apply on status changes (a on untracked opens magit-am; on
+        // unstaged/staged reports "Change is already in the working tree").
+        KeyCode::Char('a')
+            if !k.ctrl
+                && !k.alt
+                && ed.magit.as_ref().is_some_and(|v| {
+                    v.kind == Kind::Status
+                        && matches!(
+                            v.action_at(ed.cur.line),
+                            Some(RowAction::File(..) | RowAction::Hunk(..))
+                        )
+                }) =>
+        {
+            if ed.magit.as_ref().is_some_and(|v| {
+                matches!(
+                    v.action_at(ed.cur.line),
+                    Some(RowAction::File(_, Section::Untracked))
+                )
+            }) {
+                open_menu(ed, 'w');
+                return true;
+            }
+            Some(Action::ApplyDiff(false))
         }
         // In diff, commit and stash buffers: a applies, - reverses the hunk.
         KeyCode::Char(c @ ('-' | 'a'))
@@ -2157,7 +2762,11 @@ fn on_changes(ed: &Editor, sections: &[Section]) -> bool {
             .magit
             .as_ref()
             .is_some_and(|v| match v.action_at(ed.cur.line) {
-                Some(RowAction::File(..) | RowAction::Hunk(..)) => true,
+                Some(RowAction::File(
+                    _,
+                    Section::Untracked | Section::Unstaged | Section::Staged | Section::Conflicts,
+                ))
+                | Some(RowAction::Hunk(..)) => true,
                 Some(RowAction::Section(s)) => sections.contains(&s),
                 _ => false,
             })
@@ -2396,9 +3005,8 @@ pub enum Prompt {
     InitConfirm(PathBuf, String),
     /// A chain of prompts: repo, question, arguments, prompts, answers so far.
     Ask(Repo, Question, Vec<String>, Vec<String>, Vec<String>),
-    /// A todo line to add below point: its verb (exec, label, reset, merge,
-    /// pick) and prompt.
-    RebaseLine(&'static str, &'static str),
+    /// A todo line to add or edit in-place: verb, prompt, in_place.
+    RebaseLine(&'static str, &'static str, bool),
     /// A trailer by someone: its key.
     Trailer(&'static str),
     /// A transient-option value for (menu, argument prefix); returns to the menu.
@@ -2406,6 +3014,8 @@ pub enum Prompt {
     /// git-commit-check-style-conventions: the remaining "Commit anyway?"
     /// questions.
     CommitStyle(Vec<String>),
+    /// git-commit-search-message-backward (true) / -forward (false).
+    CommitSearch(bool),
     /// git-rebase-cancel-confirm: abandon an edited todo list?
     TodoCancel,
     /// transient-set-level: prefix level (None) or a specific suffix key (Some).
@@ -2442,9 +3052,20 @@ pub enum Question {
     Misc(misc::Op),
     Wip(wip::Op),
     Ediff(ediff::Op),
+    /// Prompt for a tracked file to pass to `magit-ediff-stage`.
+    EdiffStageFile,
+    /// Prompt `[o]urs/[t]heirs/[m]erge` for `magit-checkout-stage`.
+    CheckoutStage(PathBuf),
+    CheckoutStageFile,
     /// magit-reverse in a diff buffer: confirm, with the line at point.
     /// Reverse the hunk at this line: in the worktree, or (true) the index.
     ReverseDiff(usize, bool),
+    /// Reverse a Visual region `lo..=hi` in a diff/patch/stash buffer (in worktree or index).
+    ReverseRegion(usize, usize, bool),
+    /// Discard a hunk/file (None) or Visual region (Some(hi)) in a diff unstaged/staged buffer.
+    DiscardDiff(usize, Option<usize>),
+    /// Keep side of a UU conflict hunk when discarding a conflict hunk (`[o]urs/[b]ase/[t]heirs`).
+    SmergeSide(PathBuf, usize),
     Net(network::Op),
     Diff(diff::Op),
     FindFile,
@@ -2461,6 +3082,8 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
     match question {
         Question::Branch(B::Create | B::CreateCheckout | B::Spinoff | B::Spinout) => i == 0,
         Question::Branch(B::Rename | B::StartFirst(_)) => i == 1,
+        Question::Sequence(sequence::Op::NewBranch(..)) => i == 0,
+        Question::Sequence(sequence::Op::NewBranchStartFirst(..)) => i == 1,
         Question::Stash(stash::Op::Branch | stash::Op::BranchHere) => i == 1,
         Question::Configure(configure::Op::Orphan) => i == 0,
         _ => prompts.get(i).is_some_and(|p| p.contains("branch named")),
@@ -2469,6 +3092,7 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
 /// The magit-confirm action a yes-or-no question stands for.
 fn confirm_action(p: &Prompt) -> Option<&'static str> {
     Some(match p {
+        Prompt::TodoCancel => "abort-rebase",
         Prompt::Ask(_, q, _, prompts, answers) => {
             let text = prompts.get(answers.len())?;
             if !(text.contains("(y or n)") || text.contains("(yes or no)")) {
@@ -2489,7 +3113,8 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                     apply::Kind::UnstageAll => "unstage-all-changes",
                     apply::Kind::StageModified => "stage-all-changes",
                 },
-                Question::ReverseDiff(..) => "reverse",
+                Question::ReverseDiff(..) | Question::ReverseRegion(..) => "reverse",
+                Question::DiscardDiff(..) => "discard",
                 Question::Branch(
                     branch::Op::DeleteUnmerged(_) | branch::Op::DeleteCurrentUnmerged(..),
                 ) => "delete-unmerged-branch",
@@ -2498,7 +3123,26 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::Merge(merge::Op::Dirty(..)) => "merge-dirty",
                 Question::Rebase(rebase::Op::Abort) => "abort-rebase",
                 Question::Rebase(rebase::Op::Published(..)) => "rebase-published",
-                Question::Commit(commit::Op::Published(..)) => "amend-published",
+                Question::Commit(commit::Op::Published(inner, ..)) => {
+                    if matches!(
+                        **inner,
+                        commit::Op::InstantFixup | commit::Op::InstantSquash
+                    ) {
+                        "amend-published"
+                    } else {
+                        "rebase-published"
+                    }
+                }
+                Question::Commit(
+                    commit::Op::ExtendPublished
+                    | commit::Op::AmendPublished
+                    | commit::Op::RewordPublished,
+                ) => "amend-published",
+                Question::Commit(
+                    commit::Op::AbsorbModulesPublished(_)
+                    | commit::Op::AbsorbPublished(_)
+                    | commit::Op::AutofixupPublished(_),
+                ) => "rebase-published",
                 Question::Sequence(sequence::Op::Abort) => {
                     if text.contains("revert") {
                         "abort-revert"
@@ -2524,6 +3168,32 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Default commit revision for `-C` (`--reuse-message=`) and `-c` (`--reedit-message=`):
+/// commit at point, current patch/diff commit, else `ORIG_HEAD` if present.
+fn commit_default_rev(ed: &Editor) -> Option<String> {
+    if let Some(v) = ed.magit.as_ref() {
+        if let Some(RowAction::Commit(id)) = v.action_at(ed.cur.line) {
+            return Some(id);
+        }
+        if let Kind::Patch(id) | Kind::Diff(diff::Target::Commit(id), _) = &v.kind {
+            return Some(id.clone());
+        }
+        if v.repo
+            .read(&["rev-parse", "--verify", "-q", "ORIG_HEAD"])
+            .is_ok()
+        {
+            return Some("ORIG_HEAD".into());
+        }
+    } else if let Some(repo) = ed.commit_repo.as_ref()
+        && repo
+            .read(&["rev-parse", "--verify", "-q", "ORIG_HEAD"])
+            .is_ok()
+    {
+        return Some("ORIG_HEAD".into());
+    }
+    None
+}
+
 pub fn prompt(ed: &mut Editor, question: Prompt) {
     // magit-no-confirm: answer yes without asking.
     if let Some(action) = confirm_action(&question)
@@ -2532,14 +3202,29 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         ed.magit_prompt = Some(question);
         return answer(ed, "yes");
     }
-    // magit-slow-confirm: these need a typed "yes".
-    let slow = confirm_action(&question).is_some_and(options::slow_confirm);
+    // magit-slow-confirm: these need a typed "yes" (AbsorbMain always requires "yes").
+    let slow = confirm_action(&question).is_some_and(options::slow_confirm)
+        || matches!(
+            question,
+            Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+        );
     let text = match &question {
         Prompt::Workflow(_, operation, _) => operation.prompt().unwrap_or("").to_owned(),
         Prompt::Ask(_, _, _, prompts, answers) => prompts[answers.len()].clone(),
         Prompt::InitDir(_) => "Create repository in: ".into(),
-        Prompt::RebaseLine(_, prompt) => (*prompt).into(),
-        Prompt::Trailer(key) => format!("{key}: "),
+        Prompt::RebaseLine(_, prompt, _) => (*prompt).into(),
+        Prompt::Trailer(key) => {
+            let me = ed
+                .commit_repo
+                .as_ref()
+                .map(message::ident)
+                .unwrap_or_default();
+            if me.is_empty() {
+                format!("{key}: ")
+            } else {
+                format!("{key} (default {me}): ")
+            }
+        }
         // The reader's choices: magit-push-options, the default signing key.
         Prompt::MenuLevel(menu, None) => format!(
             "Set level (1-7 for menu [now {}], or suffix key): ",
@@ -2565,8 +3250,21 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
                 None => "--gpg-sign=".into(),
             }
         }
+        Prompt::OptionValue(_, prefix @ ("--reuse-message=" | "--reedit-message=")) => {
+            match commit_default_rev(ed) {
+                Some(rev) => format!("{prefix} (default {rev}) "),
+                None => (*prefix).into(),
+            }
+        }
+        Prompt::OptionValue(_, "--strategy-option=") => {
+            "--strategy-option= (ours, theirs, patience) ".into()
+        }
         Prompt::OptionValue(_, prefix) => (*prefix).into(),
         Prompt::CommitStyle(qs) => qs.first().cloned().unwrap_or_default(),
+        Prompt::CommitSearch(_) => match ed.commit_search_last.as_deref() {
+            Some(last) if !last.is_empty() => format!("Comment substring (default {last}): "),
+            _ => "Comment substring: ".into(),
+        },
         Prompt::TodoCancel => "Abort this rebase? (y or n) ".into(),
         Prompt::SaveBuffer(p, ..) => format!("Save file {}? (y or n) ", p.display()),
         Prompt::InitConfirm(_, question) => question.clone(),
@@ -2583,12 +3281,14 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
     }
 }
 pub fn answer(ed: &mut Editor, text: &str) {
-    // magit-slow-confirm: only a typed "yes" confirms.
-    let slow = ed
-        .magit_prompt
-        .as_ref()
-        .and_then(confirm_action)
-        .is_some_and(options::slow_confirm);
+    // magit-slow-confirm: only a typed "yes" confirms (AbsorbMain always requires "yes").
+    let slow = ed.magit_prompt.as_ref().is_some_and(|p| {
+        confirm_action(p).is_some_and(options::slow_confirm)
+            || matches!(
+                p,
+                Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+            )
+    });
     let text = if slow && text.trim() != "yes" {
         "no"
     } else {
@@ -2642,8 +3342,11 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 prompt(ed, Prompt::CommitStyle(qs));
             }
         }
-        Some(Prompt::RebaseLine(verb, _)) => rebase::insert_line(ed, verb, text),
-        Some(Prompt::Trailer(key)) => message::insert_trailer(ed, key, text),
+        Some(Prompt::CommitSearch(older)) => message::search_message(ed, older, text),
+        Some(Prompt::RebaseLine(verb, _, in_place)) => {
+            rebase::insert_line(ed, verb, text, in_place)
+        }
+        Some(Prompt::Trailer(key)) => message::insert_trailer_ident(ed, key, text),
         Some(Prompt::MenuLevel(menu, None)) => {
             let trimmed = text.trim();
             if let Ok(n @ 1..=7) = trimmed.parse::<u8>() {
@@ -2681,17 +3384,59 @@ pub fn answer(ed: &mut Editor, text: &str) {
             _ => ed.set_err("Suffix level must be between 0 and 7"),
         },
         Some(Prompt::OptionValue(menu, prefix)) => {
-            // magit-openpgp-default-signing-key answers an empty key prompt.
-            let default_key = (prefix == "--gpg-sign=")
-                .then(|| options::string("magit-openpgp-default-signing-key", None))
-                .flatten();
-            let text = match (text.is_empty(), &default_key) {
+            // magit-openpgp-default-signing-key and commit-at-point/ORIG_HEAD defaults.
+            let default_val = match prefix {
+                "--gpg-sign=" => options::string("magit-openpgp-default-signing-key", None),
+                "--reuse-message=" | "--reedit-message=" => commit_default_rev(ed),
+                _ => None,
+            };
+            let text = match (text.is_empty(), &default_val) {
                 (true, Some(k)) => k.as_str(),
                 _ => text,
             };
-            if !text.is_empty() {
+            let trimmed = text.trim();
+            // transient-read-number-N0 for -U, --context=, --strict=; N+ for --mainline= and -p.
+            if matches!(prefix, "-U" | "--context=" | "--strict=")
+                && !trimmed.is_empty()
+                && trimmed.parse::<usize>().is_err()
+            {
+                ed.set_err("Value must be a non-negative integer");
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+                return;
+            }
+            if matches!(prefix, "--mainline=" | "-p")
+                && !trimmed.is_empty()
+                && !trimmed.parse::<usize>().is_ok_and(|n| n >= 1)
+            {
+                ed.set_err("Value must be a positive integer");
+                ed.magit_menu = Some(menu);
+                crate::pick::magit_menu(ed, menu);
+                return;
+            }
+            if matches!(prefix, "-M" | "-C") {
+                let valid = trimmed.is_empty() || {
+                    let digits = trimmed.strip_suffix('%').unwrap_or(trimmed);
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                };
+                if !valid {
+                    ed.set_err("Please enter a percentage ending in %, or a fraction");
+                    ed.magit_menu = Some(menu);
+                    crate::pick::magit_menu(ed, menu);
+                    return;
+                }
+                ed.magit_values
+                    .insert((arg_menu(menu), prefix), trimmed.to_owned());
+            } else if matches!(prefix, "--gpg-sign=" | "-p") {
+                // :allow-empty t: empty input enables `--gpg-sign=` or bare `-p`.
+                ed.magit_values
+                    .insert((arg_menu(menu), prefix), trimmed.to_owned());
+            } else if !text.is_empty() {
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), text.to_owned());
+            }
+            if ed.commit_repo.is_some() && arg_menu(menu) == 'C' {
+                ed.commit_args = commit_arguments(ed);
             }
             // Return to the open transient, not a fresh one seeded from the buffer.
             ed.magit_menu = Some(menu);
@@ -2741,6 +3486,7 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
     // session (C-x s), else the saved one (C-x C-s), else the prefix's
     // :value; what an earlier invocation changed without setting is gone.
     let am = arg_menu(menu);
+    ed.magit_menus_init.insert(am);
     let start = ed
         .magit_set
         .get(&am)
@@ -2752,9 +3498,12 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
         sync_commit_options(ed);
     }
     // magit-prefix-use-buffer-arguments: a log, diff or refs buffer's own
-    // arguments seed its menu (unless configured to "never").
-    if options::string("magit-prefix-use-buffer-arguments", Some("selected")).as_deref()
-        != Some("never")
+    // arguments seed its menu (unless configured to "never"; `D` / `R` refresh
+    // prefixes always inherit the current buffer's arguments and file filters).
+    if menu == 'D'
+        || menu == 'R'
+        || options::string("magit-prefix-use-buffer-arguments", Some("selected")).as_deref()
+            != Some("never")
     {
         match ed.magit.as_ref().map(|v| &v.kind) {
             Some(Kind::FileLog(_, follow)) if menu == 'l' => {
@@ -2772,11 +3521,12 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
                 let args = args.clone();
                 set_menu_arguments(ed, 'y', &args);
             }
-            // A buffer's file limit stays with that buffer.
+            // A buffer's file limit stays with that buffer (`D` keeps it, `d` strips it).
             Some(Kind::Diff(_, args) | Kind::StashPatch(_, args)) if menu == 'd' || menu == 'D' => {
+                let keep_files = menu == 'D';
                 let args: Vec<String> = args
                     .iter()
-                    .filter(|a| !a.starts_with("-- ") && *a != "--cached")
+                    .filter(|a| (keep_files || !a.starts_with("-- ")) && *a != "--cached")
                     .cloned()
                     .collect();
                 set_menu_arguments(ed, 'd', &args);
@@ -2785,13 +3535,31 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
                 if let Some(v) = ed.magit.as_ref()
                     && !v.patch_args.is_empty()
                 {
+                    let keep_files = menu == 'D';
                     let args: Vec<String> = v
                         .patch_args
                         .iter()
-                        .filter(|a| !a.starts_with("-- ") && *a != "--cached")
+                        .filter(|a| (keep_files || !a.starts_with("-- ")) && *a != "--cached")
                         .cloned()
                         .collect();
                     set_menu_arguments(ed, 'd', &args);
+                }
+            }
+            Some(Kind::Status) if menu == 'D' => {
+                if let Some(v) = ed.magit.as_ref() {
+                    let args: Vec<String> = v
+                        .status_diff_args
+                        .iter()
+                        .filter(|a| *a != "--cached")
+                        .cloned()
+                        .collect();
+                    set_menu_arguments(ed, 'd', &args);
+                }
+            }
+            Some(Kind::Status) if menu == 'R' => {
+                if let Some(v) = ed.magit.as_ref() {
+                    let args = v.status_log_args.clone();
+                    set_menu_arguments(ed, 'l', &args);
                 }
             }
             _ => {}
@@ -2892,8 +3660,20 @@ fn file_body(
             continue;
         }
         let folded = hunk.is_some_and(|i| closed_hunks.contains(&(path.to_path_buf(), staged, i)));
+        let is_removed = if bytes.starts_with(b"@@") || bytes.starts_with(b"\\") {
+            true
+        } else {
+            // Combined diffs (diff --cc) have 2 prefix columns; only a '-' in all/any col without '+' removes from result.
+            let combined =
+                d.bytes.starts_with(b"diff --cc ") || d.bytes.starts_with(b"diff --combined ");
+            if combined {
+                bytes.get(..2).is_some_and(|p| p.contains(&b'-'))
+            } else {
+                bytes.starts_with(b"-")
+            }
+        };
         if folded && !is_header {
-            if !bytes.starts_with(b"-") && !bytes.starts_with(b"@@") {
+            if !is_removed {
                 source_line += 1;
             }
             continue;
@@ -2901,6 +3681,11 @@ fn file_body(
         let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(20_000)])
             .trim_end_matches('\n')
             .to_string();
+        if options::flag("magit-diff-hide-trailing-cr-characters", cfg!(windows))
+            && text.ends_with('\r')
+        {
+            text.pop();
+        }
         if folded && is_header {
             text.push_str(indicator);
         }
@@ -2909,7 +3694,7 @@ fn file_body(
             text: label(std::path::Path::new(&text)),
             action: hunk.map(|i| RowAction::Hunk(path.to_path_buf(), staged, i, source_line)),
         });
-        if hunk.is_some() && !bytes.starts_with(b"-") && !bytes.starts_with(b"@@") {
+        if hunk.is_some() && !is_removed {
             source_line += 1;
         }
     }
@@ -3121,7 +3906,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
             ("i", "Transient commands", "Ignore", Menu('g')),
             ("I", "Transient commands", "Init", Init),
             ("j", "Transient commands", "Jump to section", Menu('h')),
-            ("J", "Transient commands", "Display buffer", Status),
+            ("J", "Transient commands", "Display buffer", StatusQuick),
             ("l", "Transient commands", "Log", Menu('l')),
             ("L", "Transient commands", "Log (change)", Menu('R')),
             ("m", "Transient commands", "Merge", Menu('M')),
@@ -3444,12 +4229,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Diff merges",
                     CycleOption("--diff-merges="),
                 ),
-                (
-                    "-M",
-                    "Tune arguments",
-                    "Detect renames",
-                    ToggleOption(MenuOption::DiffRenames),
-                ),
+                ("-M", "Tune arguments", "Detect renames", ReadOption("-M")),
                 (
                     "-x",
                     "Tune arguments",
@@ -3475,12 +4255,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ToggleOption(MenuOption::Switch('d', "--irreversible-delete")),
                 ),
                 ("-U", "Context arguments", "Context lines", ReadOption("-U")),
-                (
-                    "-C",
-                    "Tune arguments",
-                    "Detect copies",
-                    ToggleOption(MenuOption::Switch('d', "-C")),
-                ),
+                ("-C", "Tune arguments", "Detect copies", ReadOption("-C")),
                 (
                     "-H",
                     "Tune arguments",
@@ -3494,7 +4269,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ToggleOption(MenuOption::Switch('d', "-R")),
                 ),
                 (
-                    "=m",
+                    "-m",
                     "Tune arguments",
                     "Color moved lines",
                     CycleOption("--color-moved="),
@@ -4045,8 +4820,13 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
             use ediff::Op as E;
             vec![
                 ("E", "Ediff", "Dwim", EdiffDwim),
-                ("m", "Resolve", "Resolve rest", Ediff(E::Resolve)),
-                ("M", "Resolve", "Resolve all conflicts", Ediff(E::Resolve)),
+                ("m", "Resolve", "Resolve rest", Ediff(E::ResolveRest)),
+                (
+                    "M",
+                    "Resolve",
+                    "Resolve all conflicts",
+                    Ediff(E::ResolveAll),
+                ),
                 ("t", "Resolve", "Resolve using mergetool", Menu('V')),
                 ("u", "Show", "Show unstaged", Ediff(E::ShowUnstaged)),
                 ("i", "Show", "Show staged", Ediff(E::ShowStaged)),
@@ -4108,7 +4888,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 "m",
                 "Actions",
                 "Invoke mergetool",
-                Ediff(ediff::Op::Resolve),
+                Ediff(ediff::Op::ResolveRest),
             ),
         ],
         // magit-run: git subcommands and shell commands in the terminal, and
@@ -4421,7 +5201,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ReadOption("--gpg-sign="),
                 ),
                 (
-                    "-s",
+                    "+s",
                     "Arguments",
                     "Add Signed-off-by lines",
                     sw("--signoff"),
@@ -5620,6 +6400,7 @@ pub fn choices(menu: char, prefix: &str) -> &'static [&'static str] {
         "-Xdiff-algorithm=" => &["default", "minimal", "patience", "histogram"],
         "--color-moved=" => &["default", "plain", "blocks", "zebra", "dimmed-zebra"],
         "--color-moved-ws=" => &[
+            "no",
             "ignore-space-at-eol",
             "ignore-space-change",
             "ignore-all-space",
@@ -5870,7 +6651,7 @@ fn save_level(menu: char, suffix: Option<&str>, level: u8) -> Result<(), String>
     std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| format!("{}: {e}", file.display()))
 }
 /// A prefix's :value, the arguments a fresh invocation starts with.
-fn default_arguments(menu: char) -> Vec<String> {
+pub fn default_arguments(menu: char) -> Vec<String> {
     let args: &[&str] = match menu {
         // magit-log-arguments' default.
         'l' => &["-n256", "--graph", "--decorate"],
@@ -5956,6 +6737,23 @@ fn cycle_choice(ed: &mut Editor, menu: char, prefix: &'static str) {
             .insert(MenuOption::Choice(menu, prefix, next));
     }
 }
+/// Arguments for `menu`: if the menu has been opened/edited in this buffer,
+/// return its active `menu_arguments`; otherwise seed from `saved_or_default_arguments`
+/// so direct `:Magit` suffixes and direct keys (`a`, `-`) honor transient `:value` defaults.
+pub fn effective_menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
+    let am = arg_menu(menu);
+    if ed.magit_menus_init.contains(&am) {
+        menu_arguments(ed, am)
+    } else {
+        let cur = menu_arguments(ed, am);
+        if cur.is_empty() {
+            saved_or_default_arguments(ed, am)
+        } else {
+            cur
+        }
+    }
+}
+
 pub fn menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
     let mut args: Vec<_> = ed
         .magit_options

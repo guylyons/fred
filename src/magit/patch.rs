@@ -13,6 +13,8 @@ pub enum Op {
     Save,
     SaveDiff(Target, Vec<String>),
     RequestPull,
+    /// Explicit `:Magit magit-am-apply-patches` (never silently remaps to AmContinue).
+    StrictAmPatches,
     AmPatches,
     AmMaildir,
     /// The am menu's "a": plain patch, or abort while applying.
@@ -61,6 +63,8 @@ impl Repo {
     pub fn patch_resolve(&self, op: Op) -> Result<Op, String> {
         let applying = self.am_in_progress();
         Ok(match op {
+            Op::StrictAmPatches if applying => return Err("Already applying patches".into()),
+            Op::StrictAmPatches => Op::AmPatches,
             Op::AmPatches if applying => Op::AmContinue,
             Op::AmApply if applying => Op::AmAbort,
             Op::AmApply => Op::Apply,
@@ -82,7 +86,7 @@ impl Repo {
         let here = self.current_branch().ok();
         let d = match op {
             Op::Create => commit.clone().or(here.clone()),
-            Op::Apply | Op::AmPatches => file,
+            Op::Apply | Op::AmPatches | Op::StrictAmPatches => file,
             _ => None,
         }
         .unwrap_or_default();
@@ -95,7 +99,9 @@ impl Repo {
         };
         match op {
             Op::Create => (vec![ask("Create patches for range or commit", &d)], vec![d]),
-            Op::Apply | Op::AmPatches => (vec![ask("Apply patch", &d)], vec![d]),
+            Op::Apply | Op::AmPatches | Op::StrictAmPatches => {
+                (vec![ask("Apply patch", &d)], vec![d])
+            }
             Op::AmMaildir => (vec!["Apply mbox or Maildir: ".into()], vec![String::new()]),
             Op::SaveDiff(..) => (vec!["Write patch file: ".into()], vec![String::new()]),
             Op::RequestPull => {
@@ -226,9 +232,7 @@ impl Repo {
                 let file = self.answer_path(at(0))?;
                 let mut argv = vec!["am".to_owned()];
                 argv.extend(args.iter().cloned());
-                if op == Op::AmPatches {
-                    argv.push("--".into());
-                }
+                argv.push("--".into());
                 argv.push(file.to_string_lossy().into_owned());
                 Ok(Next::GitEditor(argv))
             }
@@ -243,7 +247,7 @@ impl Repo {
             }
             Op::AmSkip => Ok(Next::GitEditor(vec!["am".into(), "--skip".into()])),
             Op::AmAbort => Ok(Next::Git(vec!["am".into(), "--abort".into()])),
-            Op::AmApply => unreachable!("resolved by patch_resolve"),
+            Op::AmApply | Op::StrictAmPatches => unreachable!("resolved by patch_resolve"),
         }
     }
 }

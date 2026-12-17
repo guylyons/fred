@@ -218,7 +218,11 @@ pub struct Editor {
     pub magit_options: std::collections::HashSet<crate::magit::MenuOption>,
     /// Free-form transient-option values by (menu, argument prefix).
     pub magit_values: std::collections::BTreeMap<(char, &'static str), String>,
-    /// Menus whose default arguments have been applied in this buffer.
+    /// Menus whose arguments have been initialized via `open_menu` in this buffer.
+    pub magit_menus_init: std::collections::HashSet<char>,
+    /// Commit OIDs captured from a Visual selection in a Magit Log buffer (newest-first)
+    /// when opening `magit-cherry-pick` (`A`), `magit-revert` (`_`), or direct `a`.
+    pub magit_visual_commits: Option<Vec<String>>,
     /// Menu levels set with C-x l (transient-set-level).
     pub magit_levels: std::collections::HashMap<char, u8>,
     /// Per-suffix levels set with C-x l <suffix> (transient-set-level).
@@ -242,6 +246,8 @@ pub struct Editor {
     pub commit_args: Vec<String>,
     /// git-commit-prev-message position and the draft text it replaced.
     pub commit_history: Option<(usize, String)>,
+    /// git-commit-search-message-backward/forward last search substring.
+    pub commit_search_last: Option<String>,
     pub magit_menu: Option<char>,
     /// True only when `open_menu` just opened a fresh transient menu (so
     /// `Session` may seed buffer arguments without clobbering `ReadOption` / `C-x l`).
@@ -251,6 +257,11 @@ pub struct Editor {
     pub revision_stack: Vec<(String, std::path::PathBuf)>,
     pub commit_mode: crate::magit::CommitMode,
     pub commit_repo: Option<crate::magit::repo::Repo>,
+    /// True only when attached by `global-git-commit-mode` to an external Git-owned
+    /// message file (so `C-c C-k` exits with status 1 instead of closing an ordinary file).
+    pub commit_external: bool,
+    /// Cached `core.commentChar` for `git-commit-mode` rendering (default `'#'`).
+    pub commit_comment_char: char,
     /// File operation requested by an ex command, performed by the app.
     pub pending_effect: Option<ExEffect>,
     pub win_height: usize,
@@ -331,6 +342,8 @@ impl Editor {
             magit_input_generation: 0,
             magit_options: std::collections::HashSet::new(),
             magit_values: std::collections::BTreeMap::new(),
+            magit_menus_init: std::collections::HashSet::new(),
+            magit_visual_commits: None,
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
             magit_suffix_levels: std::collections::HashMap::new(),
@@ -343,12 +356,15 @@ impl Editor {
             rebase_text: false,
             commit_args: vec![],
             commit_history: None,
+            commit_search_last: None,
             magit_menu: None,
             magit_menu_fresh: false,
             magit_prompt: None,
             revision_stack: vec![],
             commit_mode: crate::magit::CommitMode::New,
             commit_repo: None,
+            commit_external: false,
+            commit_comment_char: '#',
             pending_effect: None,
             win_height: 12,
             viewport: None,
@@ -1287,7 +1303,15 @@ impl Editor {
         let Mode::Command(cl) = &mut self.mode else {
             return;
         };
-        if cl.kind != ':' {
+        let init_base = if cl.kind == '=' {
+            match &self.magit_prompt {
+                Some(crate::magit::Prompt::InitDir(base)) => Some(base.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if cl.kind != ':' && init_base.is_none() {
             return;
         }
         let (items, i, base) = match cl.comp.take() {
@@ -1300,8 +1324,40 @@ impl Editor {
                 (items, next, base)
             }
             None => {
-                let cwd = std::env::current_dir().unwrap_or_default();
-                let items = complete::cmdline_candidates(&cl.text, &cwd);
+                let items = if let Some(dir_base) = init_base {
+                    let typed = cl.text.as_str();
+                    let (dir_prefix, leaf_prefix) = if typed == "~" {
+                        ("~/", "")
+                    } else {
+                        match typed.rfind('/') {
+                            Some(pos) => (&typed[..=pos], &typed[pos + 1..]),
+                            None => ("", typed),
+                        }
+                    };
+                    let search_dir = match dir_prefix.strip_prefix("~/") {
+                        Some(rest) => std::env::var_os("HOME")
+                            .map(PathBuf::from)
+                            .unwrap_or_default()
+                            .join(rest),
+                        None if dir_prefix.is_empty() => dir_base,
+                        None => dir_base.join(dir_prefix),
+                    };
+                    let mut dirs: Vec<String> = std::fs::read_dir(&search_dir)
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|e| e.path().is_dir())
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .filter(|name| name.starts_with(leaf_prefix))
+                        .map(|name| format!("{dir_prefix}{name}/"))
+                        .collect();
+                    dirs.sort();
+                    dirs
+                } else {
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    complete::cmdline_candidates(&cl.text, &cwd)
+                };
                 if items.is_empty() {
                     return;
                 }

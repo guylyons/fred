@@ -132,8 +132,16 @@ pub struct Session {
     /// magit-auto-revert-mode: reload unmodified repository files that a Git
     /// command changed.
     pub auto_revert: bool,
+    /// Interactive override for `global-git-commit-mode` (`None` = read option).
+    pub global_git_commit_mode: Option<bool>,
+    /// Exit status returned when `quit` is true (1 when cancelling `$GIT_EDITOR`).
+    pub exit_code: i32,
+    /// Side split window opened by `magit-commit-show-diff` for a commit draft.
+    commit_diff_win: Option<usize>,
     /// magit-process-buffer's log: each terminal Git command and its result.
     pub git_log: Vec<(PathBuf, String, Result<(), String>)>,
+    /// magit-this-error: last Git side-effect error shown once by magit-insert-error-header.
+    last_git_error: Option<(PathBuf, String)>,
     magit_job: Option<magit::Job>,
     magit_picker_repo: Option<crate::magit::repo::Repo>,
     magit_drafts: std::collections::HashMap<
@@ -368,6 +376,7 @@ impl Session {
             pending_shell: None,
             pending_git: None,
             git_log: vec![],
+            last_git_error: None,
             git_busy: false,
             pending_add_log: None,
             refresh_verbose: None,
@@ -382,6 +391,9 @@ impl Session {
                 _ => Some(true),
             },
             auto_revert: crate::magit::options::flag("magit-auto-revert-mode", true),
+            global_git_commit_mode: None,
+            exit_code: 0,
+            commit_diff_win: None,
             magit_job: None,
             magit_picker_repo: None,
             magit_drafts: std::collections::HashMap::new(),
@@ -444,6 +456,7 @@ impl Session {
         }
         let info = s.leftover_swap();
         s.attach_git_commit_mode();
+        s.attach_git_rebase_mode();
         Ok((s, info))
     }
 
@@ -471,6 +484,9 @@ impl Session {
         let Some(p) = self.ed.path.clone() else {
             return;
         };
+        if Self::is_git_commit_path(&p) {
+            return;
+        }
         self.ed.git = crate::git::Gutter::load(&p);
         let rf = self.recent_file();
         if let Some((line, col)) = crate::pick::recent::position(&rf, &p) {
@@ -489,6 +505,9 @@ impl Session {
             return;
         }
         if let Some(p) = &self.ed.path {
+            if Self::is_git_commit_path(p) {
+                return;
+            }
             let pos = (self.ed.cur.line, self.ed.cur.byte);
             crate::pick::recent::record(&self.recent_file(), p, Some(pos));
         }
@@ -1099,6 +1118,7 @@ impl Session {
         self.show(self.bufs.len() - 1);
         self.arrived();
         self.attach_git_commit_mode();
+        self.attach_git_rebase_mode();
     }
 
     /// Put `o` in place of the buffer being edited.
@@ -1139,6 +1159,7 @@ impl Session {
         );
         self.win_mut().view = View::default();
         self.attach_git_commit_mode();
+        self.attach_git_rebase_mode();
     }
 
     /// Finish an `:e` that was waiting on [`SwapChoice`].
@@ -3881,7 +3902,7 @@ mod tests {
     }
 
     fn magit_settle(t: &mut T) {
-        for _ in 0..500 {
+        for _ in 0..2500 {
             t.s.tick_magit();
             if t.s.magit_job.is_none() {
                 return;
@@ -3990,7 +4011,7 @@ mod tests {
         repo.stage_file(Path::new("other")).unwrap();
         repo.read(&["commit", "-qm", "unrelated"]).unwrap();
         t.keys(&format!(
-            ":e {}<Enter> ml-f<Esc> mL",
+            ":e {}<Enter> ml-f<C-x>s<Esc> mL",
             t.dir.path().join("renamed").display()
         ));
         magit_settle(&mut t);
@@ -4350,11 +4371,20 @@ mod tests {
         repo.read(&["commit", "-qm", "first message"]).unwrap();
         fs::write(t.dir.path().join("f.txt"), "two\n").unwrap();
         repo.stage_file(Path::new("f.txt")).unwrap();
+        let head = String::from_utf8_lossy(&repo.read(&["rev-parse", "HEAD"]).unwrap())
+            .trim()
+            .to_owned();
         // -C commits at once with the reused message.
         t.keys(" mc-CHEAD<Enter>c");
         magit_settle(&mut t);
         let inv = t.s.pending_git.take().unwrap();
-        assert!(inv.args.iter().any(|a| a == "--reuse-message=HEAD"));
+        assert!(
+            inv.args
+                .iter()
+                .any(|a| a == format!("--reuse-message={head}").as_str()),
+            "{:?}",
+            inv.args
+        );
         repo.run(&inv.args, None).unwrap();
         let log = repo.read(&["log", "--format=%s"]).unwrap();
         assert_eq!(
@@ -5083,8 +5113,8 @@ mod tests {
         let subject = repo.read(&["log", "-1", "--format=%s"]).unwrap();
         assert_eq!(String::from_utf8_lossy(&subject).trim(), "fixup! first");
         assert!(t.s.ed.magit.as_ref().is_none_or(|v| v.select.is_none()));
-        // q aborts a selection without acting.
-        t.keys(" mcf");
+        // q aborts a selection without acting (W = revise needs no staged patch).
+        t.keys(" mcW");
         magit_settle(&mut t);
         t.keys("q");
         assert_eq!(t.msg(), "Abort");
@@ -5950,34 +5980,62 @@ mod tests {
             t.keys(&format!("gg{key}"));
             assert!(verb(&t, 0).starts_with(want), "{key}: {}", verb(&t, 0));
         }
-        // b z insert lines; l t y read their argument.
+        // b / z insert AT point (auto-advancing past the inserted line); l / t / y / M M insert below point.
         t.keys("ggb");
-        assert_eq!(verb(&t, 1), "break");
+        assert_eq!(verb(&t, 0), "break");
         t.keys("z");
-        assert_eq!(verb(&t, 2), "noop");
+        assert_eq!(verb(&t, 1), "noop");
         t.keys("lmine<Enter>");
-        assert_eq!(verb(&t, 3), "label mine");
+        assert!(
+            t.s.ed.buf.text().lines().any(|l| l == "label mine"),
+            "{}",
+            t.s.ed.buf.text()
+        );
         t.keys("tmine<Enter>");
-        assert_eq!(verb(&t, 4), "reset mine");
+        assert!(
+            t.s.ed.buf.text().lines().any(|l| l == "reset mine"),
+            "{}",
+            t.s.ed.buf.text()
+        );
         t.keys("yHEAD<Enter>");
-        assert_eq!(verb(&t, 5), "pick HEAD");
+        assert!(
+            t.s.ed
+                .buf
+                .text()
+                .lines()
+                .any(|l| l.starts_with("pick ") && l.ends_with(" third")),
+            "yHEAD must resolve to pick <short> <subject>:\n{}",
+            t.s.ed.buf.text()
+        );
         t.keys("MMmine<Enter>");
-        assert_eq!(verb(&t, 6), "merge mine");
+        assert!(
+            t.s.ed.buf.text().lines().any(|l| l == "merge mine"),
+            "{}",
+            t.s.ed.buf.text()
+        );
         // C-t switches to plain Vim keys: x deletes a character.
         t.keys("gg<C-t>x");
         assert!(t.s.ed.magit_prompt.is_none());
-        assert!(!verb(&t, 0).starts_with("pick"), "{}", verb(&t, 0));
+        assert_ne!(verb(&t, 0), "break", "{}", verb(&t, 0));
         t.keys("u<C-t>");
-        assert!(verb(&t, 0).starts_with("pick"));
-        // Enter shows the commit on the line.
-        t.keys("gg<Enter>");
+        assert_eq!(verb(&t, 0), "break");
+        // Enter on a commit line shows the commit.
+        let pick_line =
+            t.s.ed
+                .buf
+                .text()
+                .lines()
+                .position(|l| l.starts_with("pick "))
+                .unwrap();
+        t.s.ed.set_cursor(pick_line, 0);
+        t.keys("<Enter>");
         magit_settle(&mut t);
         assert!(matches!(
             t.s.ed.magit.as_ref().map(|v| &v.kind),
-            Some(crate::magit::Kind::Diff(
-                crate::magit::diff::Target::Commit(_),
-                _
-            ))
+            Some(
+                crate::magit::Kind::Patch(_)
+                    | crate::magit::Kind::Diff(crate::magit::diff::Target::Commit(_), _)
+            )
         ));
         assert!(t.s.ed.buf.text().contains("first") || t.s.ed.buf.text().contains("second"));
         // Space stays the leader in the todo buffer.

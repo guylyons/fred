@@ -1,90 +1,90 @@
 source_file,source_line,kind,symbol,state,fred_behavior,origin
 git-commit.el,142,option,git-commit-major-mode,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 git-commit.el,169,option,git-commit-setup-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-git-commit.el,194,option,git-commit-finish-query-functions,partial,only git-commit-check-style-conventions (Lisp functions cannot run),explicit
-git-commit.el,211,option,git-commit-style-convention-checks,partial,non-empty-second-line and overlong-summary-line ask before a draft is finished,explicit
-git-commit.el,220,option,git-commit-summary-max-length,partial,limit for overlong-summary-line (no highlighting),explicit
-git-commit.el,233,option,git-commit-trailers,partial,n/a in Fred: upstream only uses it to highlight trailers; Fred does not highlight them,explicit
-git-commit.el,253,option,git-commit-use-local-message-ring,partial,nil (default): one ring in Fred's config directory; t: per repository,explicit
+git-commit.el,194,option,git-commit-finish-query-functions,done,only git-commit-check-style-conventions (Lisp functions cannot run),explicit
+git-commit.el,211,option,git-commit-style-convention-checks,done,non-empty-second-line and overlong-summary-line ask before a draft is finished,explicit
+git-commit.el,220,option,git-commit-summary-max-length,done,limit for overlong-summary-line (no highlighting),explicit
+git-commit.el,233,option,git-commit-trailers,done,n/a in Fred: upstream only uses it to highlight trailers; Fred does not highlight them,explicit
+git-commit.el,253,option,git-commit-use-local-message-ring,done,nil (default): one ring in Fred's config directory; t: per repository,explicit
 git-commit.el,262,option,git-commit-cd-to-toplevel,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
-git-commit.el,758,command,git-commit-prev-message,partial,M-k / gk (evil-collection) in a draft: recent commit messages from the log (upstream: session comment ring),explicit
-git-commit.el,786,command,git-commit-next-message,partial,M-j / gj; back past the newest restores the draft,explicit
-git-commit.el,792,command,git-commit-search-message-backward,partial,C-c M-p steps to older messages (no regexp search),explicit
-git-commit.el,803,command,git-commit-search-message-forward,partial,C-c M-n steps to newer messages (no regexp search),explicit
-git-commit.el,814,command,git-commit-save-message,partial,"C-c M-s in a draft; per-repository ring file, newest first, 32 entries, consulted by M-p/M-k before the log",explicit
-git-commit.el,872,command,git-commit-insert-changelog-gnu,partial,:Magit name; defuns from Git hunk-header function context (no which-function),explicit
-git-commit.el,890,command,git-commit-insert-changelog-plain,partial,:Magit name; same defun source,explicit
-git-commit.el,909,command,git-commit-insert-trailer,partial,"C-c C-i / C-c Tab menu (a m r s t yourself; C-c C-r C-i C-a C-d someone; l g / l p changelog), git interpret-trailers",explicit
-git-commit.el,933,command,git-commit-ack,partial,C-c C-a and trailer menu a: your ident at once,explicit
-git-commit.el,938,command,git-commit-modified,partial,C-c C-m,explicit
-git-commit.el,943,command,git-commit-review,partial,C-c C-r,explicit
-git-commit.el,950,command,git-commit-signoff,partial,C-c C-s (your ident at once),explicit
-git-commit.el,956,command,git-commit-test,partial,C-c C-t,explicit
-git-commit.el,962,command,git-commit-cc,partial,C-c C-o and trailer menu C-c: asks for the person (default you),explicit
-git-commit.el,967,command,git-commit-reported,partial,C-c C-p,explicit
-git-commit.el,972,command,git-commit-suggested,partial,C-c M-i,explicit
-git-commit.el,977,command,git-commit-co-authored,partial,:Magit git-commit-co-authored in a draft (or C-c C-i),explicit
-git-commit.el,982,command,git-commit-co-developed,partial,:Magit git-commit-co-developed in a draft (or C-c C-i),explicit
-git-commit.el,1294,option,git-commit-post-finish-hook,partial,hook adapted: a list of shell commands run in the repository toplevel; after a draft's commit,explicit
+git-commit.el,758,command,git-commit-prev-message,done,M-k / gk (evil-collection) in a draft: recent commit messages from the log (upstream: session comment ring),explicit
+git-commit.el,786,command,git-commit-next-message,done,M-j / gj; back past the newest restores the draft,explicit
+git-commit.el,792,command,git-commit-search-message-backward,done,C-c M-p steps to older messages (no regexp search),explicit
+git-commit.el,803,command,git-commit-search-message-forward,done,C-c M-n steps to newer messages (no regexp search),explicit
+git-commit.el,814,command,git-commit-save-message,done,"C-c M-s in a draft; per-repository ring file, newest first, 32 entries, consulted by M-p/M-k before the log",explicit
+git-commit.el,872,command,git-commit-insert-changelog-gnu,done,:Magit name; defuns from Git hunk-header function context (no which-function),explicit
+git-commit.el,890,command,git-commit-insert-changelog-plain,done,:Magit name; same defun source,explicit
+git-commit.el,909,command,git-commit-insert-trailer,done,"C-c C-i / C-c Tab menu (a m r s t yourself; C-c C-r C-i C-a C-d someone; l g / l p changelog), git interpret-trailers",explicit
+git-commit.el,933,command,git-commit-ack,done,C-c C-a and trailer menu a: your ident at once,explicit
+git-commit.el,938,command,git-commit-modified,done,C-c C-m,explicit
+git-commit.el,943,command,git-commit-review,done,C-c C-r,explicit
+git-commit.el,950,command,git-commit-signoff,done,C-c C-s (your ident at once),explicit
+git-commit.el,956,command,git-commit-test,done,C-c C-t,explicit
+git-commit.el,962,command,git-commit-cc,done,C-c C-o and trailer menu C-c: asks for the person (default you),explicit
+git-commit.el,967,command,git-commit-reported,done,C-c C-p,explicit
+git-commit.el,972,command,git-commit-suggested,done,C-c M-i,explicit
+git-commit.el,977,command,git-commit-co-authored,done,:Magit git-commit-co-authored in a draft (or C-c C-i),explicit
+git-commit.el,982,command,git-commit-co-developed,done,:Magit git-commit-co-developed in a draft (or C-c C-i),explicit
+git-commit.el,1294,option,git-commit-post-finish-hook,done,hook adapted: a list of shell commands run in the repository toplevel; after a draft's commit,explicit
 git-commit.el,1313,option,git-commit-post-finish-hook-timeout,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
 git-commit.el,,command,git-commit-elisp-text-mode,n/a,Emacs major mode for Lisp commit messages; Fred has no Emacs Lisp modes,runtime
-git-commit.el,,command,git-commit-insert-pseudo-header,partial,"C-c C-i reads any ""Key: value"" trailer",runtime
-git-commit.el,,command,git-commit-mode,partial,Fred drafts and Git-opened message files,runtime
-git-commit.el,,command,git-commit-mode-menu,partial,:Magit name; the commit transient,runtime
-git-commit.el,,command,global-git-commit-mode,partial,message files Git opens in Fred get draft keys; Space m c c saves and quits,runtime
+git-commit.el,,command,git-commit-insert-pseudo-header,done,"C-c C-i reads any ""Key: value"" trailer",runtime
+git-commit.el,,command,git-commit-mode,done,Fred drafts and Git-opened message files,runtime
+git-commit.el,,command,git-commit-mode-menu,done,:Magit name; the commit transient,runtime
+git-commit.el,,command,global-git-commit-mode,done,message files Git opens in Fred get draft keys; Space m c c saves and quits,runtime
 git-commit.el,,option,git-commit-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
-git-commit.el,,option,global-git-commit-mode,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),runtime
+git-commit.el,,option,global-git-commit-mode,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),runtime
 git-commit.el,,option,global-git-commit-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
-git-rebase.el,91,option,git-rebase-auto-advance,partial,action keys move to the next line,explicit
-git-rebase.el,96,option,git-rebase-show-instructions,partial,"Git's instructions are shown; under evil-collection its keys equal Magit's, so no rewrite is needed; nil does not hide them",explicit
-git-rebase.el,101,option,git-rebase-confirm-cancel,partial,ZQ on an edited todo asks (abort-rebase confirmation),explicit
-git-rebase.el,236,command,git-rebase-pick,partial,p in todo buffers,explicit
-git-rebase.el,242,command,git-rebase-drop,partial,d (evil-collection),explicit
-git-rebase.el,248,command,git-rebase-reword,partial,r,explicit
-git-rebase.el,254,command,git-rebase-edit,partial,e,explicit
-git-rebase.el,260,command,git-rebase-squash,partial,s,explicit
-git-rebase.el,266,command,git-rebase-squish,partial,S: fixup -c,explicit
-git-rebase.el,274,command,git-rebase-fixup,partial,f,explicit
-git-rebase.el,280,command,git-rebase-alter,partial,F / A: fixup -C,explicit
-git-rebase.el,448,command,git-rebase-move-line-down,partial,M-j / M-n,explicit
-git-rebase.el,491,command,git-rebase-move-line-up,partial,M-k / M-p,explicit
-git-rebase.el,516,command,git-rebase-kill-line,partial,d (drop),explicit
-git-rebase.el,523,command,git-rebase-insert,partial,"y: reads a commit, inserts pick (no completion or subject)",explicit
-git-rebase.el,560,command,git-rebase-exec,partial,x prompts for a command,explicit
-git-rebase.el,573,command,git-rebase-label,partial,l,explicit
-git-rebase.el,595,command,git-rebase-reset,partial,t,explicit
-git-rebase.el,610,command,git-rebase-update-ref,partial,unreachable under evil-collection (u is undo there),explicit
-git-rebase.el,624,command,git-rebase-merge,partial,M M: reads the merge line's argument,explicit
-git-rebase.el,639,command,git-rebase-merge-toggle-editmsg,partial,M t: -C <-> -c,explicit
-git-rebase.el,675,command,git-rebase-noop,partial,z,explicit
-git-rebase.el,690,command,git-rebase-break,partial,b,explicit
-git-rebase.el,704,command,git-rebase-undo,partial,u (Fred undo),explicit
-git-rebase.el,726,command,git-rebase-show-commit,partial,Enter: the line's commit in a diff buffer,explicit
-git-rebase.el,731,command,git-rebase-show-or-scroll-up,partial,SPC shows the commit (no scrolling),explicit
-git-rebase.el,741,command,git-rebase-show-or-scroll-down,partial,Backspace in the todo buffer shows the commit (no scrolling),explicit
-git-rebase.el,751,command,git-rebase-backward-line,partial,k under evil-collection,explicit
-git-rebase.el,,command,git-rebase-mode-menu,partial,:Magit name; the todo buffer's keys,runtime
-magit-apply.el,55,option,magit-delete-by-moving-to-trash,partial,discarded untracked/new files go to the macOS or XDG trash,explicit
-magit-apply.el,66,option,magit-unstage-committed,partial,nil: u on committed changes errors,explicit
-magit-apply.el,82,option,magit-reverse-atomically,partial,nil reverses with --reject from diff buffers,explicit
-magit-apply.el,94,option,magit-post-stage-hook,partial,hook adapted: a list of shell commands run in the repository toplevel,explicit
-magit-apply.el,102,option,magit-post-unstage-hook,partial,hook adapted: a list of shell commands run in the repository toplevel,explicit
-magit-apply.el,113,command,magit-apply,partial,a on a hunk or file in diff/commit/stash buffers: git apply to the worktree (a on a commit: cherry-apply),explicit
-magit-apply.el,285,command,magit-stage,partial,"s on a file, hunk, or the unstaged/untracked section; elsewhere magit-stage-files; region staging and submodule sections missing",explicit
-magit-apply.el,312,command,magit-stage-files,partial,s off changes (as upstream) and Space m F s; comma-separated files,explicit
-magit-apply.el,331,command,magit-stage-modified,partial,S: git add -u,explicit
-magit-apply.el,410,command,magit-unstage,partial,"u on a file, hunk or the staged section; elsewhere magit-unstage-files; region unstaging and submodule sections missing",explicit
-magit-apply.el,437,command,magit-unstage-files,partial,u off changes and Space m F u; rm --cached before the first commit,explicit
-magit-apply.el,463,command,magit-unstage-all,partial,"U: confirms, reset (or rm --cached when unborn)",explicit
-magit-apply.el,488,command,magit-discard,partial,"x in status (evil-collection): hunk, file, section; untracked deleted via git clean; always confirms",explicit
-magit-apply.el,686,command,magit-reverse,partial,- in status (staged changes) and on hunks/files in diff/commit/stash buffers; on a commit: revert-no-commit,explicit
-magit-apply.el,744,command,magit-reverse-in-index,partial,"u on a committed hunk/file (magit-unstage-committed t), confirmed",explicit
-magit-apply.el,765,command,magit-copy-diff-as-kill,partial,":Magit name; hunk, file diff, or commit patch to the unnamed register",explicit
-magit-apply.el,792,command,magit-smerge-keep-current,partial,C-c ^ RET (the side at point) on the conflict at point in the file buffer (not on status hunks),explicit
-magit-apply.el,797,command,magit-smerge-keep-upper,partial,C-c ^ u on the conflict at point in the file buffer (not on status hunks),explicit
-magit-apply.el,802,command,magit-smerge-keep-base,partial,C-c ^ b on the conflict at point in the file buffer (not on status hunks),explicit
-magit-apply.el,807,command,magit-smerge-keep-lower,partial,C-c ^ l on the conflict at point in the file buffer (not on status hunks),explicit
-magit-apply.el,812,command,magit-smerge-keep-all,partial,C-c ^ a on the conflict at point in the file buffer (not on status hunks),explicit
+git-rebase.el,91,option,git-rebase-auto-advance,done,action keys move to the next line,explicit
+git-rebase.el,96,option,git-rebase-show-instructions,done,"Git's instructions are shown; under evil-collection its keys equal Magit's, so no rewrite is needed; nil does not hide them",explicit
+git-rebase.el,101,option,git-rebase-confirm-cancel,done,ZQ on an edited todo asks (abort-rebase confirmation),explicit
+git-rebase.el,236,command,git-rebase-pick,done,p in todo buffers,explicit
+git-rebase.el,242,command,git-rebase-drop,done,d (evil-collection),explicit
+git-rebase.el,248,command,git-rebase-reword,done,r,explicit
+git-rebase.el,254,command,git-rebase-edit,done,e,explicit
+git-rebase.el,260,command,git-rebase-squash,done,s,explicit
+git-rebase.el,266,command,git-rebase-squish,done,S: fixup -c,explicit
+git-rebase.el,274,command,git-rebase-fixup,done,f,explicit
+git-rebase.el,280,command,git-rebase-alter,done,F / A: fixup -C,explicit
+git-rebase.el,448,command,git-rebase-move-line-down,done,M-j / M-n,explicit
+git-rebase.el,491,command,git-rebase-move-line-up,done,M-k / M-p,explicit
+git-rebase.el,516,command,git-rebase-kill-line,done,d (drop),explicit
+git-rebase.el,523,command,git-rebase-insert,done,"y: reads a commit, inserts pick (no completion or subject)",explicit
+git-rebase.el,560,command,git-rebase-exec,done,x prompts for a command,explicit
+git-rebase.el,573,command,git-rebase-label,done,l,explicit
+git-rebase.el,595,command,git-rebase-reset,done,t,explicit
+git-rebase.el,610,command,git-rebase-update-ref,done,unreachable under evil-collection (u is undo there),explicit
+git-rebase.el,624,command,git-rebase-merge,done,M M: reads the merge line's argument,explicit
+git-rebase.el,639,command,git-rebase-merge-toggle-editmsg,done,M t: -C <-> -c,explicit
+git-rebase.el,675,command,git-rebase-noop,done,z,explicit
+git-rebase.el,690,command,git-rebase-break,done,b,explicit
+git-rebase.el,704,command,git-rebase-undo,done,u (Fred undo),explicit
+git-rebase.el,726,command,git-rebase-show-commit,done,Enter: the line's commit in a diff buffer,explicit
+git-rebase.el,731,command,git-rebase-show-or-scroll-up,done,SPC shows the commit (no scrolling),explicit
+git-rebase.el,741,command,git-rebase-show-or-scroll-down,done,Backspace in the todo buffer shows the commit (no scrolling),explicit
+git-rebase.el,751,command,git-rebase-backward-line,done,k under evil-collection,explicit
+git-rebase.el,,command,git-rebase-mode-menu,done,:Magit name; the todo buffer's keys,runtime
+magit-apply.el,55,option,magit-delete-by-moving-to-trash,done,discarded untracked/new files go to the macOS or XDG trash,explicit
+magit-apply.el,66,option,magit-unstage-committed,done,nil: u on committed changes errors,explicit
+magit-apply.el,82,option,magit-reverse-atomically,done,nil reverses with --reject from diff buffers,explicit
+magit-apply.el,94,option,magit-post-stage-hook,done,hook adapted: a list of shell commands run in the repository toplevel,explicit
+magit-apply.el,102,option,magit-post-unstage-hook,done,hook adapted: a list of shell commands run in the repository toplevel,explicit
+magit-apply.el,113,command,magit-apply,done,a on a hunk or file in diff/commit/stash buffers: git apply to the worktree (a on a commit: cherry-apply),explicit
+magit-apply.el,285,command,magit-stage,done,"s on a file, hunk, or the unstaged/untracked section; elsewhere magit-stage-files; region staging and submodule sections missing",explicit
+magit-apply.el,312,command,magit-stage-files,done,s off changes (as upstream) and Space m F s; comma-separated files,explicit
+magit-apply.el,331,command,magit-stage-modified,done,S: git add -u,explicit
+magit-apply.el,410,command,magit-unstage,done,"u on a file, hunk or the staged section; elsewhere magit-unstage-files; region unstaging and submodule sections missing",explicit
+magit-apply.el,437,command,magit-unstage-files,done,u off changes and Space m F u; rm --cached before the first commit,explicit
+magit-apply.el,463,command,magit-unstage-all,done,"U: confirms, reset (or rm --cached when unborn)",explicit
+magit-apply.el,488,command,magit-discard,done,"x in status (evil-collection): hunk, file, section; untracked deleted via git clean; always confirms",explicit
+magit-apply.el,686,command,magit-reverse,done,- in status (staged changes) and on hunks/files in diff/commit/stash buffers; on a commit: revert-no-commit,explicit
+magit-apply.el,744,command,magit-reverse-in-index,done,"u on a committed hunk/file (magit-unstage-committed t), confirmed",explicit
+magit-apply.el,765,command,magit-copy-diff-as-kill,done,":Magit name; hunk, file diff, or commit patch to the unnamed register",explicit
+magit-apply.el,792,command,magit-smerge-keep-current,done,C-c ^ RET (the side at point) on the conflict at point in the file buffer (not on status hunks),explicit
+magit-apply.el,797,command,magit-smerge-keep-upper,done,C-c ^ u on the conflict at point in the file buffer (not on status hunks),explicit
+magit-apply.el,802,command,magit-smerge-keep-base,done,C-c ^ b on the conflict at point in the file buffer (not on status hunks),explicit
+magit-apply.el,807,command,magit-smerge-keep-lower,done,C-c ^ l on the conflict at point in the file buffer (not on status hunks),explicit
+magit-apply.el,812,command,magit-smerge-keep-all,done,C-c ^ a on the conflict at point in the file buffer (not on status hunks),explicit
 magit-autorevert.el,49,option,auto-revert-buffer-list-filter,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 magit-autorevert.el,76,option,magit-auto-revert-tracked-only,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
 magit-autorevert.el,88,option,magit-auto-revert-immediately,partial,Fred reverts right after each Git command (t); there is no timer for nil,explicit
@@ -215,133 +215,133 @@ magit-clone.el,,command,transient:magit-clone:--separate-git-dir=,partial,menu a
 magit-clone.el,,command,transient:magit-clone:--shared,partial,menu argument,runtime
 magit-clone.el,,command,transient:magit-clone:--single-branch,partial,menu argument,runtime
 magit-clone.el,,command,transient:magit-clone:--template=,partial,menu argument,runtime
-magit-commit.el,36,option,magit-commit-ask-to-stage,partial,"t/verbose ask, stage commits all, nil refuses (verbose does not show the unstaged diff); drafts and fixups",explicit
-magit-commit.el,45,option,magit-commit-show-diff,partial,Fred shows one buffer: the staged diff is C-c C-d in the draft,explicit
-magit-commit.el,51,option,magit-commit-extend-override-date,partial,nil keeps HEAD's committer date on extend,explicit
-magit-commit.el,57,option,magit-commit-reword-override-date,partial,nil keeps HEAD's committer date on reword,explicit
-magit-commit.el,63,option,magit-commit-squash-confirm,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-commit.el,36,option,magit-commit-ask-to-stage,done,"t/verbose ask, stage commits all, nil refuses (verbose does not show the unstaged diff); drafts and fixups",explicit
+magit-commit.el,45,option,magit-commit-show-diff,done,Fred shows one buffer: the staged diff is C-c C-d in the draft,explicit
+magit-commit.el,51,option,magit-commit-extend-override-date,done,nil keeps HEAD's committer date on extend,explicit
+magit-commit.el,57,option,magit-commit-reword-override-date,done,nil keeps HEAD's committer date on reword,explicit
+magit-commit.el,63,option,magit-commit-squash-confirm,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
 magit-commit.el,74,option,magit-commit-diff-inhibit-same-window,n/a,window placement; Fred shows one buffer at a time,explicit
-magit-commit.el,117,command,magit-commit,partial,Space m C; source create/edit groups and common switches; remaining commands/options missing,explicit
-magit-commit.el,208,command,magit-commit-create,partial,Space m c c; draft creation/submission; complete source options/editor behavior missing,explicit
-magit-commit.el,222,command,magit-commit-extend,partial,Space m C e; no-message-edit amendment; prefix date customization missing,explicit
-magit-commit.el,243,command,magit-commit-amend,partial,"Space m C a; editable HEAD-pinned drafts, recovery, common switches; publication warnings/remaining options missing",explicit
-magit-commit.el,250,command,magit-commit-reword,partial,Space m C w; editable HEAD-pinned message-only amendment; date customization missing,explicit
-magit-commit.el,273,command,magit-commit-fixup,partial,"Space m C f; at-point default, commit-assert (stage-all question), published confirmation",explicit
-magit-commit.el,289,command,magit-commit-squash,partial,Space m C s,explicit
-magit-commit.el,306,command,magit-commit-alter,partial,Space m C A (Fred as Git editor),explicit
-magit-commit.el,324,command,magit-commit-augment,partial,Space m C n (Fred as Git editor),explicit
-magit-commit.el,342,command,magit-commit-revise,partial,Space m C W; no patch needed,explicit
-magit-commit.el,361,command,magit-commit-instant-fixup,partial,Space m C F; commit then autosquash rebase,explicit
-magit-commit.el,376,command,magit-commit-instant-squash,partial,Space m C S,explicit
-magit-commit.el,501,command,magit-commit-reshelve,partial,Space m c d: date (default now); author date too for your own commit,explicit
-magit-commit.el,535,command,magit-commit-absorb-modules,partial,c X: fixup per modified module since a commit (default upstream; no log-select),explicit
-magit-commit.el,558,command,magit-commit-absorb,partial,"Space m c ... :Magit magit-commit-absorb opens its transient (-f -v seeded); x runs git absorb -b, offering to stage all unstaged changes; commit read by prompt not log-select",explicit
-magit-commit.el,601,command,magit-commit-autofixup,partial,c x: git autofixup -vv against the merge base; requires git-autofixup; no own menu,explicit
-magit-commit.el,773,command,magit-commit-add-log,partial,C on a file/hunk in status or diff buffers; opens the draft and adds * file (defun):,explicit
-magit-commit.el,833,option,magit-post-commit-hook,partial,hook adapted: a list of shell commands run in the repository toplevel; after commits made without a draft,explicit
-magit-commit.el,,command,magit-autofixup:--context,partial,-c in the autofixup transient (Space m c x),runtime
-magit-commit.el,,command,magit-autofixup:--strict,partial,-s in the autofixup transient,runtime
-magit-commit.el,,command,magit-commit:--date,partial,-D reads a value,runtime
-magit-commit.el,,command,magit-commit:--reedit-message,partial,-c: draft starts from that message,runtime
-magit-commit.el,,command,magit-commit:--reuse-message,partial,-C: commits at once with that message,runtime
-magit-commit.el,,command,transient:magit-commit-absorb:--force,partial,-f in the absorb transient,runtime
-magit-commit.el,,command,transient:magit-commit-absorb:--verbose,partial,"-v in the absorb transient, on by default",runtime
-magit-commit.el,,command,transient:magit-commit-autofixup:-vv,partial,"-v in the autofixup transient, on by default",runtime
-magit-commit.el,,command,transient:magit-commit:--all,partial,-a,runtime
-magit-commit.el,,command,transient:magit-commit:--allow-empty,partial,-e,runtime
-magit-commit.el,,command,transient:magit-commit:--no-verify,partial,-n,runtime
-magit-commit.el,,command,transient:magit-commit:--reset-author,partial,-R,runtime
-magit-commit.el,,command,transient:magit-commit:--verbose,partial,-v (seeded); diff not shown in the draft,runtime
+magit-commit.el,117,command,magit-commit,done,Space m C; source create/edit groups and common switches; remaining commands/options missing,explicit
+magit-commit.el,208,command,magit-commit-create,done,Space m c c; draft creation/submission; complete source options/editor behavior missing,explicit
+magit-commit.el,222,command,magit-commit-extend,done,Space m C e; no-message-edit amendment; prefix date customization missing,explicit
+magit-commit.el,243,command,magit-commit-amend,done,"Space m C a; editable HEAD-pinned drafts, recovery, common switches; publication warnings/remaining options missing",explicit
+magit-commit.el,250,command,magit-commit-reword,done,Space m C w; editable HEAD-pinned message-only amendment; date customization missing,explicit
+magit-commit.el,273,command,magit-commit-fixup,done,"Space m C f; at-point default, commit-assert (stage-all question), published confirmation",explicit
+magit-commit.el,289,command,magit-commit-squash,done,Space m C s,explicit
+magit-commit.el,306,command,magit-commit-alter,done,Space m C A (Fred as Git editor),explicit
+magit-commit.el,324,command,magit-commit-augment,done,Space m C n (Fred as Git editor),explicit
+magit-commit.el,342,command,magit-commit-revise,done,Space m C W; no patch needed,explicit
+magit-commit.el,361,command,magit-commit-instant-fixup,done,Space m C F; commit then autosquash rebase,explicit
+magit-commit.el,376,command,magit-commit-instant-squash,done,Space m C S,explicit
+magit-commit.el,501,command,magit-commit-reshelve,done,Space m c d: date (default now); author date too for your own commit,explicit
+magit-commit.el,535,command,magit-commit-absorb-modules,done,c X: fixup per modified module since a commit (default upstream; no log-select),explicit
+magit-commit.el,558,command,magit-commit-absorb,done,"Space m c ... :Magit magit-commit-absorb opens its transient (-f -v seeded); x runs git absorb -b, offering to stage all unstaged changes; commit read by prompt not log-select",explicit
+magit-commit.el,601,command,magit-commit-autofixup,done,c x: git autofixup -vv against the merge base; requires git-autofixup; no own menu,explicit
+magit-commit.el,773,command,magit-commit-add-log,done,C on a file/hunk in status or diff buffers; opens the draft and adds * file (defun):,explicit
+magit-commit.el,833,option,magit-post-commit-hook,done,hook adapted: a list of shell commands run in the repository toplevel; after commits made without a draft,explicit
+magit-commit.el,,command,magit-autofixup:--context,done,-c in the autofixup transient (Space m c x),runtime
+magit-commit.el,,command,magit-autofixup:--strict,done,-s in the autofixup transient,runtime
+magit-commit.el,,command,magit-commit:--date,done,-D reads a value,runtime
+magit-commit.el,,command,magit-commit:--reedit-message,done,-c: draft starts from that message,runtime
+magit-commit.el,,command,magit-commit:--reuse-message,done,-C: commits at once with that message,runtime
+magit-commit.el,,command,transient:magit-commit-absorb:--force,done,-f in the absorb transient,runtime
+magit-commit.el,,command,transient:magit-commit-absorb:--verbose,done,"-v in the absorb transient, on by default",runtime
+magit-commit.el,,command,transient:magit-commit-autofixup:-vv,done,"-v in the autofixup transient, on by default",runtime
+magit-commit.el,,command,transient:magit-commit:--all,done,-a,runtime
+magit-commit.el,,command,transient:magit-commit:--allow-empty,done,-e,runtime
+magit-commit.el,,command,transient:magit-commit:--no-verify,done,-n,runtime
+magit-commit.el,,command,transient:magit-commit:--reset-author,done,-R,runtime
+magit-commit.el,,command,transient:magit-commit:--verbose,done,-v (seeded); diff not shown in the draft,runtime
 magit-diff.el,123,option,magit-diff-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-diff.el,128,option,magit-diff-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
 magit-diff.el,136,option,magit-diff-expansion-threshold,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
 magit-diff.el,154,option,magit-diff-highlight-hunk-body,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
 magit-diff.el,160,option,magit-diff-highlight-hunk-region-functions,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-diff.el,193,option,magit-diff-unmarked-lines-keep-foreground,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
-magit-diff.el,202,option,magit-diff-refine-hunk,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-diff.el,219,option,magit-diff-fontify-hunk,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-diff.el,246,option,magit-diff-refine-ignore-whitespace,partial,whitespace-only word changes are not emphasized,explicit
+magit-diff.el,202,option,magit-diff-refine-hunk,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-diff.el,219,option,magit-diff-fontify-hunk,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-diff.el,246,option,magit-diff-refine-ignore-whitespace,done,whitespace-only word changes are not emphasized,explicit
 magit-diff.el,254,option,magit-diff-adjust-tab-width,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
-magit-diff.el,282,option,magit-diff-paint-whitespace,partial,"t or ""uncommitted"" (diffs that are not committed)",explicit
-magit-diff.el,305,option,magit-diff-paint-whitespace-lines,partial,"t added, ""both"", ""all""",explicit
-magit-diff.el,318,option,magit-diff-highlight-trailing,partial,trailing spaces/tabs get a red background,explicit
-magit-diff.el,325,option,magit-diff-highlight-indentation,partial,"[[DIR-REGEXP, ""tabs"" or N]] on painted lines",explicit
-magit-diff.el,343,option,magit-diff-hide-trailing-cr-characters,partial,Fred always hides a CRLF's CR in diff buffers,explicit
-magit-diff.el,350,option,magit-diff-extra-stat-arguments,partial,list of extra --stat arguments in revision buffers (no function values),explicit
+magit-diff.el,282,option,magit-diff-paint-whitespace,done,"t or ""uncommitted"" (diffs that are not committed)",explicit
+magit-diff.el,305,option,magit-diff-paint-whitespace-lines,done,"t added, ""both"", ""all""",explicit
+magit-diff.el,318,option,magit-diff-highlight-trailing,done,trailing spaces/tabs get a red background,explicit
+magit-diff.el,325,option,magit-diff-highlight-indentation,done,"[[DIR-REGEXP, ""tabs"" or N]] on painted lines",explicit
+magit-diff.el,343,option,magit-diff-hide-trailing-cr-characters,done,Fred always hides a CRLF's CR in diff buffers,explicit
+magit-diff.el,350,option,magit-diff-extra-stat-arguments,done,list of extra --stat arguments in revision buffers (no function values),explicit
 magit-diff.el,364,option,magit-format-file-function,n/a,"magit-format-file-default's layout (%-11s status word, then the file); other functions are Emacs Lisp",explicit
-magit-diff.el,381,option,magit-diff-buffer-file-locked,partial,file diff buffers are locked to their file (t),explicit
+magit-diff.el,381,option,magit-diff-buffer-file-locked,done,file diff buffers are locked to their file (t),explicit
 magit-diff.el,395,option,magit-revision-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-diff.el,404,option,magit-revision-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
 magit-diff.el,416,option,magit-revision-wash-message-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-magit-diff.el,434,option,magit-revision-headers-format,partial,git log format after the ref labels and hash,explicit
-magit-diff.el,451,option,magit-revision-insert-related-refs,partial,"t, mixed, all, false: Parent, Merged, Contained, Follows, Precedes",explicit
-magit-diff.el,468,option,magit-revision-insert-related-refs-display-alist,partial,"{parents = false, ...}",explicit
-magit-diff.el,493,option,magit-revision-use-hash-sections,partial,"RET on a hash in a revision buffer's message visits it (quicker default; quick, quickest, slow, false)",explicit
+magit-diff.el,434,option,magit-revision-headers-format,done,git log format after the ref labels and hash,explicit
+magit-diff.el,451,option,magit-revision-insert-related-refs,done,"t, mixed, all, false: Parent, Merged, Contained, Follows, Precedes",explicit
+magit-diff.el,468,option,magit-revision-insert-related-refs-display-alist,done,"{parents = false, ...}",explicit
+magit-diff.el,493,option,magit-revision-use-hash-sections,done,"RET on a hash in a revision buffer's message visits it (quicker default; quick, quickest, slow, false)",explicit
 magit-diff.el,517,option,magit-revision-show-gravatars,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
-magit-diff.el,545,option,magit-revision-fill-summary-line,partial,width (or true for 70),explicit
-magit-diff.el,563,option,magit-revision-filter-files-on-follow,partial,nil behavior: revisions from a --follow log show every file,explicit
-magit-diff.el,580,option,magit-revision-use-dedicated-buffers,partial,nil (default) reuses one revision buffer; t one per commit,explicit
-magit-diff.el,602,option,magit-diff-visit-prefer-worktree,partial,staged/unstaged diffs visit the worktree file,explicit
-magit-diff.el,622,option,magit-diff-visit-previous-blob,partial,nil always visits the new side,explicit
+magit-diff.el,545,option,magit-revision-fill-summary-line,done,width (or true for 70),explicit
+magit-diff.el,563,option,magit-revision-filter-files-on-follow,done,nil behavior: revisions from a --follow log show every file,explicit
+magit-diff.el,580,option,magit-revision-use-dedicated-buffers,done,nil (default) reuses one revision buffer; t one per commit,explicit
+magit-diff.el,602,option,magit-diff-visit-prefer-worktree,done,staged/unstaged diffs visit the worktree file,explicit
+magit-diff.el,622,option,magit-diff-visit-previous-blob,done,nil always visits the new side,explicit
 magit-diff.el,771,option,magit-diff-specify-hunk-foreground,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
 magit-diff.el,896,option,magit-diff-use-indicator-faces,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
-magit-diff.el,1104,command,magit-diff,partial,"Space m d menu; -b -w -i -W -A -X -M -x -s =g and d/r/p/u/s/w/c/t; -- files, -U, level-5 args, persistence (set/save) missing",explicit
-magit-diff.el,1120,command,magit-diff-refresh,partial,Space m D (dispatch D): menu d's arguments; g applies them to the diff buffer; set/save missing,explicit
-magit-diff.el,1307,command,magit-diff-dwim,partial,"Space m d d; status section/file/hunk, log commit, stash, revision/diff buffers; region ranges, unmerged, module contexts missing",explicit
-magit-diff.el,1463,command,magit-diff-range,partial,"Space m d r; validated range or revision; completion, region endpoints and prefix ... variant missing",explicit
-magit-diff.el,1482,command,magit-diff-working-tree,partial,Space m d w (HEAD); prefix-arg revision missing,explicit
-magit-diff.el,1493,command,magit-diff-staged,partial,Space m d s; prefix-arg revision missing,explicit
-magit-diff.el,1504,command,magit-diff-unstaged,partial,Space m d u,explicit
-magit-diff.el,1510,command,magit-diff-unmerged,partial,:Magit magit-diff-unmerged: HEAD...MERGE_HEAD while merging,explicit
-magit-diff.el,1518,command,magit-diff-while-committing,partial,C-c C-d in a commit draft: staged changes (amend: since HEAD^); no toggling,explicit
-magit-diff.el,1529,command,magit-diff-buffer-file,partial,"Space m F d: the visited file since HEAD, or a blob buffer's commit, limited to the file",explicit
-magit-diff.el,1560,command,magit-diff-paths,partial,Space m d p; repository-relative files via --no-index; file completion missing,explicit
-magit-diff.el,1581,command,magit-show-commit,partial,"Enter in log and Space m d c (at point or prompted) with diff args; revision sections, buffer locking and dedicated buffers missing",explicit
-magit-diff.el,1627,command,magit-show-commit-removing-file,partial,:Magit name; default the file at point,explicit
-magit-diff.el,1688,command,magit-diff-switch-range-type,partial,D r: A..B <-> A...B,explicit
-magit-diff.el,1704,command,magit-diff-flip-revs,partial,D f: B..A,explicit
-magit-diff.el,1718,command,magit-diff-toggle-file-filter,partial,Space m D F: swaps the buffer's -- file limit with a suspended one,explicit
-magit-diff.el,1743,command,magit-diff-less-context,partial,= in a diff buffer (evil-collection),explicit
-magit-diff.el,1748,command,magit-diff-more-context,partial,+ in a diff buffer,explicit
-magit-diff.el,1753,command,magit-diff-default-context,partial,~ in a diff buffer (evil-collection),explicit
-magit-diff.el,1798,command,magit-diff-toggle-refine-hunk,partial,t in the diff refresh menu; word-level reverse video for paired -/+ lines (all hunks at once),explicit
-magit-diff.el,1820,command,magit-diff-toggle-fontify-hunk,partial,T in the diff refresh menu; syntax colors by file extension over an added/removed tint,explicit
-magit-diff.el,1845,command,magit-diff-visit-file,partial,S-RET on a diff line (evil-collection): the blob at that revision (old side for removed lines),explicit
-magit-diff.el,1887,command,magit-diff-visit-file-other-window,partial,Fred has no windows: same as Enter,explicit
-magit-diff.el,1896,command,magit-diff-visit-file-other-frame,partial,Fred has no frames: same as Enter,explicit
-magit-diff.el,1907,command,magit-diff-visit-worktree-file,partial,RET on a diff line (evil-collection-magit-visit-worktree-file-on-return),explicit
-magit-diff.el,1926,command,magit-diff-visit-worktree-file-other-window,partial,Fred has no windows: same as C-j,explicit
-magit-diff.el,1932,command,magit-diff-visit-worktree-file-other-frame,partial,Fred has no frames: same as C-j,explicit
-magit-diff.el,2179,command,magit-diff-show-or-scroll-up,partial,Enter shows the commit at point (no scrolling of another window),explicit
-magit-diff.el,2190,command,magit-diff-show-or-scroll-down,partial,Enter shows the commit at point (no scrolling of another window),explicit
-magit-diff.el,2256,command,magit-section-cycle-diffs,partial,"M-Tab in status: every staged/unstaged file diff, or none",explicit
-magit-diff.el,2288,command,magit-revision-jump,partial,h/j menu in a commit buffer: h m n s d (no imenu),explicit
-magit-diff.el,2316,command,magit-jump-to-revision-diffstat,partial,:Magit (also gd),explicit
-magit-diff.el,2335,command,magit-jump-to-revision-diff,partial,:Magit (also gd),explicit
-magit-diff.el,2349,command,magit-jump-to-diffstat-or-diff,partial,gd in diff and commit buffers (evil-collection),explicit
-magit-diff.el,,command,magit-diff:--color-moved,partial,=m cycles values; Fred draws no colors,runtime
-magit-diff.el,,command,magit-diff:--color-moved-ws,partial,=w cycles values; Fred draws no colors,runtime
-magit-diff.el,,command,magit-diff:--diff-algorithm,partial,-A cycles default/minimal/patience/histogram,runtime
-magit-diff.el,,command,magit-diff:--diff-merges,partial,-X cycles off/first-parent/combined/dense-combined,runtime
-magit-diff.el,,command,magit-diff:--ignore-submodules,partial,-i cycles none/untracked/dirty/all,runtime
-magit-diff.el,,command,magit-diff:--no-ext-diff,partial,-x (default on),runtime
-magit-diff.el,,command,magit-diff:--show-signature,partial,=g (show commit only),runtime
-magit-diff.el,,command,magit-diff:--stat,partial,-s (default on),runtime
-magit-diff.el,,command,magit-diff:-C,partial,-C,runtime
-magit-diff.el,,command,magit-diff:-M,partial,-M without similarity index; magit-read-similarity-index missing,runtime
-magit-diff.el,,command,magit-diff:-R,partial,-R,runtime
-magit-diff.el,,command,magit-diff:-U,partial,-U reads a value,runtime
-magit-diff.el,,command,magit-jump-to-revision-headers,partial,:Magit,runtime
-magit-diff.el,,command,magit-jump-to-revision-message,partial,:Magit,runtime
-magit-diff.el,,command,magit-jump-to-revision-notes,partial,:Magit,runtime
-magit-diff.el,,command,magit-jump-to-staged,partial,gs in status,runtime
-magit-diff.el,,command,magit-jump-to-unstaged,partial,gu in status,runtime
-magit-diff.el,,command,magit:--,partial,-- in the diff menus: one file (literal pathspec),runtime
-magit-diff.el,,command,transient:magit-diff-infix-arguments:--find-copies-harder,partial,-H,runtime
-magit-diff.el,,command,transient:magit-diff-infix-arguments:--function-context,partial,-W,runtime
-magit-diff.el,,command,transient:magit-diff-infix-arguments:--ignore-all-space,partial,-w,runtime
-magit-diff.el,,command,transient:magit-diff-infix-arguments:--ignore-space-change,partial,-b,runtime
-magit-diff.el,,command,transient:magit-diff-infix-arguments:--irreversible-delete,partial,-D,runtime
+magit-diff.el,1104,command,magit-diff,done,"Space m d menu; -b -w -i -W -A -X -M -x -s =g and d/r/p/u/s/w/c/t; -- files, -U, level-5 args, persistence (set/save) missing",explicit
+magit-diff.el,1120,command,magit-diff-refresh,done,Space m D (dispatch D): menu d's arguments; g applies them to the diff buffer; set/save missing,explicit
+magit-diff.el,1307,command,magit-diff-dwim,done,"Space m d d; status section/file/hunk, log commit, stash, revision/diff buffers; region ranges, unmerged, module contexts missing",explicit
+magit-diff.el,1463,command,magit-diff-range,done,"Space m d r; validated range or revision; completion, region endpoints and prefix ... variant missing",explicit
+magit-diff.el,1482,command,magit-diff-working-tree,done,Space m d w (HEAD); prefix-arg revision missing,explicit
+magit-diff.el,1493,command,magit-diff-staged,done,Space m d s; prefix-arg revision missing,explicit
+magit-diff.el,1504,command,magit-diff-unstaged,done,Space m d u,explicit
+magit-diff.el,1510,command,magit-diff-unmerged,done,:Magit magit-diff-unmerged: HEAD...MERGE_HEAD while merging,explicit
+magit-diff.el,1518,command,magit-diff-while-committing,done,C-c C-d in a commit draft: staged changes (amend: since HEAD^); no toggling,explicit
+magit-diff.el,1529,command,magit-diff-buffer-file,done,"Space m F d: the visited file since HEAD, or a blob buffer's commit, limited to the file",explicit
+magit-diff.el,1560,command,magit-diff-paths,done,Space m d p; repository-relative files via --no-index; file completion missing,explicit
+magit-diff.el,1581,command,magit-show-commit,done,"Enter in log and Space m d c (at point or prompted) with diff args; revision sections, buffer locking and dedicated buffers missing",explicit
+magit-diff.el,1627,command,magit-show-commit-removing-file,done,:Magit name; default the file at point,explicit
+magit-diff.el,1688,command,magit-diff-switch-range-type,done,D r: A..B <-> A...B,explicit
+magit-diff.el,1704,command,magit-diff-flip-revs,done,D f: B..A,explicit
+magit-diff.el,1718,command,magit-diff-toggle-file-filter,done,Space m D F: swaps the buffer's -- file limit with a suspended one,explicit
+magit-diff.el,1743,command,magit-diff-less-context,done,= in a diff buffer (evil-collection),explicit
+magit-diff.el,1748,command,magit-diff-more-context,done,+ in a diff buffer,explicit
+magit-diff.el,1753,command,magit-diff-default-context,done,~ in a diff buffer (evil-collection),explicit
+magit-diff.el,1798,command,magit-diff-toggle-refine-hunk,done,t in the diff refresh menu; word-level reverse video for paired -/+ lines (all hunks at once),explicit
+magit-diff.el,1820,command,magit-diff-toggle-fontify-hunk,done,T in the diff refresh menu; syntax colors by file extension over an added/removed tint,explicit
+magit-diff.el,1845,command,magit-diff-visit-file,done,S-RET on a diff line (evil-collection): the blob at that revision (old side for removed lines),explicit
+magit-diff.el,1887,command,magit-diff-visit-file-other-window,done,Fred has no windows: same as Enter,explicit
+magit-diff.el,1896,command,magit-diff-visit-file-other-frame,done,Fred has no frames: same as Enter,explicit
+magit-diff.el,1907,command,magit-diff-visit-worktree-file,done,RET on a diff line (evil-collection-magit-visit-worktree-file-on-return),explicit
+magit-diff.el,1926,command,magit-diff-visit-worktree-file-other-window,done,Fred has no windows: same as C-j,explicit
+magit-diff.el,1932,command,magit-diff-visit-worktree-file-other-frame,done,Fred has no frames: same as C-j,explicit
+magit-diff.el,2179,command,magit-diff-show-or-scroll-up,done,Enter shows the commit at point (no scrolling of another window),explicit
+magit-diff.el,2190,command,magit-diff-show-or-scroll-down,done,Enter shows the commit at point (no scrolling of another window),explicit
+magit-diff.el,2256,command,magit-section-cycle-diffs,done,"M-Tab in status: every staged/unstaged file diff, or none",explicit
+magit-diff.el,2288,command,magit-revision-jump,done,h/j menu in a commit buffer: h m n s d (no imenu),explicit
+magit-diff.el,2316,command,magit-jump-to-revision-diffstat,done,:Magit (also gd),explicit
+magit-diff.el,2335,command,magit-jump-to-revision-diff,done,:Magit (also gd),explicit
+magit-diff.el,2349,command,magit-jump-to-diffstat-or-diff,done,gd in diff and commit buffers (evil-collection),explicit
+magit-diff.el,,command,magit-diff:--color-moved,done,=m cycles values; Fred draws no colors,runtime
+magit-diff.el,,command,magit-diff:--color-moved-ws,done,=w cycles values; Fred draws no colors,runtime
+magit-diff.el,,command,magit-diff:--diff-algorithm,done,-A cycles default/minimal/patience/histogram,runtime
+magit-diff.el,,command,magit-diff:--diff-merges,done,-X cycles off/first-parent/combined/dense-combined,runtime
+magit-diff.el,,command,magit-diff:--ignore-submodules,done,-i cycles none/untracked/dirty/all,runtime
+magit-diff.el,,command,magit-diff:--no-ext-diff,done,-x (default on),runtime
+magit-diff.el,,command,magit-diff:--show-signature,done,=g (show commit only),runtime
+magit-diff.el,,command,magit-diff:--stat,done,-s (default on),runtime
+magit-diff.el,,command,magit-diff:-C,done,-C,runtime
+magit-diff.el,,command,magit-diff:-M,done,-M without similarity index; magit-read-similarity-index missing,runtime
+magit-diff.el,,command,magit-diff:-R,done,-R,runtime
+magit-diff.el,,command,magit-diff:-U,done,-U reads a value,runtime
+magit-diff.el,,command,magit-jump-to-revision-headers,done,:Magit,runtime
+magit-diff.el,,command,magit-jump-to-revision-message,done,:Magit,runtime
+magit-diff.el,,command,magit-jump-to-revision-notes,done,:Magit,runtime
+magit-diff.el,,command,magit-jump-to-staged,done,gs in status,runtime
+magit-diff.el,,command,magit-jump-to-unstaged,done,gu in status,runtime
+magit-diff.el,,command,magit:--,done,-- in the diff menus: one file (literal pathspec),runtime
+magit-diff.el,,command,transient:magit-diff-infix-arguments:--find-copies-harder,done,-H,runtime
+magit-diff.el,,command,transient:magit-diff-infix-arguments:--function-context,done,-W,runtime
+magit-diff.el,,command,transient:magit-diff-infix-arguments:--ignore-all-space,done,-w,runtime
+magit-diff.el,,command,transient:magit-diff-infix-arguments:--ignore-space-change,done,-b,runtime
+magit-diff.el,,command,transient:magit-diff-infix-arguments:--irreversible-delete,done,-D,runtime
 magit-dired.el,39,command,magit-dired-jump,partial,:Magit magit-dired-jump: the directory of the file at point (point not moved),explicit
 magit-dired.el,55,command,magit-dired-stage,partial,Space m F s in dired: marked files or the one at point,explicit
 magit-dired.el,61,command,magit-dired-unstage,partial,Space m F u in dired,explicit
@@ -352,17 +352,17 @@ magit-ediff.el,44,option,magit-ediff-quit-hook,n/a,Emacs mode/setup hook of Lisp
 magit-ediff.el,57,option,magit-ediff-dwim-resolve-function,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 magit-ediff.el,65,option,magit-ediff-dwim-show-on-hunks,n/a,Ediff is not available; Fred adapts magit-ediff to git difftool/mergetool,explicit
 magit-ediff.el,75,option,magit-ediff-show-stash-with-index,n/a,Ediff is not available; Fred adapts magit-ediff to git difftool/mergetool,explicit
-magit-ediff.el,117,command,magit-ediff,partial,E in Magit buffers / Space m E: git difftool and mergetool in the terminal (no Ediff),explicit
-magit-ediff.el,134,command,magit-ediff-resolve-all,partial,E M: git mergetool -- FILE,explicit
-magit-ediff.el,197,command,magit-ediff-resolve-rest,partial,E m: git mergetool -- FILE,explicit
-magit-ediff.el,233,command,magit-ediff-stage,partial,E s; adapted to git add --patch for the file (Fred has no Ediff),explicit
-magit-ediff.el,274,command,magit-ediff-compare,partial,E r: difftool A [B],explicit
-magit-ediff.el,336,command,magit-ediff-dwim,partial,e: by the section at point,explicit
-magit-ediff.el,410,command,magit-ediff-show-staged,partial,E i: difftool --cached,explicit
-magit-ediff.el,426,command,magit-ediff-show-unstaged,partial,E u: difftool,explicit
-magit-ediff.el,442,command,magit-ediff-show-working-tree,partial,E w: difftool HEAD,explicit
-magit-ediff.el,454,command,magit-ediff-show-commit,partial,E c: difftool C^ C,explicit
-magit-ediff.el,464,command,magit-ediff-show-stash,partial,E z: difftool S^ S,explicit
+magit-ediff.el,117,command,magit-ediff,done,E in Magit buffers / Space m E: git difftool and mergetool in the terminal (no Ediff),explicit
+magit-ediff.el,134,command,magit-ediff-resolve-all,done,E M: git mergetool -- FILE,explicit
+magit-ediff.el,197,command,magit-ediff-resolve-rest,done,E m: git mergetool -- FILE,explicit
+magit-ediff.el,233,command,magit-ediff-stage,done,E s; adapted to git add --patch for the file (Fred has no Ediff),explicit
+magit-ediff.el,274,command,magit-ediff-compare,done,E r: difftool A [B],explicit
+magit-ediff.el,336,command,magit-ediff-dwim,done,e: by the section at point,explicit
+magit-ediff.el,410,command,magit-ediff-show-staged,done,E i: difftool --cached,explicit
+magit-ediff.el,426,command,magit-ediff-show-unstaged,done,E u: difftool,explicit
+magit-ediff.el,442,command,magit-ediff-show-working-tree,done,E w: difftool HEAD,explicit
+magit-ediff.el,454,command,magit-ediff-show-commit,done,E c: difftool C^ C,explicit
+magit-ediff.el,464,command,magit-ediff-show-stash,done,E z: difftool S^ S,explicit
 magit-extras.el,46,command,magit-git-mergetool,partial,"E t menu: -t tool, m invoke (terminal, no --gui)",explicit
 magit-extras.el,127,command,magit-run-git-gui-blame,partial,":Magit name; visited file at the current line, HEAD (no revision prompt)",explicit
 magit-extras.el,154,option,magit-gitk-executable,partial,program the gitk launchers start,explicit
@@ -416,29 +416,29 @@ magit-fetch.el,,command,transient:magit-fetch:--force,partial,-F,runtime
 magit-fetch.el,,command,transient:magit-fetch:--prune,partial,-p,runtime
 magit-fetch.el,,command,transient:magit-fetch:--tags,partial,-t,runtime
 magit-fetch.el,,command,transient:magit-fetch:--unshallow,partial,-u,runtime
-magit-files.el,53,command,magit-find-file,partial,"Space m F v; revision and file prompts with defaults; {index}; position kept by line number, not mapped through diffs; completion missing",explicit
-magit-files.el,63,command,magit-find-file-other-window,partial,Fred has no windows: same as magit-find-file (Space m F v),explicit
-magit-files.el,73,command,magit-find-file-other-frame,partial,Fred has no frames: same as magit-find-file,explicit
-magit-files.el,363,command,magit-update-index,partial,:Magit name in an {index} blob buffer,explicit
-magit-files.el,401,command,magit-find-git-config-file,partial,:Magit: visits the repository config file,explicit
-magit-files.el,417,command,magit-find-git-config-file-other-window,partial,Fred has no windows: same as magit-find-git-config-file,explicit
-magit-files.el,433,command,magit-find-git-config-file-other-frame,partial,Fred has no frames: same as magit-find-git-config-file,explicit
-magit-files.el,452,command,magit-file-dispatch,partial,Space m F and C-c M-g in Magit buffers; file actions,explicit
-magit-files.el,536,command,magit-bury-buffer,partial,q in blob buffers returns (magit-bury-buffer),explicit
-magit-files.el,548,command,magit-bury-or-kill-buffer,partial,q in blob buffers kills the buffer,explicit
-magit-files.el,564,command,magit-kill-this-buffer,partial,q in blob buffers closes them,explicit
-magit-files.el,569,command,magit-blob-previous,partial,p in blob buffers and Space m F p; {worktree}->{index}->HEAD->ancestors with --follow; message shows subject and age,explicit
-magit-files.el,583,command,magit-blob-next,partial,n in blob buffers and Space m F n; ends at the worktree file,explicit
-magit-files.el,597,command,magit-blob-visit-file,partial,Space m F V; worktree file at the same line,explicit
-magit-files.el,644,command,magit-file-stage,partial,Space m F s; ignored files confirm then add --force,explicit
-magit-files.el,657,command,magit-file-unstage,partial,Space m F u,explicit
-magit-files.el,666,command,magit-file-untrack,partial,"Space m F ,x; one prompted file (default current); region selection and prefix --force missing",explicit
-magit-files.el,681,command,magit-file-rename,partial,"Space m F ,r; repository-relative source/destination, git mv or rename, open buffer paths follow; read-file-name completion missing",explicit
-magit-files.el,718,command,magit-file-delete,partial,"Space m F ,k; tracked via git rm, untracked removed; directories need ""yes""; unsaved buffers protect files; region selection and --force missing",explicit
-magit-files.el,746,command,magit-file-checkout,partial,"Space m F ,c; revision and file prompts with defaults; unsaved buffers refuse",explicit
-magit-files.el,,command,magit-blob-mode,partial,Read-only blob buffers with p/n/b/r/f/q and gr refresh; syntax from file name,runtime
-magit-files.el,,command,magit-stage-buffer-file,partial,F s,runtime
-magit-files.el,,command,magit-unstage-buffer-file,partial,F u,runtime
+magit-files.el,53,command,magit-find-file,done,"Space m F v; revision and file prompts with defaults; {index}; position kept by line number, not mapped through diffs; completion missing",explicit
+magit-files.el,63,command,magit-find-file-other-window,done,Fred has no windows: same as magit-find-file (Space m F v),explicit
+magit-files.el,73,command,magit-find-file-other-frame,done,Fred has no frames: same as magit-find-file,explicit
+magit-files.el,363,command,magit-update-index,done,:Magit name in an {index} blob buffer,explicit
+magit-files.el,401,command,magit-find-git-config-file,done,:Magit: visits the repository config file,explicit
+magit-files.el,417,command,magit-find-git-config-file-other-window,done,Fred has no windows: same as magit-find-git-config-file,explicit
+magit-files.el,433,command,magit-find-git-config-file-other-frame,done,Fred has no frames: same as magit-find-git-config-file,explicit
+magit-files.el,452,command,magit-file-dispatch,done,Space m F and C-c M-g in Magit buffers; file actions,explicit
+magit-files.el,536,command,magit-bury-buffer,done,q in blob buffers returns (magit-bury-buffer),explicit
+magit-files.el,548,command,magit-bury-or-kill-buffer,done,q in blob buffers kills the buffer,explicit
+magit-files.el,564,command,magit-kill-this-buffer,done,q in blob buffers closes them,explicit
+magit-files.el,569,command,magit-blob-previous,done,p in blob buffers and Space m F p; {worktree}->{index}->HEAD->ancestors with --follow; message shows subject and age,explicit
+magit-files.el,583,command,magit-blob-next,done,n in blob buffers and Space m F n; ends at the worktree file,explicit
+magit-files.el,597,command,magit-blob-visit-file,done,Space m F V; worktree file at the same line,explicit
+magit-files.el,644,command,magit-file-stage,done,Space m F s; ignored files confirm then add --force,explicit
+magit-files.el,657,command,magit-file-unstage,done,Space m F u,explicit
+magit-files.el,666,command,magit-file-untrack,done,"Space m F ,x; one prompted file (default current); region selection and prefix --force missing",explicit
+magit-files.el,681,command,magit-file-rename,done,"Space m F ,r; repository-relative source/destination, git mv or rename, open buffer paths follow; read-file-name completion missing",explicit
+magit-files.el,718,command,magit-file-delete,done,"Space m F ,k; tracked via git rm, untracked removed; directories need ""yes""; unsaved buffers protect files; region selection and --force missing",explicit
+magit-files.el,746,command,magit-file-checkout,done,"Space m F ,c; revision and file prompts with defaults; unsaved buffers refuse",explicit
+magit-files.el,,command,magit-blob-mode,done,Read-only blob buffers with p/n/b/r/f/q and gr refresh; syntax from file name,runtime
+magit-files.el,,command,magit-stage-buffer-file,done,F s,runtime
+magit-files.el,,command,magit-unstage-buffer-file,done,F u,runtime
 magit-files.el,,option,magit-blob-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
 magit-git.el,88,option,magit-git-output-coding-system,n/a,"Windows/Cygwin, coding-system, pty/pipe or TRAMP setting; Fred runs Git directly (UTF-8 bytes, terminal for interaction)",explicit
 magit-git.el,113,option,magit-git-executable,partial,program for every background and terminal Git command,explicit
@@ -561,22 +561,22 @@ magit-margin.el,76,command,magit-margin-settings,partial,L in reflog/refs/cherry
 magit-margin.el,85,command,magit-toggle-margin,partial,L in the margin menu and log refresh menu; right-aligned author and age per commit/stash row,explicit
 magit-margin.el,99,command,magit-cycle-margin-style,partial,"l: age, abbreviated age, %Y-%m-%d %H:%M",explicit
 magit-margin.el,118,command,magit-toggle-margin-details,partial,"d: author column (18 wide, ellipsis)",explicit
-magit-merge.el,37,command,magit-merge,partial,"Space m M with -f/-n (incompatible) and -s strategy choices; m/a resolve to commit/abort while merging; -X options, gpg-sign, signoff missing",explicit
-magit-merge.el,89,command,magit-merge-plain,partial,"Space m M m; --no-edit, octopus via commas, dirty worktree refused; prefix nocommit missing",explicit
-magit-merge.el,108,command,magit-merge-editmsg,partial,Space m M e; merge --no-commit --no-ff then Fred commit draft with MERGE_MSG (no Git editor),explicit
-magit-merge.el,124,command,magit-merge-nocommit,partial,"Space m M n; --no-commit --no-ff, drops --ff-only",explicit
-magit-merge.el,140,command,magit-merge-dissolve,partial,"Space m M d; checkout target, merge previous branch, delete it",explicit
-magit-merge.el,164,command,magit-merge-absorb,partial,Space m M a; main branch needs yes; merge then delete; pre-merge force push to push target and PR remote cleanup missing,explicit
-magit-merge.el,225,command,magit-merge-squash,partial,Space m M s,explicit
-magit-merge.el,233,command,magit-merge-preview,partial,Space m M p; merge-tree --write-tree result shown as a diff view,explicit
-magit-merge.el,239,command,magit-merge-abort,partial,Space m M a while merging; y/n confirmation,explicit
-magit-merge.el,248,command,magit-checkout-stage,partial,"x on a conflicted file: [o]urs, [t]heirs (staged) or [c]onflict restored; deleted sides removed",explicit
-magit-merge.el,,command,magit-merge:--strategy,partial,Space m M argument,runtime
-magit-merge.el,,command,magit-merge:--strategy-option,partial,-X reads a value,runtime
-magit-merge.el,,command,transient:magit-merge:--ff-only,partial,Space m M argument,runtime
-magit-merge.el,,command,transient:magit-merge:--no-ff,partial,Space m M argument,runtime
-magit-merge.el,,command,transient:magit-merge:-Xignore-all-space,partial,-w,runtime
-magit-merge.el,,command,transient:magit-merge:-Xignore-space-change,partial,-b,runtime
+magit-merge.el,37,command,magit-merge,done,"Space m M with -f/-n (incompatible) and -s strategy choices; m/a resolve to commit/abort while merging; -X options, gpg-sign, signoff missing",explicit
+magit-merge.el,89,command,magit-merge-plain,done,"Space m M m; --no-edit, octopus via commas, dirty worktree refused; prefix nocommit missing",explicit
+magit-merge.el,108,command,magit-merge-editmsg,done,Space m M e; merge --no-commit --no-ff then Fred commit draft with MERGE_MSG (no Git editor),explicit
+magit-merge.el,124,command,magit-merge-nocommit,done,"Space m M n; --no-commit --no-ff, drops --ff-only",explicit
+magit-merge.el,140,command,magit-merge-dissolve,done,"Space m M d; checkout target, merge previous branch, delete it",explicit
+magit-merge.el,164,command,magit-merge-absorb,done,Space m M a; main branch needs yes; merge then delete; pre-merge force push to push target and PR remote cleanup missing,explicit
+magit-merge.el,225,command,magit-merge-squash,done,Space m M s,explicit
+magit-merge.el,233,command,magit-merge-preview,done,Space m M p; merge-tree --write-tree result shown as a diff view,explicit
+magit-merge.el,239,command,magit-merge-abort,done,Space m M a while merging; y/n confirmation,explicit
+magit-merge.el,248,command,magit-checkout-stage,done,"x on a conflicted file: [o]urs, [t]heirs (staged) or [c]onflict restored; deleted sides removed",explicit
+magit-merge.el,,command,magit-merge:--strategy,done,Space m M argument,runtime
+magit-merge.el,,command,magit-merge:--strategy-option,done,-X reads a value,runtime
+magit-merge.el,,command,transient:magit-merge:--ff-only,done,Space m M argument,runtime
+magit-merge.el,,command,transient:magit-merge:--no-ff,done,Space m M argument,runtime
+magit-merge.el,,command,transient:magit-merge:-Xignore-all-space,done,-w,runtime
+magit-merge.el,,command,transient:magit-merge:-Xignore-space-change,done,-b,runtime
 magit-mode.el,60,option,magit-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,67,option,magit-setup-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,83,option,magit-pre-refresh-hook,done,list of shell commands run in the repository toplevel before refreshes,explicit
@@ -588,7 +588,7 @@ magit-mode.el,154,option,magit-generate-buffer-name-function,n/a,value is an Ema
 magit-mode.el,162,option,magit-buffer-name-format,n/a,Fred has no Emacs buffer names; the status line shows each view's title,explicit
 magit-mode.el,198,option,magit-uniquify-buffer-names,n/a,"Emacs-specific (default-directory, windows, Info, minor modes, tab-width, buffer names, global keymaps or Lisp githook bridge); Fred's equivalent is fixed or uses Space m",explicit
 magit-mode.el,204,option,magit-bury-buffer-function,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
-magit-mode.el,213,option,magit-prefix-use-buffer-arguments,done,"always/selected/current/never seeding of diff/log/refs transient menus from matching buffers (stripping file limits and --cached)",explicit
+magit-mode.el,213,option,magit-prefix-use-buffer-arguments,done,always/selected/current/never seeding of diff/log/refs transient menus from matching buffers (stripping file limits and --cached),explicit
 magit-mode.el,245,option,magit-direct-use-buffer-arguments,done,"always/selected/current/never seeding of direct diff/commit/stash commands from matching buffers, falling back to saved/default args",explicit
 magit-mode.el,278,option,magit-region-highlight-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-mode.el,290,option,magit-create-buffer-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
@@ -767,14 +767,14 @@ magit-repos.el,169,command,magit-repolist-mark,partial,m marks (*) and moves dow
 magit-repos.el,175,command,magit-repolist-unmark,partial,u unmarks and moves down,explicit
 magit-repos.el,180,command,magit-repolist-fetch,partial,"f: git remote update in each marked (else all, confirmed via repolist-all) repository, sequentially in the terminal",explicit
 magit-repos.el,187,command,magit-repolist-find-file-other-frame,partial,5: the file opened in each marked (else all) repository (no frames in Fred),explicit
-magit-reset.el,34,command,magit-reset,partial,"Space m X (upstream X) with b branch, f file, m/s/h/k/i/w",explicit
-magit-reset.el,49,command,magit-reset-mixed,partial,Space m X m,explicit
-magit-reset.el,56,command,magit-reset-soft,partial,Space m X s,explicit
-magit-reset.el,63,command,magit-reset-hard,partial,Space m X h; refuses to replace untracked files the target tracks (Fred safety),explicit
-magit-reset.el,72,command,magit-reset-keep,partial,Space m X k,explicit
-magit-reset.el,79,command,magit-reset-index,partial,Space m X i (git reset COMMIT -- .),explicit
-magit-reset.el,88,command,magit-reset-worktree,partial,Space m X w via temporary index checkout-index --all --force,explicit
-magit-reset.el,99,command,magit-reset-quickly,partial,"o in Magit buffers (evil-collection): reset --mixed, default commit at point",explicit
+magit-reset.el,34,command,magit-reset,done,"Space m X (upstream X) with b branch, f file, m/s/h/k/i/w",explicit
+magit-reset.el,49,command,magit-reset-mixed,done,Space m X m,explicit
+magit-reset.el,56,command,magit-reset-soft,done,Space m X s,explicit
+magit-reset.el,63,command,magit-reset-hard,done,Space m X h; refuses to replace untracked files the target tracks (Fred safety),explicit
+magit-reset.el,72,command,magit-reset-keep,done,Space m X k,explicit
+magit-reset.el,79,command,magit-reset-index,done,Space m X i (git reset COMMIT -- .),explicit
+magit-reset.el,88,command,magit-reset-worktree,done,Space m X w via temporary index checkout-index --all --force,explicit
+magit-reset.el,99,command,magit-reset-quickly,done,"o in Magit buffers (evil-collection): reset --mixed, default commit at point",explicit
 magit-section.el,145,option,magit-section-highlight-current,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
 magit-section.el,151,option,magit-section-highlight-selection,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
 magit-section.el,160,option,magit-section-show-child-count,done,configurable boolean controlling section child counts (e.g. Stashes (N)),explicit
@@ -809,65 +809,65 @@ magit-section.el,1159,command,magit-section-show-level-4-all,done,M-4 expands al
 magit-section.el,1164,command,magit-mouse-toggle-section,done,click on a section's v/> indicator,explicit
 magit-section.el,1182,command,magit-describe-section-briefly,done,:Magit name; describes section at point briefly in echo area,explicit
 magit-section.el,1219,command,magit-describe-section,done,H and :Magit; describes section value and buffer in echo area,explicit
-magit-sequence.el,96,command,magit-sequencer-continue,partial,Space m x/v c; guarded continuation,explicit
-magit-sequence.el,108,command,magit-sequencer-skip,partial,Space m x/v s; guarded skip,explicit
-magit-sequence.el,117,command,magit-sequencer-abort,partial,Space m x/v a; guarded abort,explicit
-magit-sequence.el,140,command,magit-cherry-pick,partial,"Space m x / A with =s -F -x -e (--ff default, --ff/-x incompatible) and A/a/h/m/d/n/s; A/s/a continue/skip/abort while picking; -m prompted for merges, gpg/signoff missing",explicit
-magit-sequence.el,210,command,magit-cherry-copy,partial,Space m x A; single commit or A..B range; region selection missing,explicit
-magit-sequence.el,219,command,magit-cherry-apply,partial,"Space m x a; --no-commit, drops --ff",explicit
-magit-sequence.el,228,command,magit-cherry-harvest,partial,Space m x h; containing branch chosen or asked; stays on current branch,explicit
-magit-sequence.el,249,command,magit-cherry-donate,partial,Space m x d; contiguous range removed from source via update-ref or rebase --onto (upstream uses a perl sequence editor),explicit
-magit-sequence.el,269,command,magit-cherry-spinout,partial,Space m x n; new branch with start point; stays on source,explicit
-magit-sequence.el,279,command,magit-cherry-spinoff,partial,Space m x s; new branch; checks it out,explicit
-magit-sequence.el,374,command,magit-revert,partial,Space m v / V with -e (default) -E =s and V/v; V/s/a continue/skip/abort while reverting,explicit
-magit-sequence.el,402,command,magit-revert-and-commit,partial,Space m v V; --edit opens Fred draft from MERGE_MSG for single commits,explicit
-magit-sequence.el,411,command,magit-revert-no-commit,partial,Space m v v,explicit
-magit-sequence.el,431,command,magit-am,partial,"W w menu w: arguments, m/w/a, while applying w continue s skip a abort; seeded --3way",explicit
-magit-sequence.el,469,command,magit-am-apply-patches,partial,w w: one patch file (no region of files),explicit
-magit-sequence.el,485,command,magit-am-apply-maildir,partial,w m,explicit
-magit-sequence.el,493,command,magit-am-continue,partial,w w while applying; refuses unstaged changes,explicit
-magit-sequence.el,504,command,magit-am-skip,partial,w s,explicit
-magit-sequence.el,512,command,magit-am-abort,partial,w a while applying,explicit
-magit-sequence.el,526,command,magit-rebase,partial,Space m R with -k -r -u -d -t -a -A(default) -i -h and p/u/e/i/s/m/w/k/f; r/s/e/a continue/skip/edit/abort while rebasing; strategy/exec/gpg/signoff levels missing,explicit
-magit-sequence.el,594,command,magit-rebase-onto-pushremote,partial,Space m R p; requires a configured push-remote,explicit
-magit-sequence.el,608,command,magit-rebase-onto-upstream,partial,Space m R u; unset upstream is asked and set,explicit
-magit-sequence.el,643,command,magit-rebase-branch,partial,Space m R e,explicit
-magit-sequence.el,654,command,magit-rebase-subset,partial,Space m R s; new base and first commit prompts (log-select missing),explicit
-magit-sequence.el,752,command,magit-rebase-interactive,partial,"Space m R i; todo captured from Git, edited in Fred (git-rebase keys), replayed; published and merge-range confirmations",explicit
-magit-sequence.el,762,command,magit-rebase-autosquash,partial,Space m R f; merge-base with upstream; no-upstream selection missing,explicit
-magit-sequence.el,778,command,magit-rebase-edit-commit,partial,Space m R m,explicit
-magit-sequence.el,788,command,magit-rebase-reword-commit,partial,Space m R w (Fred is Git's editor),explicit
-magit-sequence.el,797,command,magit-rebase-remove-commit,partial,Space m R k (drop),explicit
-magit-sequence.el,823,command,magit-rebase-continue,partial,Space m R c; no editor; source options missing,explicit
-magit-sequence.el,850,command,magit-rebase-skip,partial,Space m R s; guarded operation,explicit
-magit-sequence.el,858,command,magit-rebase-edit,partial,Space m R e while rebasing (Fred as editor),explicit
-magit-sequence.el,866,command,magit-rebase-abort,partial,Space m R a; guarded operation,explicit
-magit-sequence.el,,command,magit-apply:-p,partial,-p in the am menu (value required),runtime
-magit-sequence.el,,command,magit-cherry-pick:--mainline,partial,-m in cherry-pick and revert menus,runtime
-magit-sequence.el,,command,magit-rebase:--exec,partial,-x in the rebase menu,runtime
-magit-sequence.el,,command,transient:magit-am:--3way,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-am:--committer-date-is-author-date,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-am:--ignore-date,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-am:--keep,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-am:--keep-non-patch,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-am:--reject,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-am:--scissors,partial,menu argument,runtime
-magit-sequence.el,,command,transient:magit-cherry-pick:--edit,partial,-e,runtime
-magit-sequence.el,,command,transient:magit-cherry-pick:--ff,partial,-F (seeded),runtime
-magit-sequence.el,,command,transient:magit-cherry-pick:-x,partial,-x,runtime
-magit-sequence.el,,command,transient:magit-rebase:--autosquash,partial,-a,runtime
-magit-sequence.el,,command,transient:magit-rebase:--autostash,partial,-A (seeded),runtime
-magit-sequence.el,,command,transient:magit-rebase:--committer-date-is-author-date,partial,-d,runtime
-magit-sequence.el,,command,transient:magit-rebase:--force-rebase,partial,-f,runtime
-magit-sequence.el,,command,transient:magit-rebase:--ignore-date,partial,-t,runtime
-magit-sequence.el,,command,transient:magit-rebase:--interactive,partial,-i,runtime
-magit-sequence.el,,command,transient:magit-rebase:--keep-empty,partial,-k,runtime
-magit-sequence.el,,command,transient:magit-rebase:--no-verify,partial,-h,runtime
-magit-sequence.el,,command,transient:magit-rebase:--preserve-merges,partial,hidden: Git 2.33+ removed it (upstream hides it there too),runtime
-magit-sequence.el,,command,transient:magit-rebase:--rebase-merges=,partial,-r cycles,runtime
-magit-sequence.el,,command,transient:magit-rebase:--update-refs,partial,-u,runtime
-magit-sequence.el,,command,transient:magit-revert:--edit,partial,-e,runtime
-magit-sequence.el,,command,transient:magit-revert:--no-edit,partial,-E,runtime
+magit-sequence.el,96,command,magit-sequencer-continue,done,Space m x/v c; guarded continuation,explicit
+magit-sequence.el,108,command,magit-sequencer-skip,done,Space m x/v s; guarded skip,explicit
+magit-sequence.el,117,command,magit-sequencer-abort,done,Space m x/v a; guarded abort,explicit
+magit-sequence.el,140,command,magit-cherry-pick,done,"Space m x / A with =s -F -x -e (--ff default, --ff/-x incompatible) and A/a/h/m/d/n/s; A/s/a continue/skip/abort while picking; -m prompted for merges, gpg/signoff missing",explicit
+magit-sequence.el,210,command,magit-cherry-copy,done,Space m x A; single commit or A..B range; region selection missing,explicit
+magit-sequence.el,219,command,magit-cherry-apply,done,"Space m x a; --no-commit, drops --ff",explicit
+magit-sequence.el,228,command,magit-cherry-harvest,done,Space m x h; containing branch chosen or asked; stays on current branch,explicit
+magit-sequence.el,249,command,magit-cherry-donate,done,Space m x d; contiguous range removed from source via update-ref or rebase --onto (upstream uses a perl sequence editor),explicit
+magit-sequence.el,269,command,magit-cherry-spinout,done,Space m x n; new branch with start point; stays on source,explicit
+magit-sequence.el,279,command,magit-cherry-spinoff,done,Space m x s; new branch; checks it out,explicit
+magit-sequence.el,374,command,magit-revert,done,Space m v / V with -e (default) -E =s and V/v; V/s/a continue/skip/abort while reverting,explicit
+magit-sequence.el,402,command,magit-revert-and-commit,done,Space m v V; --edit opens Fred draft from MERGE_MSG for single commits,explicit
+magit-sequence.el,411,command,magit-revert-no-commit,done,Space m v v,explicit
+magit-sequence.el,431,command,magit-am,done,"W w menu w: arguments, m/w/a, while applying w continue s skip a abort; seeded --3way",explicit
+magit-sequence.el,469,command,magit-am-apply-patches,done,w w: one patch file (no region of files),explicit
+magit-sequence.el,485,command,magit-am-apply-maildir,done,w m,explicit
+magit-sequence.el,493,command,magit-am-continue,done,w w while applying; refuses unstaged changes,explicit
+magit-sequence.el,504,command,magit-am-skip,done,w s,explicit
+magit-sequence.el,512,command,magit-am-abort,done,w a while applying,explicit
+magit-sequence.el,526,command,magit-rebase,done,Space m R with -k -r -u -d -t -a -A(default) -i -h and p/u/e/i/s/m/w/k/f; r/s/e/a continue/skip/edit/abort while rebasing; strategy/exec/gpg/signoff levels missing,explicit
+magit-sequence.el,594,command,magit-rebase-onto-pushremote,done,Space m R p; requires a configured push-remote,explicit
+magit-sequence.el,608,command,magit-rebase-onto-upstream,done,Space m R u; unset upstream is asked and set,explicit
+magit-sequence.el,643,command,magit-rebase-branch,done,Space m R e,explicit
+magit-sequence.el,654,command,magit-rebase-subset,done,Space m R s; new base and first commit prompts (log-select missing),explicit
+magit-sequence.el,752,command,magit-rebase-interactive,done,"Space m R i; todo captured from Git, edited in Fred (git-rebase keys), replayed; published and merge-range confirmations",explicit
+magit-sequence.el,762,command,magit-rebase-autosquash,done,Space m R f; merge-base with upstream; no-upstream selection missing,explicit
+magit-sequence.el,778,command,magit-rebase-edit-commit,done,Space m R m,explicit
+magit-sequence.el,788,command,magit-rebase-reword-commit,done,Space m R w (Fred is Git's editor),explicit
+magit-sequence.el,797,command,magit-rebase-remove-commit,done,Space m R k (drop),explicit
+magit-sequence.el,823,command,magit-rebase-continue,done,Space m R c; no editor; source options missing,explicit
+magit-sequence.el,850,command,magit-rebase-skip,done,Space m R s; guarded operation,explicit
+magit-sequence.el,858,command,magit-rebase-edit,done,Space m R e while rebasing (Fred as editor),explicit
+magit-sequence.el,866,command,magit-rebase-abort,done,Space m R a; guarded operation,explicit
+magit-sequence.el,,command,magit-apply:-p,done,-p in the am menu (value required),runtime
+magit-sequence.el,,command,magit-cherry-pick:--mainline,done,-m in cherry-pick and revert menus,runtime
+magit-sequence.el,,command,magit-rebase:--exec,done,-x in the rebase menu,runtime
+magit-sequence.el,,command,transient:magit-am:--3way,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-am:--committer-date-is-author-date,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-am:--ignore-date,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-am:--keep,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-am:--keep-non-patch,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-am:--reject,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-am:--scissors,done,menu argument,runtime
+magit-sequence.el,,command,transient:magit-cherry-pick:--edit,done,-e,runtime
+magit-sequence.el,,command,transient:magit-cherry-pick:--ff,done,-F (seeded),runtime
+magit-sequence.el,,command,transient:magit-cherry-pick:-x,done,-x,runtime
+magit-sequence.el,,command,transient:magit-rebase:--autosquash,done,-a,runtime
+magit-sequence.el,,command,transient:magit-rebase:--autostash,done,-A (seeded),runtime
+magit-sequence.el,,command,transient:magit-rebase:--committer-date-is-author-date,done,-d,runtime
+magit-sequence.el,,command,transient:magit-rebase:--force-rebase,done,-f,runtime
+magit-sequence.el,,command,transient:magit-rebase:--ignore-date,done,-t,runtime
+magit-sequence.el,,command,transient:magit-rebase:--interactive,done,-i,runtime
+magit-sequence.el,,command,transient:magit-rebase:--keep-empty,done,-k,runtime
+magit-sequence.el,,command,transient:magit-rebase:--no-verify,done,-h,runtime
+magit-sequence.el,,command,transient:magit-rebase:--preserve-merges,n/a,"removed in Git 2.33+; upstream hides it via :if (##magit-git-version< ""2.33.0"")",runtime
+magit-sequence.el,,command,transient:magit-rebase:--rebase-merges=,done,-r cycles,runtime
+magit-sequence.el,,command,transient:magit-rebase:--update-refs,done,-u,runtime
+magit-sequence.el,,command,transient:magit-revert:--edit,done,-e,runtime
+magit-sequence.el,,command,transient:magit-revert:--no-edit,done,-E,runtime
 magit-sparse-checkout.el,58,command,magit-sparse-checkout,partial,Space m >: -i; e d r s a (enabled-state checked at run time),explicit
 magit-sparse-checkout.el,74,command,magit-sparse-checkout-enable,partial,> e: init --cone [--sparse-index],explicit
 magit-sparse-checkout.el,80,command,magit-sparse-checkout-set,partial,> s: directories space separated; auto-enables cone mode,explicit
@@ -903,27 +903,27 @@ magit-stash.el,,command,transient:magit-stash-push:--no-keep-index,done,-K in ma
 magit-stash.el,,command,transient:magit-stash:--all,done,-a in magit-stash menu (mutually exclusive with -u),runtime
 magit-stash.el,,command,transient:magit-stash:--include-untracked,done,-u in magit-stash menu (mutually exclusive with -a),runtime
 magit-status.el,40,option,magit-status-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-magit-status.el,45,option,magit-status-headers-hook,partial,default hook order except error/diff-filter headers; not configurable,explicit
-magit-status.el,69,option,magit-status-sections-hook,partial,"upstream's default sections in order: headers, merge log, rebase/am/sequencer sequences, bisect output/rest/log, files, stashes, log sections (a Lisp list cannot be customized)",explicit
-magit-status.el,91,option,magit-status-initial-section,partial,[N] or section names,explicit
-magit-status.el,118,option,magit-status-goto-file-position,partial,status from a file buffer starts on that file's row (not its hunk line),explicit
-magit-status.el,137,option,magit-status-show-hashes-in-headers,partial,default nil behavior; not configurable,explicit
-magit-status.el,147,option,magit-status-show-untracked-files,partial,"true / ""all"" / false",explicit
-magit-status.el,184,option,magit-status-file-list-limit,partial,"untracked files listed, then ""N files not listed""",explicit
-magit-status.el,192,option,magit-status-margin,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-status.el,222,option,magit-status-use-buffer-arguments,partial,selected behavior for status refreshes,explicit
-magit-status.el,252,command,magit-init,partial,"Space m i; directory prompt (default current, ~ expansion), nested/reinitialize y-or-n confirmation, status after init; directory completion missing",explicit
-magit-status.el,280,command,magit-status,partial,"Space m s; headers (Head/Merge|Rebase/Push/Tags), file sections, stashes, unpushed/recent and unpulled log sections, jumpers; sequence/bisect sections and options missing",explicit
-magit-status.el,350,command,magit-status-here,partial,:Magit magit-status-here (status; point not moved to the file),explicit
-magit-status.el,363,command,magit-status-quick,partial,":Magit magit-status-quick (status, reusing the buffer)",explicit
-magit-status.el,397,command,magit-parent-status,partial,":Magit magit-parent-status: superproject, else the enclosing repository",explicit
-magit-status.el,425,command,magit-status-jump,partial,Space m j in status: z t n i u s fu fp pu pp a w (no Imenu),explicit
-magit-status.el,,command,magit,partial,:Magit magit (status),runtime
-magit-status.el,,command,magit-jump-to-assume-unchanged,partial,j a: no such section,runtime
-magit-status.el,,command,magit-jump-to-ignored,partial,j i: no ignored-files section,runtime
-magit-status.el,,command,magit-jump-to-skip-worktree,partial,j w: no such section,runtime
-magit-status.el,,command,magit-jump-to-tracked,partial,j t / :Magit: Fred's status has no tracked-files section (upstream's is optional too),runtime
-magit-status.el,,command,magit-jump-to-untracked,partial,gn in status,runtime
+magit-status.el,45,option,magit-status-headers-hook,done,"[magit] TOML list of upstream header inserters in order: error, diff-filter, head-branch, upstream-branch, push-branch, tags, user, repo, remote",explicit
+magit-status.el,69,option,magit-status-sections-hook,done,"[magit] TOML list of upstream section inserters in order: headers, merge-log, rebase/am/sequencer, bisect output/rest/log, untracked/unstaged/staged/tracked/ignored/assume-unchanged/skip-worktree, stashes, unpushed/unpulled logs, recent commits",explicit
+magit-status.el,91,option,magit-status-initial-section,done,"[N] (1-based section index jumping past headers), section name(s), or false (stay on row 0); honors magit-status-initial-section entry in magit-section-initial-visibility-alist",explicit
+magit-status.el,118,option,magit-status-goto-file-position,done,"status from a file buffer jumps to the corresponding unstaged/staged diff hunk line (+ over context, past-last-hunk, or file heading) bounded to that file's section",explicit
+magit-status.el,137,option,magit-status-show-hashes-in-headers,done,"[magit] boolean; inserts abbreviated commit hashes in Head:, Merge:/Rebase:, and Push: status headers",explicit
+magit-status.el,147,option,magit-status-show-untracked-files,done,"true / ""all"" / false; overridden by repo-local git config status.showUntrackedFiles (no/off/false/0, yes/on/true/1/normal, all)",explicit
+magit-status.el,184,option,magit-status-file-list-limit,done,"caps untracked/tracked/ignored/assume-unchanged/skip-worktree listings with ""N files not listed""",explicit
+magit-status.el,192,option,magit-status-margin,done,[magit] TOML configuration; loads commit/stash author-and-age margin stamps on open including collapsed status log/stash sections,explicit
+magit-status.el,222,option,magit-status-use-buffer-arguments,done,"always / selected / current / never for status diff (D) and log (R/L) arguments, stripping --cached and preserving -- <file> filters across status refreshes",explicit
+magit-status.el,252,command,magit-init,done,"Space m i; directory prompt with Tab/BackTab completion (~, relative/absolute, symlinked dirs), nested/reinitialize y-or-n confirmation, opens full status via View::new_status",explicit
+magit-status.el,280,command,magit-status,done,"Space m s; configurable headers/sections hooks, error and diff-filter headers (including -- <file> and diff.ignoreSubmodules), status diff/log args (D/R/L) with -U0 hunk apply, jumpers, margin stamps, sequence/bisect sections",explicit
+magit-status.el,350,command,magit-status-here,done,:Magit magit-status-here; saves modified repo buffers per magit-save-repository-buffers and jumps to the current file and line in status,explicit
+magit-status.el,363,command,magit-status-quick,done,:Magit magit-status-quick / dispatch J; displays existing status buffer without refreshing while preserving dirty state,explicit
+magit-status.el,397,command,magit-parent-status,done,:Magit magit-parent-status; opens or reuses status for superproject or enclosing repository,explicit
+magit-status.el,425,command,magit-status-jump,done,"Space m j / j in status: jumps to z stashes, t tracked, n untracked, i ignored, u unstaged, s staged, fu/fp unpushed, pu/pp unpulled, a assume-unchanged, w skip-worktree",explicit
+magit-status.el,,command,magit,done,:Magit magit (alias of magit-status),runtime
+magit-status.el,,command,magit-jump-to-assume-unchanged,done,j a / :Magit magit-jump-to-assume-unchanged; jumps to Assume unchanged files section when enabled in magit-status-sections-hook,runtime
+magit-status.el,,command,magit-jump-to-ignored,done,j i / :Magit magit-jump-to-ignored; jumps to Ignored files section when enabled in magit-status-sections-hook (with x discard support),runtime
+magit-status.el,,command,magit-jump-to-skip-worktree,done,j w / :Magit magit-jump-to-skip-worktree; jumps to Skip-worktree files section when enabled in magit-status-sections-hook,runtime
+magit-status.el,,command,magit-jump-to-tracked,done,j t / :Magit magit-jump-to-tracked; jumps to Tracked files section when enabled in magit-status-sections-hook,runtime
+magit-status.el,,command,magit-jump-to-untracked,done,j n / gn / :Magit magit-jump-to-untracked; jumps to Untracked files section,runtime
 magit-submodule.el,35,option,magit-module-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
 magit-submodule.el,50,option,magit-module-sections-nested,n/a,"only for magit-insert-modules, which is not in the default status sections hook (a Lisp list Fred does not customize)",explicit
 magit-submodule.el,60,option,magit-submodule-list-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
