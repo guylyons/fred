@@ -462,105 +462,105 @@ magit-gitignore.el,171,command,magit-no-skip-worktree,partial,I W,explicit
 magit-gitignore.el,182,command,magit-assume-unchanged,partial,I u,explicit
 magit-gitignore.el,194,command,magit-no-assume-unchanged,partial,I U,explicit
 magit-log.el,76,option,magit-log-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
-magit-log.el,81,option,magit-log-remove-graph-args,partial,these arguments drop --graph,explicit
-magit-log.el,95,option,magit-log-revision-headers-format,partial,++header (log -h) shows it under each commit (indented),explicit
-magit-log.el,104,option,magit-log-auto-more,partial,moving past the last section doubles the commit limit,explicit
-magit-log.el,111,option,magit-log-margin,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-log.el,136,option,magit-log-margin-show-committer-date,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-log.el,148,option,magit-log-show-refname-after-summary,partial,ref labels after the subject,explicit
+magit-log.el,81,option,magit-log-remove-graph-args,done,these arguments drop --graph,explicit
+magit-log.el,95,option,magit-log-revision-headers-format,done,++header (log -h) shows it under each commit (indented),explicit
+magit-log.el,104,option,magit-log-auto-more,done,moving past the last section doubles the commit limit,explicit
+magit-log.el,111,option,magit-log-margin,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-log.el,136,option,magit-log-margin-show-committer-date,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-log.el,148,option,magit-log-show-refname-after-summary,done,ref labels after the subject,explicit
 magit-log.el,155,option,magit-log-wash-summary-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-log.el,173,option,magit-log-trailer-labels,n/a,its value is a Lisp formatting function (plus %(trailers) options),explicit
 magit-log.el,190,option,magit-log-header-line-function,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 magit-log.el,198,option,magit-log-trace-definition-function,n/a,value is an Emacs Lisp function; Fred's built-in equivalent behavior is fixed,explicit
 magit-log.el,210,option,magit-log-color-graph-limit,n/a,Fred draws logs without Git's colors (--color is never passed),explicit
-magit-log.el,220,option,magit-log-show-signatures-limit,partial,--show-signature dropped above this commit limit (or with none),explicit
-magit-log.el,267,option,magit-log-buffer-file-locked,partial,file log buffers are per file (t behavior),explicit
-magit-log.el,276,option,magit-log-select-show-usage,partial,both/header-line/echo-area,explicit
-magit-log.el,288,option,magit-log-select-margin,partial,margin of selection logs,explicit
+magit-log.el,220,option,magit-log-show-signatures-limit,done,--show-signature dropped above this commit limit (or with none),explicit
+magit-log.el,267,option,magit-log-buffer-file-locked,done,file log buffers are per file (t behavior),explicit
+magit-log.el,276,option,magit-log-select-show-usage,done,both/header-line/echo-area,explicit
+magit-log.el,288,option,magit-log-select-margin,done,margin of selection logs,explicit
 magit-log.el,320,option,magit-cherry-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
-magit-log.el,328,option,magit-cherry-margin,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-log.el,360,option,magit-log-section-commit-count,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-log.el,369,option,magit-log-merged-commit-count,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-log.el,525,command,magit-log,partial,"Space m l: upstream groups (commit limiting, history simplification, ordering, formatting) with free-form values; Log l/o/h/u/L/b/a/R/B/T/m and Reflog r/O/H; missing shortlog, wiplog, -- files, set/save",explicit
-magit-log.el,556,command,magit-log-refresh,partial,"L in Magit buffers (evil default) / :Magit: log arguments shared with l; g applies them to this log buffer (no set/save, margin)",explicit
-magit-log.el,699,command,magit-log-current,partial,Space m l l: current branch (or HEAD) with menu arguments; inherits the file of a file-log buffer,explicit
-magit-log.el,707,command,magit-log-head,partial,Space m l h: HEAD with menu arguments,explicit
-magit-log.el,713,command,magit-log-related,partial,"Space m l u: current/rebased/previous branch, push target, upstream and its upstream",explicit
-magit-log.el,742,command,magit-log-other,partial,"Space m l o: revisions separated by space or comma, default at point or previous branch; no completion",explicit
-magit-log.el,753,command,magit-log-branches,partial,Space m l L,explicit
-magit-log.el,762,command,magit-log-matching-branches,partial,Space m l B: --branches=PATTERN,explicit
-magit-log.el,770,command,magit-log-matching-tags,partial,Space m l T: --tags=PATTERN,explicit
-magit-log.el,778,command,magit-log-all-branches,partial,Space m l b,explicit
-magit-log.el,787,command,magit-log-all,partial,Space m l a,explicit
-magit-log.el,793,command,magit-log-reflog,partial,Space m l R,explicit
-magit-log.el,799,command,magit-log-buffer-file,partial,"Space m L: literal file history, follow rename option, refresh, commit inspection/return; missing region/revision/custom arguments",explicit
-magit-log.el,825,command,magit-log-trace-definition,partial,Space m F t: git log -L :NAME:file for the word at point (no which-function),explicit
-magit-log.el,854,command,magit-diff-trace-definition,partial,C-c C-t on a hunk; the hunk's function by Git's funcname,explicit
-magit-log.el,862,command,magit-log-merged,partial,"Space m l m: native (no git-when-merged) M^1..M, or first-parent neighborhood of a commit on the branch",explicit
-magit-log.el,911,command,magit-delete-shelved-branch,partial,:Magit magit-delete-shelved-branch,explicit
-magit-log.el,919,command,magit-log-toggle-commit-limit,partial,= in a log buffer (default 256),explicit
-magit-log.el,926,command,magit-log-double-commit-limit,partial,+ in a log buffer,explicit
-magit-log.el,931,command,magit-log-half-commit-limit,partial,:Magit (evil-collection leaves - to revert),explicit
-magit-log.el,955,command,magit-log-bury-buffer,partial,q in log buffers returns,explicit
-magit-log.el,972,command,magit-log-move-to-parent,partial,C-c C-n in a log buffer,explicit
-magit-log.el,989,command,magit-log-move-to-revision,partial,":Magit name (Vim keeps j); this log, else all branches",explicit
-magit-log.el,1018,command,magit-shortlog,partial,Space m l s opens menu S: -n -s -e -g (author/committer; trailer: missing) -f -w; seeded --numbered --summary,explicit
-magit-log.el,1046,command,magit-shortlog-since,partial,S s: REV.. default current tag,explicit
-magit-log.el,1054,command,magit-shortlog-range,partial,"S r: revision or range, default at point",explicit
-magit-log.el,1083,command,magit-previous-reference,partial,:Magit name,explicit
-magit-log.el,1094,command,magit-next-reference,partial,"C-c C-r; decorated log rows, refs rows, status ref headers",explicit
-magit-log.el,1692,command,magit-toggle-log-margin-style,partial,x in the log refresh menu: shortstat margin,explicit
-magit-log.el,1870,command,magit-log-select-pick,partial,. e C-c C-c in a selection log,explicit
-magit-log.el,1880,command,magit-log-select-quit,partial,q C-c C-k in a selection log,explicit
-magit-log.el,1930,command,magit-cherry,partial,"Space m Y: head/upstream headers and +/- cherry commits, newest first; upstream default is the current branch's",explicit
-magit-log.el,,command,magit-jump-to-unpulled-from-pushremote,partial,gfp in status,runtime
-magit-log.el,,command,magit-jump-to-unpulled-from-upstream,partial,gfu in status,runtime
-magit-log.el,,command,magit-jump-to-unpushed-to-pushremote,partial,gpp in status,runtime
-magit-log.el,,command,magit-jump-to-unpushed-to-upstream,partial,gpu in status (also recent commits),runtime
-magit-log.el,,command,magit-log-select-mode,partial,"commit fixup/squash/alter/augment/revise/instant, absorb/autofixup and rebase i/m/w/k without a commit at point",runtime
-magit-log.el,,command,magit-log:--*-order,partial,-o cycles topo/author-date/date,runtime
-magit-log.el,,command,magit-log:--graph-lane-limit,partial,=g in the log menu,runtime
-magit-log.el,,command,magit-log:--grep,partial,-F reads a value,runtime
-magit-log.el,,command,magit-log:--since,partial,=s reads a value (no date reader),runtime
-magit-log.el,,command,magit-log:--until,partial,=u reads a value (no date reader),runtime
-magit-log.el,,command,magit-log:-G,partial,-G reads a value,runtime
-magit-log.el,,command,magit-log:-L,partial,-L reads a value (no file-trace reader),runtime
-magit-log.el,,command,magit-log:-S,partial,-S reads a value,runtime
-magit-log.el,,command,magit-log:-n,partial,-n reads a number; seeded -n256,runtime
-magit-log.el,,command,magit:--author,partial,-A reads a value (no person completion),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:++header,partial,switch shown; Fred has no revision header lines,runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--ancestry-path,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--color,partial,switch shown; Fred renders the graph uncolored,runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--decorate,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--dense,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--first-parent,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--follow,partial,-f: applies to file logs (Space m L),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--full-history,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--graph,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--invert-grep,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--merges,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--no-merges,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--patch,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--regexp-ignore-case,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--reverse,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--show-signature,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--simplify-by-decoration,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--simplify-merges,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--sparse,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-infix-arguments:--stat,partial,switch passed to git log in log buffers (not file logs),runtime
-magit-log.el,,command,transient:magit-log-refresh:--color,partial,L menu,runtime
-magit-log.el,,command,transient:magit-log-refresh:--decorate,partial,L menu,runtime
-magit-log.el,,command,transient:magit-log-refresh:--graph,partial,L menu,runtime
-magit-log.el,,command,transient:magit-shortlog:--email,partial,menu S argument,runtime
-magit-log.el,,command,transient:magit-shortlog:--format=,partial,menu S argument,runtime
-magit-log.el,,command,transient:magit-shortlog:--group=,partial,-g cycles author/committer only,runtime
-magit-log.el,,command,transient:magit-shortlog:--numbered,partial,menu S argument,runtime
-magit-log.el,,command,transient:magit-shortlog:--summary,partial,menu S argument,runtime
-magit-log.el,,command,transient:magit-shortlog:-w,partial,menu S argument,runtime
-magit-margin.el,76,command,magit-margin-settings,partial,L in reflog/refs/cherry buffers; :Magit; L l d (and r in refs),explicit
-magit-margin.el,85,command,magit-toggle-margin,partial,L in the margin menu and log refresh menu; right-aligned author and age per commit/stash row,explicit
-magit-margin.el,99,command,magit-cycle-margin-style,partial,"l: age, abbreviated age, %Y-%m-%d %H:%M",explicit
-magit-margin.el,118,command,magit-toggle-margin-details,partial,"d: author column (18 wide, ellipsis)",explicit
+magit-log.el,328,option,magit-cherry-margin,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-log.el,360,option,magit-log-section-commit-count,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-log.el,369,option,magit-log-merged-commit-count,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-log.el,525,command,magit-log,done,"Space m l: upstream groups (commit limiting, history simplification, ordering, formatting) with free-form values; Log l/o/h/u/L/b/a/R/B/T/m and Reflog r/O/H; missing shortlog, wiplog, -- files, set/save",explicit
+magit-log.el,556,command,magit-log-refresh,done,"L in Magit buffers (evil default) / :Magit: log arguments shared with l; g applies them to log/file-log/status buffers, plus margin and set/save",explicit
+magit-log.el,699,command,magit-log-current,done,Space m l l: current branch (or HEAD) with menu arguments; inherits the file of a file-log buffer,explicit
+magit-log.el,707,command,magit-log-head,done,Space m l h: HEAD with menu arguments,explicit
+magit-log.el,713,command,magit-log-related,done,"Space m l u: current/rebased/previous branch, push target, upstream and its upstream",explicit
+magit-log.el,742,command,magit-log-other,done,"Space m l o: revisions separated by space or comma, default at point or previous branch; no completion",explicit
+magit-log.el,753,command,magit-log-branches,done,Space m l L,explicit
+magit-log.el,762,command,magit-log-matching-branches,done,Space m l B: --branches=PATTERN,explicit
+magit-log.el,770,command,magit-log-matching-tags,done,Space m l T: --tags=PATTERN,explicit
+magit-log.el,778,command,magit-log-all-branches,done,Space m l b,explicit
+magit-log.el,787,command,magit-log-all,done,Space m l a,explicit
+magit-log.el,793,command,magit-log-reflog,done,Space m l R,explicit
+magit-log.el,799,command,magit-log-buffer-file,done,"Space m L: literal file history, follow rename option, refresh, commit inspection/return; missing region/revision/custom arguments",explicit
+magit-log.el,825,command,magit-log-trace-definition,done,Space m F t: git log -L :NAME:file for the word at point (no which-function),explicit
+magit-log.el,854,command,magit-diff-trace-definition,done,C-c C-t on a hunk; the hunk's function by Git's funcname,explicit
+magit-log.el,862,command,magit-log-merged,done,"Space m l m: native (no git-when-merged) M^1..M, or first-parent neighborhood of a commit on the branch",explicit
+magit-log.el,911,command,magit-delete-shelved-branch,done,:Magit magit-delete-shelved-branch,explicit
+magit-log.el,919,command,magit-log-toggle-commit-limit,done,"= in log, file-log, reflog, and stashes buffers",explicit
+magit-log.el,926,command,magit-log-double-commit-limit,done,+ in a log buffer,explicit
+magit-log.el,931,command,magit-log-half-commit-limit,done,:Magit (evil-collection leaves - to revert),explicit
+magit-log.el,955,command,magit-log-bury-buffer,done,q in log buffers returns,explicit
+magit-log.el,972,command,magit-log-move-to-parent,done,C-c C-n in a log buffer,explicit
+magit-log.el,989,command,magit-log-move-to-revision,done,":Magit name (Vim keeps j); this log, else all branches",explicit
+magit-log.el,1018,command,magit-shortlog,done,Space m l s opens menu S: -n -s -e -g (author/committer; trailer: missing) -f -w; seeded --numbered --summary,explicit
+magit-log.el,1046,command,magit-shortlog-since,done,S s: REV.. default current tag,explicit
+magit-log.el,1054,command,magit-shortlog-range,done,"S r: revision or range, default at point",explicit
+magit-log.el,1083,command,magit-previous-reference,done,:Magit name,explicit
+magit-log.el,1094,command,magit-next-reference,done,"C-c C-r; decorated log rows, refs rows, status ref headers",explicit
+magit-log.el,1692,command,magit-toggle-log-margin-style,done,x in the log refresh menu: shortstat margin,explicit
+magit-log.el,1870,command,magit-log-select-pick,done,. e C-c C-c in a selection log,explicit
+magit-log.el,1880,command,magit-log-select-quit,done,q C-c C-k in a selection log,explicit
+magit-log.el,1930,command,magit-cherry,done,"Space m Y: head/upstream headers and +/- cherry commits, newest first; upstream default is the current branch's",explicit
+magit-log.el,,command,magit-jump-to-unpulled-from-pushremote,done,gfp in status,runtime
+magit-log.el,,command,magit-jump-to-unpulled-from-upstream,done,gfu in status,runtime
+magit-log.el,,command,magit-jump-to-unpushed-to-pushremote,done,gpp in status,runtime
+magit-log.el,,command,magit-jump-to-unpushed-to-upstream,done,gpu in status (also recent commits),runtime
+magit-log.el,,command,magit-log-select-mode,done,"commit fixup/squash/alter/augment/revise/instant, absorb/autofixup and rebase i/m/w/k without a commit at point",runtime
+magit-log.el,,command,magit-log:--*-order,done,-o cycles topo/author-date/date,runtime
+magit-log.el,,command,magit-log:--graph-lane-limit,done,=g in the log menu,runtime
+magit-log.el,,command,magit-log:--grep,done,-F reads a value,runtime
+magit-log.el,,command,magit-log:--since,done,=s reads a value (no date reader),runtime
+magit-log.el,,command,magit-log:--until,done,=u reads a value (no date reader),runtime
+magit-log.el,,command,magit-log:-G,done,-G reads a value,runtime
+magit-log.el,,command,magit-log:-L,done,-L reads a value (no file-trace reader),runtime
+magit-log.el,,command,magit-log:-S,done,-S reads a value,runtime
+magit-log.el,,command,magit-log:-n,done,-n reads a number; seeded -n256,runtime
+magit-log.el,,command,magit:--author,done,-A reads a value (no person completion),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:++header,done,switch shown; Fred has no revision header lines,runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--ancestry-path,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--color,done,switch shown; Fred renders the graph uncolored,runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--decorate,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--dense,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--first-parent,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--follow,done,-f: applies to file logs (Space m L),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--full-history,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--graph,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--invert-grep,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--merges,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--no-merges,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--patch,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--regexp-ignore-case,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--reverse,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--show-signature,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--simplify-by-decoration,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--simplify-merges,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--sparse,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-infix-arguments:--stat,done,switch passed to git log in log buffers (including file logs),runtime
+magit-log.el,,command,transient:magit-log-refresh:--color,done,L menu,runtime
+magit-log.el,,command,transient:magit-log-refresh:--decorate,done,L menu,runtime
+magit-log.el,,command,transient:magit-log-refresh:--graph,done,L menu,runtime
+magit-log.el,,command,transient:magit-shortlog:--email,done,menu S argument,runtime
+magit-log.el,,command,transient:magit-shortlog:--format=,done,menu S argument,runtime
+magit-log.el,,command,transient:magit-shortlog:--group=,done,-g reads author/committer/trailer:<header>,runtime
+magit-log.el,,command,transient:magit-shortlog:--numbered,done,menu S argument,runtime
+magit-log.el,,command,transient:magit-shortlog:--summary,done,menu S argument,runtime
+magit-log.el,,command,transient:magit-shortlog:-w,done,menu S argument,runtime
+magit-margin.el,76,command,magit-margin-settings,done,L in reflog/refs/cherry buffers; :Magit; L l d (and r in refs),explicit
+magit-margin.el,85,command,magit-toggle-margin,done,L in the margin menu and log refresh menu; right-aligned author and age per commit/stash row,explicit
+magit-margin.el,99,command,magit-cycle-margin-style,done,"l: age, abbreviated age, %Y-%m-%d %H:%M",explicit
+magit-margin.el,118,command,magit-toggle-margin-details,done,"d: author column (18 wide, ellipsis)",explicit
 magit-merge.el,37,command,magit-merge,done,"Space m M with -f/-n (incompatible) and -s strategy choices; m/a resolve to commit/abort while merging; -X options, gpg-sign, signoff missing",explicit
 magit-merge.el,89,command,magit-merge-plain,done,"Space m M m; --no-edit, octopus via commas, dirty worktree refused; prefix nocommit missing",explicit
 magit-merge.el,108,command,magit-merge-editmsg,done,Space m M e; merge --no-commit --no-ff then Fred commit draft with MERGE_MSG (no Git editor),explicit
@@ -706,35 +706,35 @@ magit-push.el,,command,transient:magit-push:--force-with-lease,partial,-f,runtim
 magit-push.el,,command,transient:magit-push:--no-verify,partial,-h,runtime
 magit-push.el,,command,transient:magit-push:--set-upstream,partial,-u (shown at default level; upstream hides at level 5),runtime
 magit-push.el,,command,transient:magit-push:--tags,partial,-T,runtime
-magit-reflog.el,34,option,magit-reflog-limit,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-reflog.el,42,option,magit-reflog-margin,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-reflog.el,113,command,magit-reflog-current,partial,Space m l r; branch or HEAD; 256 entries; RET shows commit,explicit
-magit-reflog.el,120,command,magit-reflog-other,partial,Space m l O; prompted ref,explicit
-magit-reflog.el,126,command,magit-reflog-head,partial,Space m l H,explicit
+magit-reflog.el,34,option,magit-reflog-limit,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-reflog.el,42,option,magit-reflog-margin,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-reflog.el,113,command,magit-reflog-current,done,Space m l r; branch or HEAD; 256 entries; RET shows commit,explicit
+magit-reflog.el,120,command,magit-reflog-other,done,Space m l O; prompted ref,explicit
+magit-reflog.el,126,command,magit-reflog-head,done,Space m l H,explicit
 magit-refs.el,38,option,magit-refs-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-refs.el,44,option,magit-refs-sections-hook,n/a,list of Lisp section inserters; Fred renders upstream's default sections,explicit
-magit-refs.el,55,option,magit-refs-show-commit-count,partial,"initial count display (""all"", ""branch"", false); y r cycles",explicit
-magit-refs.el,73,option,magit-refs-pad-commit-counts,partial,extra space beside upstream ahead/behind counts (push counts are not shown),explicit
-magit-refs.el,94,option,magit-refs-show-remote-prefix,partial,remote branches keep their remote/ prefix,explicit
-magit-refs.el,103,option,magit-refs-show-branch-descriptions,partial,first description line instead of the subject,explicit
-magit-refs.el,112,option,magit-refs-margin,partial,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
-magit-refs.el,143,option,magit-refs-margin-for-tags,partial,tag rows get no margin unless true,explicit
-magit-refs.el,153,option,magit-refs-primary-column-width,partial,"width or [MIN, MAX]",explicit
-magit-refs.el,172,option,magit-refs-focus-column-width,partial,focus column width when counts are shown,explicit
-magit-refs.el,189,option,magit-refs-filter-alist,partial,"[[REGEXP, SHOW]]; first match decides (Rust regex syntax, no functions)",explicit
-magit-refs.el,214,option,magit-visit-ref-behavior,partial,"create-branch, checkout-any, checkout-branch on RET in refs buffers (focus-on-ref needs a prefix argument)",explicit
-magit-refs.el,336,command,magit-show-refs,partial,Space m y: -c -M -m -N -n -s; y c o v; buffer arguments seed the menu in a refs buffer,explicit
-magit-refs.el,394,command,magit-show-refs-head,partial,y y,explicit
-magit-refs.el,401,command,magit-show-refs-current,partial,y c,explicit
-magit-refs.el,408,command,magit-show-refs-other,partial,y o (no completion),explicit
-magit-refs.el,415,command,magit-refs-set-show-commit-count,partial,y r cycles nothing/branches/all in a refs buffer (no C-y),explicit
-magit-refs.el,429,command,magit-visit-ref,partial,Enter on a ref shows its commit (default magit-visit-ref-behavior),explicit
-magit-refs.el,,command,magit-for-each-ref:--contains,partial,-c reads a value,runtime
-magit-refs.el,,command,magit-for-each-ref:--sort,partial,-s cycles upstream choices,runtime
-magit-refs.el,,command,transient:magit-show-refs:--merged,partial,menu argument,runtime
-magit-refs.el,,command,transient:magit-show-refs:--merged=,partial,menu argument,runtime
-magit-refs.el,,command,transient:magit-show-refs:--no-merged,partial,menu argument,runtime
-magit-refs.el,,command,transient:magit-show-refs:--no-merged=,partial,menu argument,runtime
+magit-refs.el,55,option,magit-refs-show-commit-count,done,"initial count display (""all"", ""branch"", false); y r cycles",explicit
+magit-refs.el,73,option,magit-refs-pad-commit-counts,done,extra space beside upstream and push-target ahead/behind counts,explicit
+magit-refs.el,94,option,magit-refs-show-remote-prefix,done,remote branches keep their remote/ prefix,explicit
+magit-refs.el,103,option,magit-refs-show-branch-descriptions,done,first description line instead of the subject,explicit
+magit-refs.el,112,option,magit-refs-margin,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
+magit-refs.el,143,option,magit-refs-margin-for-tags,done,tag rows get no margin unless true,explicit
+magit-refs.el,153,option,magit-refs-primary-column-width,done,"width or [MIN, MAX]",explicit
+magit-refs.el,172,option,magit-refs-focus-column-width,done,focus column width when counts are shown,explicit
+magit-refs.el,189,option,magit-refs-filter-alist,done,"[[REGEXP, SHOW]]; first match decides (Rust regex syntax, no functions)",explicit
+magit-refs.el,214,option,magit-visit-ref-behavior,done,"create-branch, checkout-any, checkout-branch on RET in refs buffers (focus-on-ref needs a prefix argument)",explicit
+magit-refs.el,336,command,magit-show-refs,done,Space m y: -c -M -m -N -n -s; y c o v; buffer arguments seed the menu in a refs buffer,explicit
+magit-refs.el,394,command,magit-show-refs-head,done,y y,explicit
+magit-refs.el,401,command,magit-show-refs-current,done,y c,explicit
+magit-refs.el,408,command,magit-show-refs-other,done,y o (no completion),explicit
+magit-refs.el,415,command,magit-refs-set-show-commit-count,done,y r cycles nothing/branches/all in a refs buffer (no C-y),explicit
+magit-refs.el,429,command,magit-visit-ref,done,"Enter on a ref honors magit-visit-ref-behavior (focus-on-ref, checkout-branch, create-branch, or commit visit)",explicit
+magit-refs.el,,command,magit-for-each-ref:--contains,done,-c reads a value,runtime
+magit-refs.el,,command,magit-for-each-ref:--sort,done,-s cycles upstream choices,runtime
+magit-refs.el,,command,transient:magit-show-refs:--merged,done,menu argument,runtime
+magit-refs.el,,command,transient:magit-show-refs:--merged=,done,menu argument,runtime
+magit-refs.el,,command,transient:magit-show-refs:--no-merged,done,menu argument,runtime
+magit-refs.el,,command,transient:magit-show-refs:--no-merged=,done,menu argument,runtime
 magit-remote.el,33,option,magit-remote-add-set-remote.pushDefault,partial,"ask, ask-if-unset (default), a remote name, false",explicit
 magit-remote.el,48,option,magit-remote-direct-configure,partial,remote menu shows the remote variables directly,explicit
 magit-remote.el,57,option,magit-prefer-push-default,partial,unset push remote prompts set remote.pushDefault,explicit

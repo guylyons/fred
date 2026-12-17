@@ -223,6 +223,8 @@ pub struct Editor {
     /// Commit OIDs captured from a Visual selection in a Magit Log buffer (newest-first)
     /// when opening `magit-cherry-pick` (`A`), `magit-revert` (`_`), or direct `a`.
     pub magit_visual_commits: Option<Vec<String>>,
+    /// Source-file line range captured from Visual mode when invoking `Space m` (`magit-log-buffer-file`).
+    pub magit_visual_lines: Option<(usize, usize)>,
     /// Menu levels set with C-x l (transient-set-level).
     pub magit_levels: std::collections::HashMap<char, u8>,
     /// Per-suffix levels set with C-x l <suffix> (transient-set-level).
@@ -344,6 +346,7 @@ impl Editor {
             magit_values: std::collections::BTreeMap::new(),
             magit_menus_init: std::collections::HashSet::new(),
             magit_visual_commits: None,
+            magit_visual_lines: None,
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
             magit_suffix_levels: std::collections::HashMap::new(),

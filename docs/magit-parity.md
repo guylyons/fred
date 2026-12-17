@@ -29,7 +29,7 @@ user's Evil-collection overrides before accepting the Fred UI mapping gate.
 A percentage from these counts would not measure engineering effort.
 
 The user's requested percentage is maintained separately in the
-[completion roadmap](magit-roadmap.md): currently 52 / 100 accepted points.
+[completion roadmap](magit-roadmap.md): currently 58 / 100 accepted points.
 It measures verified roadmap deliverables and intentionally credits no
 full-family points for partial command wrappers.
 
@@ -80,8 +80,8 @@ full-family points for partial command wrappers.
 | magit-worktree.el | 6 | 2 |
 | magit.el | 9 | 3 |
 
-Current inventory: 773 commands and 237 options. Of the commands, 349 are
-done, 421 are partial, none missing and 3 n/a; 61 options are done, 84 are
+Current inventory: 773 commands and 237 options. Of the commands, 444 are
+done, 326 are partial, none missing and 3 n/a; 86 options are done, 59 are
 partial, 0 missing and 92 n/a.
 `n/a` marks Emacs-only surfaces (Lisp hooks and functions, faces, windows,
 Ediff, Cygwin, TRAMP, mode lighters) with the reason in the ledger; it is

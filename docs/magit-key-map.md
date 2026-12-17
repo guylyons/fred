@@ -13,18 +13,16 @@ non-Magit commands are left out.
 | Status | Keys |
 | --- | ---: |
 | done in place | 423 |
-| equivalent | 98 |
+| equivalent | 102 |
 | no name | 10 |
 | same | 4557 |
-| unbound | 101 |
+| unbound | 97 |
 | vim key taken | 3 |
 
 ## Differences
 
 | Key | Command | Fred | Modes | Note |
 | --- | --- | --- | --- | --- |
-| `+` | magit-log-double-commit-limit | Vim | magit-reflog-mode, magit-stashes-mode | gap: the limit changes in log buffers only |
-| `=` | magit-log-toggle-commit-limit | Vim | magit-reflog-mode, magit-stashes-mode | gap: the limit changes in log buffers only |
 | `C-c M-g` | magit-file-dispatch | Vim | git-commit-mode, magit-repolist-mode, magit-submodule-list-mode | C-c is Vim's in drafts and lists; :Magit magit-file-dispatch |
 | `C-x C-j` | magit-dired-jump | Vim | magit-repolist-mode, magit-submodule-list-mode | C-x is Vim's in lists; :Magit magit-dired-jump |
 | `C-x M-g` | magit-dispatch | Vim | git-commit-mode, magit-repolist-mode, magit-submodule-list-mode | C-x is Vim's in drafts and lists; Space m opens the dispatch |

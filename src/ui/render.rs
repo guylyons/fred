@@ -1032,7 +1032,10 @@ pub fn draw_window(
     let cols = (area.width as usize).saturating_sub(gutter).max(1);
     // magit-margin: author and date right-aligned beside commit rows, when
     // the window leaves the text at least as wide as the margin.
-    let margin_w = ed.magit.as_ref().map_or(0, |v| v.margin_width() + 1);
+    let margin_w = ed.magit.as_ref().map_or(0, |v| {
+        let w = v.margin_width();
+        if w > 0 { w + 1 } else { 0 }
+    });
     let margin_w = if cols >= margin_w * 2 { margin_w } else { 0 };
     let cols = cols - margin_w;
     let now = crate::magit::margin::now();

@@ -4686,13 +4686,27 @@ fn branches_at_point_and_hash_words() {
     let mut v = View::status(r.clone(), Default::default());
     v.kind = Kind::Log(vec!["HEAD".into()], vec![]);
     v.rows = vec![Row {
-        text: "* abcdef12 (HEAD -> main, origin/main, tag: v1) subject".into(),
+        text: "abcdef1 * main origin/main v1 subject".into(),
         action: Some(RowAction::Commit("abcdef12".into())),
     }];
+    v.log_refs.insert(
+        0,
+        vec![
+            "HEAD -> main".into(),
+            "origin/main".into(),
+            "tag: v1".into(),
+        ],
+    );
     assert_eq!(
         v.branches_at(0),
         (Some("main".into()), Some("origin/main".into()))
     );
+    // Parenthesized text inside a commit subject must NOT be mistaken for a branch!
+    v.rows.push(Row {
+        text: "1234567 * fix parser (not-a-branch)".into(),
+        action: Some(RowAction::Commit("12345678".into())),
+    });
+    assert_eq!(v.branches_at(1), (None, None));
     // magit-prefer-remote-upstream nil: the local branch.
     assert_eq!(v.start_point_at(0).as_deref(), Some("main"));
     let mut refs = View::status(r, Default::default());
@@ -5426,16 +5440,6 @@ fn key_map() -> Vec<KeyRow> {
 /// Why a (key, command) that does not match stays that way; "gap:" marks
 /// missing behavior still to port.
 const KEY_NOTES: &[(&str, &str, &str)] = &[
-    (
-        "+",
-        "magit-log-double-commit-limit",
-        "gap: the limit changes in log buffers only",
-    ),
-    (
-        "=",
-        "magit-log-toggle-commit-limit",
-        "gap: the limit changes in log buffers only",
-    ),
     (
         "C-c M-g",
         "magit-file-dispatch",

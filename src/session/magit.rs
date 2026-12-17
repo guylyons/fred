@@ -233,7 +233,16 @@ impl Session {
                 ('R', Kind::Status) => Some(v.status_log_args.clone()),
                 ('l' | 'R', Kind::Log(_, args)) => Some(
                     args.iter()
-                        .filter(|a| !a.starts_with("-- "))
+                        .filter(|a| menu == 'R' || !a.starts_with("-- "))
+                        .cloned()
+                        .collect(),
+                ),
+                ('l' | 'R', Kind::FileLog(_, _)) if v.file_log_args.is_some() => Some(
+                    v.file_log_args
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter(|a| menu == 'R' || !a.starts_with("-- "))
                         .cloned()
                         .collect(),
                 ),
@@ -709,7 +718,10 @@ impl Session {
             } else {
                 'l'
             };
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, menu));
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, menu),
+            );
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -1135,8 +1147,8 @@ impl Session {
                 }
                 a => a,
             };
-            let log_args = crate::magit::menu_arguments(&self.ed, 'l');
-            let rebase_args = crate::magit::menu_arguments(&self.ed, 'r');
+            let log_args = crate::magit::effective_menu_arguments(&self.ed, 'l');
+            let rebase_args = crate::magit::effective_menu_arguments(&self.ed, 'r');
             self.start_magit(move || {
                 let (repo, rev, file) = match blob {
                     // The worktree (or index) side: blame the file itself.
@@ -1179,7 +1191,7 @@ impl Session {
                         .unwrap_or_else(|| repo.current_branch().unwrap_or_else(|_| "HEAD".into()));
                     let mut args: Vec<String> = log_args
                         .into_iter()
-                        .filter(|a| !a.starts_with("-L") && a != "--graph")
+                        .filter(|a| !a.starts_with("-L") && !a.starts_with("-- ") && a != "--graph")
                         .collect();
                     args.insert(0, format!("-L:{quoted}:{file_s}"));
                     let next = crate::magit::branch::Next::View(Kind::Log(vec![commit], args));
@@ -1654,6 +1666,11 @@ impl Session {
                     .ed
                     .set_err("Magit margin isn't supported in this buffer");
             };
+            if what == 'x' && !matches!(view.kind, Kind::Log(..) | Kind::FileLog(..)) {
+                return self
+                    .ed
+                    .set_err("Shortstat margin is only supported in log buffers");
+            }
             match what {
                 'L' => m.shown = !m.shown,
                 'l' => m.cycle_style(),
@@ -2230,7 +2247,7 @@ impl Session {
                 .unwrap_or_default();
             let files = if marked.is_empty() { vec![dir] } else { marked };
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'l');
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'l');
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 let mut args = args;
@@ -2408,12 +2425,37 @@ impl Session {
             return;
         }
         if action == Action::LogHalfLimit {
-            match self.ed.magit.as_mut().map(|v| &mut v.kind) {
-                Some(Kind::Log(_, args)) => {
-                    let n = crate::magit::log::limit(args)
-                        .map(|n| n / 2)
-                        .filter(|n| *n > 0);
+            let Some(view) = self.ed.magit.as_mut() else {
+                return self.ed.set_err("Not in a log buffer");
+            };
+            match &mut view.kind {
+                Kind::Log(_, args) => {
+                    let n = crate::magit::log::limit(args).map(|n| (n / 2).max(1));
                     *args = crate::magit::log::with_limit(args, n);
+                }
+                Kind::FileLog(_, follow) => {
+                    let cur = view.file_log_args.get_or_insert_with(|| {
+                        if *follow {
+                            vec!["-n256".into(), "--follow".into()]
+                        } else {
+                            vec!["-n256".into(), "--graph".into(), "--decorate".into()]
+                        }
+                    });
+                    let n = crate::magit::log::limit(cur).map(|n| (n / 2).max(1));
+                    *cur = crate::magit::log::with_limit(cur, n);
+                }
+                Kind::Reflog(_) => {
+                    let def = crate::magit::options::int("magit-reflog-limit", 256).max(1) as usize;
+                    match view.reflog_limit {
+                        Some(None) => {}
+                        Some(Some(cur)) => view.reflog_limit = Some(Some((cur / 2).max(1))),
+                        None => view.reflog_limit = Some(Some((def / 2).max(1))),
+                    }
+                }
+                Kind::Stashes => {
+                    if let Some(cur) = view.stashes_limit {
+                        view.stashes_limit = Some((cur / 2).max(1));
+                    }
                 }
                 _ => return self.ed.set_err("Not in a log buffer"),
             }
@@ -2426,11 +2468,15 @@ impl Session {
                 .set_msg(concat!("Magit port in fred ", env!("CARGO_PKG_VERSION")));
         }
         if action == Action::LogRefresh {
-            let args = crate::magit::menu_arguments(&self.ed, 'l');
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'l');
             match self.ed.magit.as_mut() {
                 Some(view) if view.kind == Kind::Status => view.status_log_args = args,
                 Some(view) => match &mut view.kind {
                     Kind::Log(_, buffer_args) => *buffer_args = args,
+                    Kind::FileLog(_, follow) => {
+                        *follow = args.iter().any(|a| a == "--follow");
+                        view.file_log_args = Some(args);
+                    }
                     Kind::Reflog(_) => {
                         return self
                             .ed
@@ -3516,18 +3562,19 @@ impl Session {
             return;
         }
         if let Action::Answered(repo, Question::Refs(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'y'));
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, 'y'),
+            );
+            let count = match self.ed.magit.as_ref().map(|v| &v.kind) {
+                Some(Kind::Refs(_, _, count)) => *count,
+                _ => crate::magit::refs::initial_count(),
+            };
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
                     .refs_focus(&op, merged.first().map(String::as_str))
-                    .map(|focus| {
-                        crate::magit::branch::Next::View(Kind::Refs(
-                            focus,
-                            args,
-                            Default::default(),
-                        ))
-                    })
+                    .map(|focus| crate::magit::branch::Next::View(Kind::Refs(focus, args, count)))
                     .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
                 Ok(branch_outcome(repo, next, origin))
             });
@@ -3536,7 +3583,19 @@ impl Session {
         if let Action::Refs(op) = action {
             use crate::magit::refs::Op as Y;
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'y');
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'y');
+            let ref_default = self.ed.magit.as_ref().and_then(|v| {
+                v.refnames
+                    .get(&self.ed.cur.line)
+                    .map(|r| {
+                        r.strip_prefix("refs/heads/")
+                            .or_else(|| r.strip_prefix("refs/remotes/"))
+                            .or_else(|| r.strip_prefix("refs/tags/"))
+                            .unwrap_or(r)
+                            .to_owned()
+                    })
+                    .or_else(|| v.start_point_at(self.ed.cur.line))
+            });
             if op == Y::Count {
                 // magit-refs-set-show-commit-count: only in refs buffers.
                 let next = match self.ed.magit.as_mut().map(|v| &mut v.kind) {
@@ -3562,11 +3621,17 @@ impl Session {
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 if op == Y::Other {
+                    let def = ref_default.unwrap_or_default();
+                    let prompt = if def.is_empty() {
+                        "Compare with: ".into()
+                    } else {
+                        format!("Compare with (default {def}): ")
+                    };
                     return Ok(Outcome::Ask(
                         repo,
                         Question::Refs(op),
-                        vec![String::new()],
-                        vec!["Compare with: ".into()],
+                        vec![def],
+                        vec![prompt],
                     ));
                 }
                 let focus = repo.refs_focus(&op, None)?;
@@ -3757,7 +3822,15 @@ impl Session {
         }
         if let Action::LogOp(op) = action {
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'l');
+            let menu = if matches!(
+                op,
+                crate::magit::log::Op::ShortlogSince | crate::magit::log::Op::ShortlogRange
+            ) {
+                'S'
+            } else {
+                'l'
+            };
+            let args = crate::magit::effective_menu_arguments(&self.ed, menu);
             let at_point =
                 self.ed
                     .magit
@@ -3885,23 +3958,34 @@ impl Session {
             });
             return;
         }
-        if let Action::Answered(repo, Question::Reflog, answers, _) = action {
+        if let Action::Answered(repo, Question::Reflog, answers, defaults) = action {
             let origin = self.cur;
-            let target = answers.first().cloned().unwrap_or_default();
+            let merged = merge_answers(&answers, &defaults);
+            let target = merged.first().cloned().unwrap_or_default();
             self.start_magit(move || reflog_view(repo, target, origin));
             return;
         }
         if let Action::Reflog(target) = action {
             let (origin, from) = (self.cur, self.magit_from());
+            let at_point = self
+                .ed
+                .magit
+                .as_ref()
+                .and_then(|v| v.start_point_at(self.ed.cur.line));
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 match target {
-                    None => Ok(Outcome::Ask(
-                        repo,
-                        Question::Reflog,
-                        vec![String::new()],
-                        vec!["Show reflog for: ".into()],
-                    )),
+                    None => {
+                        let def = at_point
+                            .or_else(|| repo.current_branch().ok())
+                            .unwrap_or_else(|| "HEAD".into());
+                        Ok(Outcome::Ask(
+                            repo,
+                            Question::Reflog,
+                            vec![def.clone()],
+                            vec![format!("Show reflog for (default {def}): ")],
+                        ))
+                    }
                     // magit-reflog-current: the branch, or HEAD when detached.
                     Some(r) if r.is_empty() => {
                         let r = repo.current_branch().unwrap_or_else(|_| "HEAD".into());
@@ -4636,9 +4720,14 @@ impl Session {
         }
         if let Action::Remote(op) = action {
             let from = self.magit_from();
+            let at_point = self
+                .ed
+                .magit
+                .as_ref()
+                .and_then(|v| v.remote_headings.get(&self.ed.cur.line).cloned());
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
-                let (prompts, defaults) = repo.remote_prompts(&op)?;
+                let (prompts, defaults) = repo.remote_prompts_with(&op, at_point)?;
                 Ok(Outcome::Ask(repo, Question::Remote(op), defaults, prompts))
             });
             return;
@@ -5433,15 +5522,59 @@ impl Session {
                             && let Some(how) = visit_ref(&name) =>
                     {
                         let origin = self.cur;
+                        let current_refs_args_count = match &view.kind {
+                            Kind::Refs(_, a, c) => (a.clone(), *c),
+                            _ => (vec![], crate::magit::refs::initial_count()),
+                        };
                         self.start_magit(move || {
                             let next = match how {
-                                VisitRef::Create(remote) => view.repo.branch_step(
-                                    crate::magit::branch::Op::CheckoutLocal,
-                                    &[remote],
-                                    &[],
-                                ),
+                                VisitRef::Focus(short) => {
+                                    crate::magit::branch::Next::View(Kind::Refs(
+                                        short,
+                                        current_refs_args_count.0,
+                                        current_refs_args_count.1,
+                                    ))
+                                }
+                                VisitRef::Create(remote) => {
+                                    // If local branch already exists, check it out instead of
+                                    // creating a branch literally named `origin/<branch>`.
+                                    let local = view
+                                        .repo
+                                        .remote_split(&remote)
+                                        .map(|(_, b)| b)
+                                        .unwrap_or_else(|| {
+                                            remote
+                                                .split_once('/')
+                                                .map(|(_, b)| b.to_owned())
+                                                .unwrap_or_else(|| remote.clone())
+                                        });
+                                    if view
+                                        .repo
+                                        .read(&[
+                                            "show-ref",
+                                            "--verify",
+                                            "-q",
+                                            &format!("refs/heads/{local}"),
+                                        ])
+                                        .is_ok()
+                                    {
+                                        crate::magit::branch::Next::Git(vec![
+                                            "checkout".into(),
+                                            "--end-of-options".into(),
+                                            local,
+                                            "--".into(),
+                                        ])
+                                    } else {
+                                        view.repo.branch_step(
+                                            crate::magit::branch::Op::CheckoutLocal,
+                                            &[remote],
+                                            &[],
+                                        )
+                                    }
+                                }
                                 VisitRef::Checkout(r) => crate::magit::branch::Next::Git(vec![
                                     "checkout".into(),
+                                    "--end-of-options".into(),
                                     r,
                                     "--".into(),
                                 ]),
@@ -5526,6 +5659,7 @@ impl Session {
             // A ref in a refs buffer shows or hides its cherries.
             if action == Action::Toggle
                 && matches!(view.kind, Kind::Refs(..))
+                && matches!(selected, Some(RowAction::Commit(_)))
                 && let Some(name) = view.refnames.get(&self.ed.cur.line).cloned()
             {
                 if !view.open_refs.remove(&name) {
@@ -5775,7 +5909,25 @@ impl Session {
             _ => None,
         });
         let source_line = self.ed.cur.line;
-        let file = if matches!(action, Action::Log | Action::LogHead) {
+        let visual_range = if action == Action::FileLog && self.ed.magit.is_none() {
+            self.ed
+                .magit_visual_lines
+                .take()
+                .or_else(|| self.ed.visual_lines())
+        } else {
+            self.ed.magit_visual_lines = None;
+            None
+        };
+        let blob_rev = if action == Action::FileLog {
+            self.ed
+                .blob
+                .as_ref()
+                .map(|b| b.rev.clone())
+                .filter(|r| r != crate::magit::blob::INDEX && r != crate::magit::blob::WORKTREE)
+        } else {
+            None
+        };
+        let file = if action == Action::Log {
             inherited
         } else if matches!(action, Action::Status | Action::StatusHere) {
             // magit-status-goto-file-position / magit-status-here: the visited file.
@@ -5829,7 +5981,8 @@ impl Session {
             reuse(&mut self.ed, "--reuse-message="),
             reuse(&mut self.ed, "--reedit-message="),
         );
-        let log_args = crate::magit::menu_arguments(&self.ed, 'l');
+        let log_args = crate::magit::effective_menu_arguments(&self.ed, 'l');
+        let follow = log_args.iter().any(|a| a == "--follow") || follow;
         let stash_args = crate::magit::menu_arguments(&self.ed, 'z');
         let net_args = match action {
             Action::Net(op) => crate::magit::menu_arguments(&self.ed, op.menu()),
@@ -5942,11 +6095,35 @@ impl Session {
                         let next = repo.log_step(op, &[], &log_args)?;
                         return Ok(branch_outcome(repo, next, origin));
                     };
-                    let mut view = View::status(repo.clone(), repo.status()?);
                     let relative = repo_relative(&repo, &file)?;
+                    // Visual line range in a file buffer -> `git log -L start,end:file`.
+                    if let Some((lo, hi)) = visual_range {
+                        let rev = blob_rev
+                            .clone()
+                            .unwrap_or_else(|| repo.current_branch().unwrap_or_else(|_| "HEAD".into()));
+                        let mut args: Vec<String> = log_args
+                            .into_iter()
+                            .filter(|a| !a.starts_with("-L") && !a.starts_with("-- ") && a != "--graph")
+                            .collect();
+                        args.insert(0, format!("-L{},{}:{}", lo + 1, hi + 1, relative.to_string_lossy()));
+                        let next = crate::magit::branch::Next::View(Kind::Log(vec![rev], args));
+                        return Ok(branch_outcome(repo, next, origin));
+                    }
+                    let mut view = View::status(repo.clone(), repo.status()?);
                     view.kind = Kind::FileLog(relative, follow);
+                    view.file_log_rev = blob_rev;
+                    view.locked = action == Action::FileLog
+                        && crate::magit::options::flag("magit-log-buffer-file-locked", true);
+                    let mut fl_args: Vec<String> = log_args
+                        .into_iter()
+                        .filter(|a| !a.starts_with("-- ") && !a.starts_with("-L"))
+                        .collect();
+                    if follow && !fl_args.iter().any(|a| a == "--follow") {
+                        fl_args.push("--follow".into());
+                    }
+                    view.file_log_args = Some(fl_args);
                     view.return_to = origin;
-                    refresh_log(&mut view)?;
+                    refresh_view(&mut view)?;
                     Ok(Outcome::View(Box::new(view), None, 0))
                 }
                 Action::Workflow(operation) => {
@@ -7644,10 +7821,13 @@ impl Session {
             .ed
             .magit
             .as_deref()
-            .filter(|v| v.repo == repo && matches!(v.kind, Kind::Log(..)))
+            .filter(|v| {
+                v.repo == repo
+                    && matches!(v.kind, Kind::Log(..) | Kind::FileLog(..) | Kind::Reflog(_))
+            })
             .cloned();
         let origin = self.cur;
-        let args = crate::magit::menu_arguments(&self.ed, 'l');
+        let args = crate::magit::effective_menu_arguments(&self.ed, 'l');
         self.start_magit(move || {
             if rev.is_empty() || rev.starts_with('-') || rev.chars().any(char::is_control) {
                 return Err(format!("invalid revision {rev:?}"));
@@ -7665,8 +7845,12 @@ impl Session {
             let view = match in_log {
                 Some(v) => v,
                 None => {
+                    let mut revs = vec!["--branches".into(), "--remotes".into()];
+                    if repo.current_branch().is_err() {
+                        revs.insert(0, "HEAD".into());
+                    }
                     let mut v = View::status(repo.clone(), Default::default());
-                    v.kind = Kind::Log(vec!["--branches".into()], args);
+                    v.kind = Kind::Log(revs, args);
                     v.rows.clear();
                     v.return_to = origin;
                     refresh_view(&mut v)?;
@@ -7688,7 +7872,7 @@ impl Session {
         });
     }
     /// magit-next-reference: the next line naming a ref (a log's
-    /// decorations, a refs buffer's refs, status headers).
+    /// decorations, a refs buffer's refs, status headers & decorated commits).
     fn next_reference(&mut self, previous: bool) {
         let Some(view) = self.ed.magit.as_deref() else {
             return;
@@ -7696,10 +7880,13 @@ impl Session {
         let is_ref = |i: usize| {
             let text = view.rows.get(i).map_or("", |r| r.text.as_str());
             match &view.kind {
-                Kind::Refs(..) => matches!(view.rows[i].action, Some(RowAction::Commit(_))),
-                Kind::Status => ["Head:", "Merge:", "Rebase:", "Push:", "Tag:"]
-                    .iter()
-                    .any(|p| text.starts_with(p)),
+                Kind::Refs(..) => view.refnames.contains_key(&i),
+                Kind::Status => {
+                    ["Head:", "Merge:", "Rebase:", "Push:", "Tag:", "Tags:"]
+                        .iter()
+                        .any(|p| text.starts_with(p))
+                        || view.labelled.contains(&i)
+                }
                 _ => view.labelled.contains(&i),
             }
         };
@@ -8257,7 +8444,6 @@ impl Session {
         // Like magit-diff-mode, one diff buffer per repository is refreshed in
         // place, unless locked to its value (magit-toggle-buffer-lock).
         let slot = |v: &View| match &v.kind {
-            _ if v.select.is_some() => "Select".to_owned(),
             Kind::Diff(..) if !v.locked => "Diff".to_owned(),
             Kind::Diff(target, args) => {
                 let files: Vec<&str> = args
@@ -8279,16 +8465,34 @@ impl Session {
             {
                 "Revision".to_owned()
             }
-            Kind::Log(revs, args) if v.locked => {
+            Kind::Log(..) if !v.locked && v.select.is_none() => "Log".to_owned(),
+            Kind::Log(revs, args) => {
                 let files: Vec<&str> = args
                     .iter()
                     .filter(|a| a.starts_with("-- "))
                     .map(String::as_str)
                     .collect();
-                format!("Log:{revs:?}:{files:?}")
+                if v.select.is_some() {
+                    format!("LogSelect:{revs:?}:{files:?}")
+                } else {
+                    format!("Log:{revs:?}:{files:?}")
+                }
             }
-            Kind::Refs(base, _, _) if v.locked => format!("Refs:{base}"),
-            Kind::Shortlog(rev, _) if v.locked => format!("Shortlog:{rev}"),
+            Kind::FileLog(path, _) => {
+                if v.locked {
+                    format!("FileLog:{}", path.display())
+                } else {
+                    "Log".to_owned()
+                }
+            }
+            Kind::Refs(..) if !v.locked => "Refs".to_owned(),
+            Kind::Refs(base, _, _) => format!("Refs:{base}"),
+            Kind::Reflog(_) if !v.locked => "Reflog".to_owned(),
+            Kind::Reflog(r) => format!("Reflog:{r}"),
+            Kind::Shortlog(..) if !v.locked => "Shortlog".to_owned(),
+            Kind::Shortlog(rev, _) => format!("Shortlog:{rev}"),
+            Kind::Cherry(..) if !v.locked => "Cherry".to_owned(),
+            Kind::Stashes => "Stashes".to_owned(),
             kind => format!("{kind:?}"),
         };
         let kind = slot(&view);
@@ -8374,6 +8578,9 @@ impl Session {
             view.locked |= old.locked;
             if old.margin.is_some() {
                 view.margin = old.margin.clone();
+                if view.margin.as_ref().is_some_and(|m| m.shown) {
+                    let _ = view.load_stamps();
+                }
             }
         }
         self.no_swap = true;
@@ -9065,10 +9272,20 @@ fn refresh_rows(view: &mut View, last_error: Option<&str>) -> Result<(), String>
         // against the focus, shows when expanded ("…" until then).
         let mut rows = vec![];
         view.refnames.clear();
+        view.remote_headings.clear();
         let indicator = crate::magit::visibility_indicator();
         for (text, id, name) in view.repo.refs_rows_named(focus, args, *count)? {
-            let open = name.as_ref().is_some_and(|n| view.open_refs.contains(n));
-            let more = if name.is_some() && !open {
+            if let Some(remote) = name.as_deref().and_then(|n| n.strip_prefix("remote:")) {
+                view.remote_headings.insert(rows.len(), remote.to_owned());
+                rows.push(Row {
+                    text: label(Path::new(&text)),
+                    action: None,
+                });
+                continue;
+            }
+            let expandable = name.is_some() && id.is_some();
+            let open = expandable && name.as_ref().is_some_and(|n| view.open_refs.contains(n));
+            let more = if expandable && !open {
                 indicator.as_str()
             } else {
                 ""
@@ -9091,7 +9308,9 @@ fn refresh_rows(view: &mut View, last_error: Option<&str>) -> Result<(), String>
                             - 1,
                     )
                 };
-                let out = view.repo.read(&["cherry", "-v", focus, &n])?;
+                let out = view
+                    .repo
+                    .read(&["cherry", "-v", "--end-of-options", focus, &n])?;
                 for line in String::from_utf8_lossy(&out).lines().rev() {
                     let mut f = line.splitn(3, ' ');
                     let (sign, id, msg) = (
@@ -9142,11 +9361,33 @@ fn refresh_rows(view: &mut View, last_error: Option<&str>) -> Result<(), String>
     if let Kind::Cherry(head, upstream) = &view.kind {
         // magit-insert-cherry-headers, then magit-insert-cherry-commits.
         let summary = |r: &str| view.repo.summary(r).unwrap_or_default();
+        let resolve = |r: &str| {
+            view.repo
+                .read(&[
+                    "rev-parse",
+                    "--verify",
+                    "-q",
+                    "--end-of-options",
+                    &format!("{r}^{{commit}}"),
+                ])
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
         let cherries = view.repo.cherry(head, upstream)?;
+        let show_counts = crate::magit::options::flag("magit-section-show-child-count", true);
+        let heading = if show_counts {
+            format!("Cherry commits ({})", cherries.len())
+        } else {
+            "Cherry commits".into()
+        };
+        view.labelled.clear();
+        view.labelled.insert(0);
+        view.labelled.insert(1);
         let mut rows = vec![
             Row {
                 text: format!("Head:     {} {}", label(Path::new(head)), summary(head)),
-                action: None,
+                action: resolve(head).map(RowAction::Commit),
             },
             Row {
                 text: format!(
@@ -9154,14 +9395,14 @@ fn refresh_rows(view: &mut View, last_error: Option<&str>) -> Result<(), String>
                     label(Path::new(upstream)),
                     summary(upstream)
                 ),
-                action: None,
+                action: resolve(upstream).map(RowAction::Commit),
             },
             Row {
                 text: String::new(),
                 action: None,
             },
             Row {
-                text: format!("Cherry commits ({})", cherries.len()),
+                text: heading,
                 action: None,
             },
         ];
@@ -9239,50 +9480,76 @@ fn reflog_view(repo: Repo, target: String, origin: usize) -> Result<Outcome, Str
     let mut view = View::status(repo.clone(), Default::default());
     view.kind = Kind::Reflog(target);
     view.return_to = origin;
-    refresh_log(&mut view)?;
+    refresh_view(&mut view)?;
     Ok(Outcome::View(Box::new(view), None, 0))
 }
 fn refresh_log(view: &mut View) -> Result<(), String> {
     if let Kind::Reflog(target) = &view.kind {
-        // magit-reflog-refresh-buffer, limited by magit-reflog-limit (256).
-        let limit = format!(
-            "-n{}",
-            crate::magit::options::int("magit-reflog-limit", 256).max(1)
-        );
-        let out = view.repo.read(&[
+        // magit-reflog-refresh-buffer: honors buffer-local `reflog_limit` (seeded from
+        // `magit-reflog-limit`) and captures per-entry reflog timestamps (`--date=unix`).
+        let lim = match view.reflog_limit {
+            Some(v) => v,
+            None => {
+                let def = crate::magit::options::int("magit-reflog-limit", 256);
+                let seeded = (def > 0).then_some(def as usize);
+                view.reflog_limit = Some(seeded);
+                seeded
+            }
+        };
+        let limit_arg = lim.map(|n| format!("-n{n}"));
+        let mut argv: Vec<&str> = vec![
             "reflog",
             "show",
-            "--format=%H%x00%h%x00%gs",
-            &limit,
-            "--end-of-options",
-            target,
-            "--",
-        ])?;
+            "--date=unix",
+            "--format=%x1e%H%x1f%h%x1f%gd%x1f%gN%x1f%ct%x1f%gs",
+        ];
+        if let Some(ref arg) = limit_arg {
+            argv.push(arg);
+        }
+        argv.extend(["--end-of-options", target.as_str(), "--"]);
+        let out = view.repo.read(&argv)?;
         // magit-log-wash-rev's reflog style: hash, index, then the
         // subject's command (magit-reflog-format-subject) and message.
         let mut rows = vec![];
-        let fields: Vec<_> = out.split(|b| *b == 0 || *b == b'\n').collect();
-        for (n, c) in fields
-            .chunks(3)
-            .filter(|c| c.len() == 3 && !c[0].is_empty())
-            .enumerate()
-        {
-            let id = String::from_utf8_lossy(c[0]).trim().to_owned();
-            let subject = String::from_utf8_lossy(c[2]).into_owned();
-            let (command, message) = crate::magit::log::reflog_subject(&subject);
+        view.row_stamps.clear();
+        let text = String::from_utf8_lossy(&out);
+        for (n, record) in text.split('\x1e').skip(1).enumerate() {
+            let f: Vec<&str> = record
+                .trim_end_matches(['\r', '\n'])
+                .splitn(6, '\x1f')
+                .collect();
+            if f.len() < 6 || f[0].is_empty() {
+                continue;
+            }
+            let id = f[0].trim().to_owned();
+            let short = f[1];
+            let gd = f[2];
+            let author = f[3].trim();
+            let fallback_time = f[4].trim().parse::<i64>().unwrap_or(0);
+            let reflog_time = gd
+                .rsplit_once("@{")
+                .and_then(|(_, r)| r.strip_suffix('}'))
+                .and_then(|ts| ts.parse::<i64>().ok())
+                .unwrap_or(fallback_time);
+            let subject = f[5];
+            let (command, message) = crate::magit::log::reflog_subject(subject);
+            let row_idx = rows.len();
+            view.row_stamps.insert(
+                row_idx,
+                crate::magit::margin::Stamp {
+                    author: author.to_owned(),
+                    time: reflog_time,
+                    stat: None,
+                },
+            );
             rows.push(Row {
                 text: label(Path::new(&format!(
-                    "{} {n:<2} {command:<16} {message}",
-                    String::from_utf8_lossy(c[1])
+                    "{short} {n:<2} {command:<16} {message}"
                 ))),
                 action: Some(RowAction::Commit(id)),
             });
         }
-        if limit
-            .trim_start_matches("-n")
-            .parse::<usize>()
-            .is_ok_and(|l| l == rows.len())
-        {
+        if lim.is_some_and(|n| n == rows.len()) {
             rows.push(Row {
                 text: "Type + to show more history".into(),
                 action: None,
@@ -9293,22 +9560,23 @@ fn refresh_log(view: &mut View) -> Result<(), String> {
     }
     if let Kind::Log(revs, args) = &view.kind {
         // magit-log-refresh-buffer: the washed log. A magit-log-select
-        // buffer's usage (upstream's header line) comes first.
+        // buffer's usage (upstream's header line) comes first unless disabled.
         let mut rows = vec![];
         if let Some(select) = &view.select {
-            rows.push(Row {
-                // magit-log-select-show-usage: header-line (or both).
-                text: if matches!(
-                    crate::magit::options::string("magit-log-select-show-usage", Some("both"))
-                        .as_deref(),
-                    Some("both" | "header-line")
-                ) {
-                    select.message.clone()
-                } else {
-                    "Select a commit".into()
-                },
-                action: None,
-            });
+            let usage = crate::magit::options::value("magit-log-select-show-usage");
+            let show_header = match usage {
+                Some(toml::Value::Boolean(false)) => false,
+                Some(toml::Value::String(ref s)) if matches!(s.as_str(), "none" | "echo-area") => {
+                    false
+                }
+                _ => true,
+            };
+            if show_header {
+                rows.push(Row {
+                    text: select.message.clone(),
+                    action: None,
+                });
+            }
         }
         // magit-git-wash shows Git's error (a bad revision) in the buffer.
         let lines = match view.repo.log_lines(revs, args, &[]) {
@@ -9323,12 +9591,17 @@ fn refresh_log(view: &mut View) -> Result<(), String> {
                     .to_owned(),
                 commit: None,
                 refs: false,
+                ref_names: vec![],
             }],
         };
         view.labelled.clear();
+        view.log_refs.clear();
         for l in lines {
             if l.refs {
                 view.labelled.insert(rows.len());
+            }
+            if !l.ref_names.is_empty() {
+                view.log_refs.insert(rows.len(), l.ref_names);
             }
             rows.push(Row {
                 text: l.text,
@@ -9338,60 +9611,39 @@ fn refresh_log(view: &mut View) -> Result<(), String> {
         view.rows = rows;
         return Ok(());
     }
-    // magit-log-buffer-file: the file's log from the current branch, with
-    // --follow (which drops the graph) or the usual graph and refs.
+    // magit-log-buffer-file: full log buffer over a file (honoring blob rev & full log args).
     if let Kind::FileLog(path, follow) = &view.kind {
-        let rev = view.repo.current_branch().unwrap_or_else(|_| "HEAD".into());
-        let args: Vec<String> = if *follow {
-            vec!["-n256".into(), "--follow".into()]
-        } else {
-            vec!["-n256".into(), "--graph".into(), "--decorate".into()]
-        };
+        let rev = view
+            .file_log_rev
+            .clone()
+            .unwrap_or_else(|| view.repo.current_branch().unwrap_or_else(|_| "HEAD".into()));
+        let args = view.file_log_args.get_or_insert_with(|| {
+            if *follow {
+                vec!["-n256".into(), "--follow".into()]
+            } else {
+                vec!["-n256".into(), "--graph".into(), "--decorate".into()]
+            }
+        });
         let lines = view
             .repo
-            .log_lines(&[rev], &args, std::slice::from_ref(path))?;
-        view.rows = lines
-            .into_iter()
-            .map(|l| Row {
+            .log_lines(&[rev], args, std::slice::from_ref(path))?;
+        view.labelled.clear();
+        view.log_refs.clear();
+        let mut rows = vec![];
+        for l in lines {
+            if l.refs {
+                view.labelled.insert(rows.len());
+            }
+            if !l.ref_names.is_empty() {
+                view.log_refs.insert(rows.len(), l.ref_names);
+            }
+            rows.push(Row {
                 text: l.text,
                 action: l.commit.map(RowAction::Commit),
-            })
-            .collect();
+            });
+        }
+        view.rows = rows;
         return Ok(());
-    }
-    let (heading, commits) = match &view.kind {
-        Kind::FileLog(path, follow) => (
-            format!(
-                "History: {}{} (Enter inspect, gr refresh, q return)",
-                label(path),
-                if *follow { " --follow" } else { "" }
-            ),
-            view.repo.file_history(path, *follow)?,
-        ),
-        _ => (
-            "Recent commits (Enter inspect, gr refresh, q return)".into(),
-            view.repo.history()?,
-        ),
-    };
-    view.rows = vec![Row {
-        text: heading,
-        action: None,
-    }];
-    for c in commits {
-        view.rows.push(Row {
-            text: format!(
-                "{} {}",
-                &c.id[..c.id.len().min(8)],
-                label(Path::new(&c.subject))
-            ),
-            action: Some(RowAction::Commit(c.id)),
-        });
-    }
-    if view.rows.len() == 1 {
-        view.rows.push(Row {
-            text: "No commits for this history".into(),
-            action: None,
-        });
     }
     Ok(())
 }
@@ -9424,8 +9676,14 @@ fn refresh_refs(view: &mut View) -> Result<(), String> {
             stashes.push(auto);
         }
         stashes.extend(view.repo.stashes()?);
+        let total = stashes.len();
+        let truncated = view.stashes_limit.is_some_and(|lim| total > lim);
+        let shown: Vec<_> = match view.stashes_limit {
+            Some(lim) => stashes.into_iter().take(lim).collect(),
+            None => stashes,
+        };
         let heading = if crate::magit::options::flag("magit-section-show-child-count", true) {
-            format!("Stashes ({})", stashes.len())
+            format!("Stashes ({})", shown.len())
         } else {
             "Stashes".into()
         };
@@ -9433,10 +9691,16 @@ fn refresh_refs(view: &mut View) -> Result<(), String> {
             text: heading,
             action: Some(RowAction::Section(Section::Stashes)),
         }];
-        for stash in stashes {
+        for stash in shown {
             view.rows.push(Row {
                 text: format!("{} {}", stash.selector, label(Path::new(&stash.subject))),
                 action: Some(RowAction::Stash(stash)),
+            });
+        }
+        if truncated {
+            view.rows.push(Row {
+                text: "Type + to show more history".into(),
+                action: None,
             });
         }
         return Ok(());
@@ -9600,26 +9864,31 @@ fn keep_committer_date(repo: &Repo) -> Option<(String, String)> {
 }
 /// What magit-visit-ref does instead of showing the commit.
 enum VisitRef {
+    /// focus-on-ref: re-focus the refs buffer on this ref.
+    Focus(String),
     /// create-branch: a local branch for this remote branch.
     Create(String),
     /// checkout-any / checkout-branch.
     Checkout(String),
 }
-/// magit-visit-ref-behavior: ["create-branch", "checkout-any",
-/// "checkout-branch"] (focus-on-ref needs a prefix argument Fred lacks).
+/// magit-visit-ref-behavior: ["focus-on-ref", "create-branch", "checkout-any",
+/// "checkout-branch"].
 fn visit_ref(name: &str) -> Option<VisitRef> {
     let how = crate::magit::options::strings("magit-visit-ref-behavior", &[]);
     let has = |s: &str| how.iter().any(|h| h == s);
-    if let Some(remote) = name.strip_prefix("refs/remotes/")
-        && has("create-branch")
-    {
-        return Some(VisitRef::Create(remote.to_owned()));
-    }
     let short = name
         .strip_prefix("refs/heads/")
         .or_else(|| name.strip_prefix("refs/remotes/"))
         .or_else(|| name.strip_prefix("refs/tags/"))
         .unwrap_or(name);
+    if has("focus-on-ref") {
+        return Some(VisitRef::Focus(short.to_owned()));
+    }
+    if let Some(remote) = name.strip_prefix("refs/remotes/")
+        && has("create-branch")
+    {
+        return Some(VisitRef::Create(remote.to_owned()));
+    }
     if has("checkout-any") || (has("checkout-branch") && name.starts_with("refs/heads/")) {
         return Some(VisitRef::Checkout(short.to_owned()));
     }

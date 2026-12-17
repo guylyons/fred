@@ -63,7 +63,16 @@ impl Repo {
     }
 
     pub fn remote_prompts(&self, op: &Op) -> Result<(Vec<String>, Vec<String>), String> {
-        let current = self.current_remote().ok().flatten().unwrap_or_default();
+        self.remote_prompts_with(op, None)
+    }
+    pub fn remote_prompts_with(
+        &self,
+        op: &Op,
+        at_point: Option<String>,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
+        let current = at_point
+            .or_else(|| self.current_remote().ok().flatten())
+            .unwrap_or_default();
         Ok(match op {
             Op::Add => (vec!["Remote name: ".into()], vec![String::new()]),
             Op::Rename => (

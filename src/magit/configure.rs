@@ -105,7 +105,28 @@ impl Repo {
             )),
             Op::Shelve => one("Shelve branch: ".into()),
             Op::Unshelve => one("Unshelve branch: ".into()),
-            Op::DeleteShelved => one("Delete shelved branch: ".into()),
+            Op::DeleteShelved => {
+                let first = self
+                    .read(&[
+                        "for-each-ref",
+                        "--format=%(refname:lstrip=2)",
+                        "refs/shelved/",
+                    ])
+                    .ok()
+                    .and_then(|o| {
+                        String::from_utf8_lossy(&o)
+                            .lines()
+                            .next()
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default();
+                let p = if first.is_empty() {
+                    "Delete shelved branch: ".into()
+                } else {
+                    format!("Delete shelved branch (default {first}): ")
+                };
+                Ok((vec![p], vec![first]))
+            }
             Op::PushNotesRef => {
                 let d = self.current_remote()?.unwrap_or_default();
                 Ok((
@@ -290,7 +311,8 @@ impl Repo {
                 done(format!("Shelved {b} as {}", &new[13..]))
             }
             Op::DeleteShelved => {
-                let s = value(at(0))?;
+                let raw = value(at(0))?;
+                let s = raw.strip_prefix("refs/shelved/").unwrap_or(raw);
                 let r = format!("refs/shelved/{s}");
                 self.read(&["show-ref", "--verify", "-q", &r])
                     .map_err(|_| format!("No shelved branch {s}"))?;

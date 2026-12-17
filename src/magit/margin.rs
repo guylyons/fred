@@ -17,6 +17,7 @@ pub enum Style {
 pub struct Margin {
     pub shown: bool,
     pub style: Style,
+    pub width_override: Option<usize>,
     pub details: bool,
     pub details_width: usize,
     pub shortstat: bool,
@@ -53,6 +54,7 @@ impl Margin {
         let mut m = Margin {
             shown: shown && log.as_ref().is_none_or(|l| l.shown),
             style: log.as_ref().map_or(Style::Age, |l| l.style.clone()),
+            width_override: log.as_ref().and_then(|l| l.width_override),
             details,
             details_width: log.as_ref().map_or(18, |l| l.details_width),
             shortstat: false,
@@ -81,9 +83,14 @@ impl Margin {
             Some("age-abbreviated") => Style::AgeAbbreviated,
             Some(f) => Style::Format(f.to_owned()),
         };
+        let width_override = a
+            .get(2)
+            .and_then(|v| v.as_integer())
+            .map(|n| n.max(1) as usize);
         Some(Margin {
             shown: a.first().and_then(|b| b.as_bool()).unwrap_or(true),
             style,
+            width_override,
             details: a.get(3).and_then(|b| b.as_bool()).unwrap_or(false),
             details_width: a
                 .get(4)
@@ -97,6 +104,9 @@ impl Margin {
         if self.shortstat {
             return 16;
         }
+        if let Some(w) = self.width_override {
+            return w;
+        }
         let details = if self.details {
             self.details_width + 1
         } else {
@@ -104,7 +114,7 @@ impl Margin {
         };
         details
             + match &self.style {
-                Style::Format(f) => strftime(f, 0).chars().count(),
+                Style::Format(f) => unicode_width::UnicodeWidthStr::width(strftime(f, 0).as_str()),
                 // Two digits, a space, then the unit.
                 Style::AgeAbbreviated => 2 + 1 + 1,
                 Style::Age => 2 + 1 + 1 + longest_unit(),
@@ -128,9 +138,17 @@ impl Margin {
             let ellipsis =
                 super::options::string("magit-ellipsis", None).unwrap_or_else(|| "…".into());
             let name = truncate_author(&stamp.author, &ellipsis, self.details_width);
-            out.push_str(&format!("{name:<w$} ", w = self.details_width));
+            let pad_w = self
+                .details_width
+                .saturating_sub(unicode_width::UnicodeWidthStr::width(name.as_str()));
+            out.push_str(&name);
+            for _ in 0..pad_w {
+                out.push(' ');
+            }
+            out.push(' ');
         }
-        let rest = self.width() - out.chars().count();
+        let used = unicode_width::UnicodeWidthStr::width(out.as_str());
+        let rest = self.width().saturating_sub(used);
         match &self.style {
             Style::Format(f) => out.push_str(&strftime(f, stamp.time)),
             Style::AgeAbbreviated => {
@@ -164,18 +182,25 @@ fn longest_unit() -> usize {
         .unwrap_or(0)
 }
 
-/// magit--age: the count of the largest unit that fits, rounded.
+/// magit--age: the count of the largest unit that fits, rounded (carrying up if
+/// rounding hits the next unit threshold, e.g. 60 seconds -> 1 minute).
 pub fn age(seconds: i64, abbreviate: bool) -> (i64, String) {
-    let secs = seconds.abs() as f64;
-    for (i, (c, one, many, weight)) in AGE.iter().enumerate() {
-        if secs / *weight as f64 >= 1.0 || i == AGE.len() - 1 {
-            let n = (secs / *weight as f64).round() as i64;
+    let secs = seconds.unsigned_abs() as f64;
+    for (i, &(_, _, _, weight)) in AGE.iter().enumerate() {
+        if secs / weight as f64 >= 1.0 || i == AGE.len() - 1 {
+            let mut n = (secs / weight as f64).round() as i64;
+            let mut idx = i;
+            if idx > 0 && n * weight >= AGE[idx - 1].3 {
+                idx -= 1;
+                n = (secs / AGE[idx].3 as f64).round().max(1.0) as i64;
+            }
+            let (c, one, many, _) = AGE[idx];
             let unit = if abbreviate {
                 c.to_string()
             } else if n == 1 {
-                (*one).to_owned()
+                one.to_owned()
             } else {
-                (*many).to_owned()
+                many.to_owned()
             };
             return (n, unit);
         }
@@ -246,8 +271,9 @@ impl super::repo::Repo {
         };
         let mut argv = vec!["log", "--no-walk=unsorted", "--no-color", format];
         if stat {
-            argv.push("--shortstat");
+            argv.extend(["-m", "--first-parent", "--shortstat"]);
         }
+        argv.push("--end-of-options");
         argv.extend(ids.iter().map(String::as_str));
         argv.push("--");
         let out = self.read(&argv)?;
@@ -278,16 +304,37 @@ impl super::repo::Repo {
 }
 
 fn truncate_author(author: &str, ellipsis: &str, width: usize) -> String {
-    if author.chars().count() <= width {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if UnicodeWidthStr::width(author) <= width {
         return author.to_owned();
     }
-    let keep = width.saturating_sub(ellipsis.chars().count());
-    author
-        .chars()
-        .take(keep)
-        .chain(ellipsis.chars())
-        .take(width)
-        .collect()
+    let ell_w = UnicodeWidthStr::width(ellipsis);
+    if ell_w >= width {
+        let mut out = String::new();
+        let mut w = 0;
+        for ch in ellipsis.chars() {
+            let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if w + cw > width {
+                break;
+            }
+            out.push(ch);
+            w += cw;
+        }
+        return out;
+    }
+    let keep = width - ell_w;
+    let mut out = String::new();
+    let mut w = 0;
+    for ch in author.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w + cw > keep {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out.push_str(ellipsis);
+    out
 }
 
 #[cfg(test)]

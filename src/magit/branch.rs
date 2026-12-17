@@ -126,7 +126,7 @@ impl Repo {
         Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|s| !s.is_empty())
     }
     /// magit-split-branch-name for remote-tracking names: the longest known remote.
-    fn remote_split(&self, name: &str) -> Option<(String, String)> {
+    pub(crate) fn remote_split(&self, name: &str) -> Option<(String, String)> {
         let mut remotes = self.remotes().ok()?;
         remotes.sort_by_key(|r| std::cmp::Reverse(r.len()));
         remotes.into_iter().find_map(|r| {
