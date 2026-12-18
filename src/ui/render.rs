@@ -1960,7 +1960,7 @@ fn draw_input(buf: &mut Screen, area: Rect, prompt: &str, cl: &CmdLine) -> usize
 /// One transient entry's styled cells.
 type Cells = Vec<Span<'static>>;
 /// A transient group: heading and its (entry index, cells).
-type Group<'a> = (&'a str, Vec<(usize, Cells)>);
+type Group = (String, Vec<(usize, Cells)>);
 
 /// A Magit menu drawn like Emacs' transient: argument groups first, one entry
 /// per line, then action groups side by side in columns. Switches that are on
@@ -1990,10 +1990,32 @@ pub fn transient_layout(
     // Each entry as styled cells, grouped in order of first appearance.
     let mut groups: Vec<Group> = vec![];
     for (i, (key, group, label, action)) in entries.iter().enumerate() {
-        let display_label = if label.contains("<branch>")
+        let display_group = if menu == 'P'
+            && *group == "Arguments"
+            && crate::magit::options::flag("magit-pull-or-fetch", false)
+        {
+            "Pull arguments".to_owned()
+        } else if matches!(*group, "Pull into current from" | "Push current to")
+            && let Some(g) = ed.magit_net_desc.get(&(menu, "_grp"))
+        {
+            g.clone()
+        } else if *group == "Pull into @{upstream} from"
+            && let Some(g) = ed.magit_net_desc.get(&(menu, "_U_grp"))
+        {
+            g.clone()
+        } else {
+            (*group).to_owned()
+        };
+        let display_label = if let Some(d) = ed.magit_net_desc.get(&(menu, *key)) {
+            d.clone()
+        } else if label.contains("<branch>")
             && let Some(ref b) = ed.magit_branch_scope
         {
             label.replace("<branch>", b)
+        } else if label.contains("<remote>")
+            && let Some(ref r) = ed.magit_remote_scope
+        {
+            label.replace("<remote>", r)
         } else {
             (*label).to_owned()
         };
@@ -2031,20 +2053,21 @@ pub fn transient_layout(
                     },
                 );
             }
-            _ => {
+            Action::Configure(_) => {
                 if let Some(val) = ed.magit_config_labels.get(&(menu, *key)) {
                     let is_set = val.contains('*') || (val != "[unset]" && !val.contains('|'));
                     spans.push(Span::raw(" "));
                     spans.push(Span::styled(val.clone(), if is_set { on } else { off }));
                 }
             }
+            _ => {}
         }
         if i == selected {
             reversed(&mut spans);
         }
-        match groups.iter_mut().find(|(g, _)| g == group) {
+        match groups.iter_mut().find(|(g, _)| *g == display_group) {
             Some((_, list)) => list.push((i, spans)),
-            None => groups.push((group, vec![(i, spans)])),
+            None => groups.push((display_group, vec![(i, spans)])),
         }
     }
     let span_width = |s: &[Span]| {
@@ -2054,14 +2077,17 @@ pub fn transient_layout(
     };
     let mut lines: Vec<Line<'static>> = vec![];
     // Argument groups: full width, one entry per line.
-    for (group, list) in groups.iter().filter(|(g, _)| g.starts_with("Arguments")) {
-        lines.push(Line::from(Span::styled(group.to_string(), heading)));
+    for (group, list) in groups
+        .iter()
+        .filter(|(g, _)| g.starts_with("Arguments") || g == "Pull arguments")
+    {
+        lines.push(Line::from(Span::styled(group.clone(), heading)));
         lines.extend(list.iter().map(|(_, s)| Line::from(s.clone())));
     }
     // Action groups: columns, wrapping to a new band when the width runs out.
     let actions: Vec<_> = groups
         .iter()
-        .filter(|(g, _)| !g.starts_with("Arguments"))
+        .filter(|(g, _)| !g.starts_with("Arguments") && g != "Pull arguments")
         .collect();
     let mut band: Vec<(usize, &Group)> = vec![];
     let mut used = 0;
@@ -2078,7 +2104,7 @@ pub fn transient_layout(
             let mut spans: Vec<Span<'static>> = vec![];
             for (w, (group, list)) in band.iter() {
                 let cell: Vec<Span<'static>> = if row == 0 {
-                    vec![Span::styled(group.to_string(), heading)]
+                    vec![Span::styled(group.clone(), heading)]
                 } else {
                     list.get(row - 1)
                         .map(|(_, s)| s.clone())
@@ -2096,7 +2122,7 @@ pub fn transient_layout(
         let w =
             g.1.iter()
                 .map(|(_, s)| span_width(s))
-                .chain([display_width(g.0, 1, 0)])
+                .chain([display_width(&g.0, 1, 0)])
                 .max()
                 .unwrap_or(0)
                 + 3;

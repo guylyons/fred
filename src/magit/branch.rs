@@ -105,6 +105,8 @@ pub enum Next {
     Shell(String),
     /// Open `magit-branch-configure` (`c`) scoped to this local branch.
     ConfigureBranch(String),
+    /// Open `magit-remote-configure` (`e`) scoped to this remote.
+    ConfigureRemote(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +177,7 @@ impl Repo {
     /// magit-get-tracked: resolve the remote ref for `refs/remotes/<remote>/<short>`
     /// using the most specific matching `remote.<remote>.fetch` refspec, falling back
     /// to `refs/heads/<short>`.
-    fn tracked_remote_ref(&self, remote: &str, short: &str) -> String {
+    pub(super) fn tracked_remote_ref(&self, remote: &str, short: &str) -> String {
         let safe =
             |s: &str| !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control);
         let target = format!("refs/remotes/{remote}/{short}");
@@ -900,8 +902,8 @@ impl Repo {
                     .primary_remote(&remotes)
                     .ok_or("Cannot determine primary remote")?;
                 let old = self.remote_default(&remote);
-                self.git(&["fetch", "--prune"])?;
-                self.git(&["remote", "set-head", "--auto", "--", &remote])?;
+                self.read_network(&["fetch", "--prune", "--", &remote])?;
+                self.read_network(&["remote", "set-head", "--auto", "--", &remote])?;
                 let new = self
                     .remote_default(&remote)
                     .ok_or("Cannot determine new default branch")?;
@@ -926,13 +928,25 @@ impl Repo {
                         )],
                         vec![String::new()],
                     )),
-                    None => Ok(Next::Ask(
-                        super::Question::Branch(Op::UpdateDefaultOld(remote, new.clone())),
-                        vec![format!(
-                            "Name of old default branch to be renamed to `{new}' (default master): "
-                        )],
-                        vec!["master".into()],
-                    )),
+                    None => {
+                        let def_old = if new != "master" && self.local_branch("master") {
+                            "master".to_owned()
+                        } else {
+                            String::new()
+                        };
+                        let prompt = if def_old.is_empty() {
+                            format!("Name of old default branch to be renamed to `{new}': ")
+                        } else {
+                            format!(
+                                "Name of old default branch to be renamed to `{new}' (default {def_old}): "
+                            )
+                        };
+                        Ok(Next::Ask(
+                            super::Question::Branch(Op::UpdateDefaultOld(remote, new.clone())),
+                            vec![prompt],
+                            vec![def_old],
+                        ))
+                    }
                 }
             }
             Op::UpdateDefaultReplace(new) => {

@@ -1219,10 +1219,32 @@ pub fn magit_menu(ed: &mut Editor, menu: char) {
         .into_iter()
         .enumerate()
         .map(|(index, (key, group, label, action))| {
-            let display_label = if label.contains("<branch>")
+            let display_group = if menu == 'P'
+                && group == "Arguments"
+                && crate::magit::options::flag("magit-pull-or-fetch", false)
+            {
+                "Pull arguments"
+            } else if matches!(group, "Pull into current from" | "Push current to")
+                && let Some(g) = ed.magit_net_desc.get(&(menu, "_grp"))
+            {
+                g.as_str()
+            } else if group == "Pull into @{upstream} from"
+                && let Some(g) = ed.magit_net_desc.get(&(menu, "_U_grp"))
+            {
+                g.as_str()
+            } else {
+                group
+            };
+            let display_label = if let Some(d) = ed.magit_net_desc.get(&(menu, key)) {
+                d.clone()
+            } else if label.contains("<branch>")
                 && let Some(ref b) = ed.magit_branch_scope
             {
                 label.replace("<branch>", b)
+            } else if label.contains("<remote>")
+                && let Some(ref r) = ed.magit_remote_scope
+            {
+                label.replace("<remote>", r)
             } else {
                 label.to_owned()
             };
@@ -1241,14 +1263,15 @@ pub fn magit_menu(ed: &mut Editor, menu: char) {
                     " [on]".into()
                 }
                 crate::magit::Action::ToggleOption(_) => " [off]".into(),
-                _ => ed
+                crate::magit::Action::Configure(_) => ed
                     .magit_config_labels
                     .get(&(menu, key))
                     .map(|v| format!(" {v}"))
                     .unwrap_or_default(),
+                _ => String::new(),
             };
             Row {
-                text: format!("{group}: {key}  {display_label}{suffix}"),
+                text: format!("{display_group}: {key}  {display_label}{suffix}"),
                 hl: vec![],
                 path: PathBuf::new(),
                 line: index,

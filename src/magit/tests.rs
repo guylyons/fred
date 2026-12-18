@@ -930,6 +930,11 @@ fn run_net(r: &Repo, op: super::network::Op, answers: &[&str], args: &[&str]) ->
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let inv = r.network(op, &answers, &args).unwrap();
     r.run(&inv.args, None).unwrap();
+    if let Some(super::repo::After::Git(after)) = inv.after {
+        let after_os: Vec<std::ffi::OsString> =
+            after.into_iter().map(std::ffi::OsString::from).collect();
+        r.run(&after_os, None).unwrap();
+    }
     inv.args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1933,7 +1938,7 @@ fn remote_suffixes_add_rename_remove_and_prune_refspecs() {
         other => panic!("{other:?}"),
     };
     match r.remote_step(op, &s(&["y"]), &s(&["-f"])).unwrap() {
-        Next::Git(argv) => assert_eq!(argv, ["fetch", "fork"]),
+        Next::Git(argv) => assert_eq!(argv, s(&["fetch", "--", "fork"])),
         other => panic!("{other:?}"),
     }
     assert_eq!(git(d.path(), &["config", "remote.pushDefault"]), b"fork\n");
@@ -3509,16 +3514,24 @@ fn configure_variables_orphan_shelve_and_unshallow() {
         r.read(&["show-ref", "--verify", "-q", "refs/shelved/2020-01-01-old"])
             .is_err()
     );
-    let Next::Git(argv) = r
-        .configure_step(Op::PushNotesRef, &s(&["commits", "origin"]))
-        .unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(argv, s(&["push", "origin", "refs/notes/commits"]));
+    let inv = r
+        .network(
+            super::network::Op::PushNotesRef,
+            &s(&["commits", "origin"]),
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        inv.args,
+        ["push", "-v", "origin", "refs/notes/commits"].map(std::ffi::OsString::from)
+    );
     assert!(
-        r.configure_step(Op::PushNotesRef, &s(&["commits", "nope"]))
-            .is_err()
+        r.network(
+            super::network::Op::PushNotesRef,
+            &s(&["commits", "nope"]),
+            &[],
+        )
+        .is_err()
     );
     // Orphan branch from HEAD keeps the tree, without history.
     r.configure_step(Op::Orphan, &s(&["fresh", "HEAD"]))
@@ -3543,7 +3556,7 @@ fn configure_variables_orphan_shelve_and_unshallow() {
     let Next::Git(argv) = r.configure_step(op, &s(&["yes"])).unwrap() else {
         panic!()
     };
-    assert_eq!(argv, s(&["fetch", "--unshallow", "origin"]));
+    assert_eq!(argv, s(&["fetch", "--unshallow", "--", "origin"]));
     assert_eq!(
         cfg("remote.origin.fetch").as_deref(),
         Some("+refs/heads/*:refs/remotes/origin/*")
@@ -4786,6 +4799,16 @@ const UI_NOTES: &[(&str, &str, &str)] = &[
     ("magit-patch-create", "C-mr", "terminals send C-m as Enter"),
     (
         "magit-pull",
+        "F",
+        "shown when magit-pull-or-fetch is true (as upstream)",
+    ),
+    (
+        "magit-pull",
+        "f",
+        "shown when magit-pull-or-fetch is true (as upstream)",
+    ),
+    (
+        "magit-pull",
         "m",
         "shown when magit-pull-or-fetch is true (as upstream)",
     ),
@@ -4871,6 +4894,8 @@ fn ui_map() -> Vec<UiRow> {
     let menu_of = |prefix: &str| match prefix {
         // magit-clone runs the regular clone unless always-transient.
         "magit-clone" => Some('k'),
+        // magit-fetch-modules runs directly unless given a prefix argument (C-u opens 'Z').
+        "magit-fetch-modules" => Some('Z'),
         p => match super::commands::by_name(p) {
             Some(Action::Menu(c)) => Some(c),
             _ => None,

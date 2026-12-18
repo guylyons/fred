@@ -273,16 +273,14 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
         "magit-copy-diff-as-kill" => Some(CopyDiff),
         "magit-fetch-all-prune" => Some(GitRun(&["remote", "update", "--prune"])),
         "magit-fetch-all-no-prune" => Some(GitRun(&["remote", "update"])),
-        // magit-push-implicitly: git push -v with no refspec.
-        "magit-push-implicitly" => Some(GitRun(&["push", "-v"])),
+        // magit-push-implicitly: git push -v [ARGS] with no refspec.
+        "magit-push-implicitly" => Some(Net(super::network::Op::PushImplicitly)),
         "magit-run" => menu('!'),
         "magit-process-buffer" => Some(ProcessBuffer),
         "magit-delete-shelved-branch" => Some(super::Action::Configure(
             super::configure::Op::DeleteShelved,
         )),
-        "magit-push-notes-ref" => {
-            Some(super::Action::Configure(super::configure::Op::PushNotesRef))
-        }
+        "magit-push-notes-ref" => Some(Net(super::network::Op::PushNotesRef)),
         "magit-revision-jump" => menu('^'),
         "magit-jump-to-revision-headers" => Some(RevisionJump("headers")),
         "magit-jump-to-revision-message" => Some(RevisionJump("message")),
@@ -341,7 +339,7 @@ pub(super) fn explicit(name: &str) -> Option<Action> {
         "magit-unstage-buffer-file" => Some(File(super::blob::FileOp::Unstage)),
         "git-commit-insert-trailer" | "git-commit-insert-pseudo-header" => menu('&'),
         "evil-collection-magit-stage-untracked-file-with-intent" => Some(StageIntent),
-        "magit-fetch-modules" => menu('Z'),
+        "magit-fetch-modules" => Some(Net(super::network::Op::FetchModules)),
         "magit-git-mergetool" => menu('V'),
         "magit-am-continue" => Some(Patch(super::patch::Op::AmContinue)),
         "magit-am-skip" => Some(Patch(super::patch::Op::AmSkip)),

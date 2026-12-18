@@ -32,8 +32,6 @@ pub enum Op {
     Unshelve,
     /// magit-delete-shelved-branch.
     DeleteShelved,
-    /// magit-push-notes-ref: notes ref, then remote.
-    PushNotesRef,
     Unshallow,
     /// Unshallow: also replace the single refspec? (remote)
     UnshallowRefspec(String),
@@ -55,6 +53,12 @@ pub fn is_transient_var(op: &Op) -> bool {
             | Op::PushDefault
             | Op::AutoSetupMerge
             | Op::AutoSetupRebase
+            | Op::RemoteUrl
+            | Op::RemoteFetch
+            | Op::RemotePushurl
+            | Op::RemotePush
+            | Op::RemoteTagopt
+            | Op::RemoteFollowHead
             | Op::ReadVar(..)
     )
 }
@@ -78,18 +82,45 @@ fn value(v: &str) -> Result<&str, String> {
     Ok(v)
 }
 
+/// Normalize a Git config key: section (before first `.`) and variable name (after last `.`)
+/// are case-insensitive, while any subsection in between is case-sensitive.
+fn norm_config_key(k: &str) -> String {
+    let Some(first) = k.find('.') else {
+        return k.to_ascii_lowercase();
+    };
+    let Some(last) = k.rfind('.') else {
+        return k.to_ascii_lowercase();
+    };
+    if first == last {
+        return k.to_ascii_lowercase();
+    }
+    format!(
+        "{}.{}.{}",
+        k[..first].to_ascii_lowercase(),
+        &k[first + 1..last],
+        k[last + 1..].to_ascii_lowercase()
+    )
+}
+
 impl Repo {
     /// magit-get-current-remote, required.
     fn this_remote(&self) -> Result<String, String> {
         self.current_remote()?.ok_or_else(|| "No remote".into())
     }
-    /// The config key an op edits, honoring an explicit branch `scope`.
+    /// The config key an op edits, honoring an explicit branch or remote `scope`.
     fn var_key_for(&self, op: &Op, scope: Option<&str>) -> Result<String, String> {
         let branch = || -> Result<String, String> {
             if let Some(b) = scope {
                 Ok(b.to_owned())
             } else {
                 self.current_branch()
+            }
+        };
+        let remote = || -> Result<String, String> {
+            if let Some(r) = scope {
+                Ok(r.to_owned())
+            } else {
+                self.this_remote()
             }
         };
         Ok(match op {
@@ -99,12 +130,12 @@ impl Repo {
             Op::PushDefault => "remote.pushDefault".into(),
             Op::AutoSetupMerge => "branch.autoSetupMerge".into(),
             Op::AutoSetupRebase => "branch.autoSetupRebase".into(),
-            Op::RemoteUrl => format!("remote.{}.url", self.this_remote()?),
-            Op::RemoteFetch => format!("remote.{}.fetch", self.this_remote()?),
-            Op::RemotePushurl => format!("remote.{}.pushurl", self.this_remote()?),
-            Op::RemotePush => format!("remote.{}.push", self.this_remote()?),
-            Op::RemoteTagopt => format!("remote.{}.tagOpt", self.this_remote()?),
-            Op::RemoteFollowHead => format!("remote.{}.followRemoteHEAD", self.this_remote()?),
+            Op::RemoteUrl => format!("remote.{}.url", remote()?),
+            Op::RemoteFetch => format!("remote.{}.fetch", remote()?),
+            Op::RemotePushurl => format!("remote.{}.pushurl", remote()?),
+            Op::RemotePush => format!("remote.{}.push", remote()?),
+            Op::RemoteTagopt => format!("remote.{}.tagOpt", remote()?),
+            Op::RemoteFollowHead => format!("remote.{}.followRemoteHEAD", remote()?),
             Op::ReadVar(inner, _) => return self.var_key_for(inner, scope),
             _ => return Err("not a variable".into()),
         })
@@ -232,6 +263,24 @@ impl Repo {
             }
             format!("[{}]", parts.join("|"))
         };
+        if menu == 'P' {
+            if let Some(b) = scope {
+                let rebase_choices: Vec<String> = ["true", "merges", "interactive", "false"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                out.insert(
+                    (menu, "r"),
+                    fmt_choices(
+                        &format!("branch.{b}.rebase"),
+                        &rebase_choices,
+                        Some("pull.rebase"),
+                        Some("false"),
+                    ),
+                );
+            }
+            return out;
+        }
         if let Some(b) = scope {
             let desc = get_local_or_wt(&format!("branch.{b}.description"))
                 .map(|d| {
@@ -315,6 +364,131 @@ impl Repo {
         }
         out
     }
+    /// Live value/fallback annotations for `'O'` / `'e'` remote configure menus (1 git call).
+    pub fn live_remote_config_labels(
+        &self,
+        menu: char,
+        remote: Option<&str>,
+    ) -> std::collections::HashMap<(char, &'static str), String> {
+        let mut out = std::collections::HashMap::new();
+        let Some(r) = remote else {
+            return out;
+        };
+        let mut local_multi = std::collections::HashMap::<String, Vec<String>>::new();
+        let mut wt_multi = std::collections::HashMap::<String, Vec<String>>::new();
+        let mut global_map = std::collections::HashMap::<String, String>::new();
+        if let Ok(raw) = self.read(&["config", "--list", "--show-scope", "-z"]) {
+            let mut entries = raw.split(|b| *b == 0);
+            while let Some(scope_bytes) = entries.next() {
+                if scope_bytes.is_empty() {
+                    continue;
+                }
+                let Some(kv_bytes) = entries.next() else {
+                    break;
+                };
+                let sc = String::from_utf8_lossy(scope_bytes);
+                let kv = String::from_utf8_lossy(kv_bytes);
+                let (k, v) = kv.split_once('\n').unwrap_or((kv.as_ref(), ""));
+                let key = norm_config_key(k);
+                let val = v.to_owned();
+                match sc.as_ref() {
+                    "local" => local_multi.entry(key).or_default().push(val),
+                    "worktree" => wt_multi.entry(key).or_default().push(val),
+                    "global" => {
+                        global_map.insert(key, val);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let get_all = |key: &str| -> Vec<String> {
+            let lk = norm_config_key(key);
+            wt_multi
+                .get(&lk)
+                .or_else(|| local_multi.get(&lk))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let fmt_multi = |key: &str| -> String {
+            let vals = get_all(key);
+            if vals.is_empty() {
+                "[unset]".into()
+            } else {
+                let joined = vals.join(", ");
+                if joined.chars().count() > 40 {
+                    let trunc: String = joined.chars().take(40).collect();
+                    format!("[{trunc}…]")
+                } else {
+                    format!("[{joined}]")
+                }
+            }
+        };
+        let fmt_choice = |key: &str, list: &[&str], default_val: Option<&str>| -> String {
+            let local = get_all(key).into_iter().last();
+            let mut parts: Vec<String> = list
+                .iter()
+                .map(|c| {
+                    if local.as_deref() == Some(*c) {
+                        format!("*{c}*")
+                    } else {
+                        (*c).to_owned()
+                    }
+                })
+                .collect();
+            if local.is_none() {
+                if let Some(gv) = global_map.get(&norm_config_key(key)) {
+                    parts.push(format!("global:{gv}"));
+                } else if let Some(dv) = default_val {
+                    parts.push(format!("default:{dv}"));
+                }
+            }
+            format!("[{}]", parts.join("|"))
+        };
+        out.insert((menu, "u"), fmt_multi(&format!("remote.{r}.url")));
+        out.insert((menu, "U"), fmt_multi(&format!("remote.{r}.fetch")));
+        out.insert((menu, "s"), fmt_multi(&format!("remote.{r}.pushurl")));
+        out.insert((menu, "S"), fmt_multi(&format!("remote.{r}.push")));
+        out.insert(
+            (menu, "O"),
+            fmt_choice(
+                &format!("remote.{r}.tagOpt"),
+                &["--no-tags", "--tags"],
+                None,
+            ),
+        );
+        out.insert(
+            (menu, "h"),
+            fmt_choice(
+                &format!("remote.{r}.followRemoteHEAD"),
+                &["create", "always", "warn"],
+                Some("create"),
+            ),
+        );
+        out
+    }
+    /// magit-remote-unshallow for a resolved remote name.
+    pub(super) fn unshallow_remote(&self, r: &str) -> Result<Next, String> {
+        let fetch = self
+            .read(&["config", "--get-all", "--", &format!("remote.{r}.fetch")])
+            .unwrap_or_default();
+        let fetch = String::from_utf8_lossy(&fetch);
+        let lines: Vec<&str> = fetch.lines().filter(|l| !l.trim().is_empty()).collect();
+        if lines.len() == 1 && !lines[0].contains('*') {
+            let (prompts, defaults) =
+                self.configure_prompts(&Op::UnshallowRefspec(r.to_owned()))?;
+            return Ok(Next::Ask(
+                Question::Configure(Op::UnshallowRefspec(r.to_owned())),
+                prompts,
+                defaults,
+            ));
+        }
+        Ok(Next::Git(vec![
+            "fetch".into(),
+            "--unshallow".into(),
+            "--".into(),
+            r.to_owned(),
+        ]))
+    }
     /// Prompts, or none for variables that cycle on the key press.
     pub fn configure_prompts(&self, op: &Op) -> Result<(Vec<String>, Vec<String>), String> {
         self.configure_prompts_with(op, None, None, 0)
@@ -343,6 +517,8 @@ impl Repo {
                     | Op::PushDefault
                     | Op::AutoSetupMerge
                     | Op::AutoSetupRebase
+                    | Op::RemoteTagopt
+                    | Op::RemoteFollowHead
             )
         {
             let key = self.var_key_for(op, scope)?;
@@ -384,7 +560,28 @@ impl Repo {
             }
             Op::RemoteUrl | Op::RemoteFetch | Op::RemotePushurl | Op::RemotePush => {
                 let key = self.var_key_for(op, scope)?;
-                let now = self.config(&key).unwrap_or_default();
+                let worktree = prefix >= 2;
+                if worktree
+                    && self
+                        .local_config("extensions.worktreeConfig", false)
+                        .as_deref()
+                        != Some("true")
+                {
+                    return Err(
+                        "extensions.worktreeConfig is not enabled in this repository".into(),
+                    );
+                }
+                let flag = if worktree { "--worktree" } else { "--local" };
+                let all: Vec<String> = self
+                    .read(&["config", flag, "--get-all", "--", &key])
+                    .map(|o| {
+                        String::from_utf8_lossy(&o)
+                            .lines()
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let now = all.join(", ");
                 one(format!("{key} (empty unsets; now {now}): "))
             }
             Op::Orphan => {
@@ -483,19 +680,16 @@ impl Repo {
                 };
                 Ok((vec![p], vec![first]))
             }
-            Op::PushNotesRef => {
-                let d = self.current_remote()?.unwrap_or_default();
-                Ok((
-                    vec![
-                        "Push notes (default commits): ".into(),
-                        format!("Push to remote (default {d}): "),
-                    ],
-                    vec!["commits".into(), d],
-                ))
-            }
             Op::UnshallowRefspec(r) => {
                 let refspec = self
-                    .config(&format!("remote.{r}.fetch"))
+                    .read(&["config", "--get-all", "--", &format!("remote.{r}.fetch")])
+                    .ok()
+                    .and_then(|o| {
+                        String::from_utf8_lossy(&o)
+                            .lines()
+                            .next()
+                            .map(str::to_owned)
+                    })
                     .unwrap_or_default();
                 one(format!(
                     "Also replace refspec {refspec} with +refs/heads/*:refs/remotes/{r}/*? (yes or no) "
@@ -573,25 +767,43 @@ impl Repo {
         let done = |m: String| Ok(Next::Done(Ok(m)));
         let worktree = prefix >= 2;
         if let Op::ReadVar(inner, wt) = op {
+            if matches!(
+                *inner,
+                Op::RemoteUrl | Op::RemoteFetch | Op::RemotePushurl | Op::RemotePush
+            ) {
+                return self.configure_step_with(
+                    *inner,
+                    a,
+                    defaults,
+                    scope,
+                    if wt { 2 } else { 0 },
+                );
+            }
             let key = self.var_key_for(&inner, scope)?;
             let v = match at(0) {
                 "" => None,
                 raw => {
-                    let v = value(raw)?;
+                    if raw.chars().any(char::is_control) {
+                        return Err(format!("invalid value {raw:?}"));
+                    }
                     if let Some(list) = choices(&inner) {
-                        if !list.contains(&v) {
+                        if !list.contains(&raw) {
                             return Err(format!(
-                                "Invalid value {v:?} for {key} (expected one of: {})",
+                                "Invalid value {raw:?} for {key} (expected one of: {})",
                                 list.join(", ")
                             ));
                         }
-                    } else if matches!(*inner, Op::BranchPushRemote | Op::PushDefault) {
-                        let remotes = self.remotes()?;
-                        if !remotes.iter().any(|r| r == v) {
-                            return Err(format!("No remote named {v:?}"));
+                        Some(raw)
+                    } else {
+                        let v = value(raw)?;
+                        if matches!(*inner, Op::BranchPushRemote | Op::PushDefault) {
+                            let remotes = self.remotes()?;
+                            if !remotes.iter().any(|r| r == v) {
+                                return Err(format!("No remote named {v:?}"));
+                            }
                         }
+                        Some(v)
                     }
-                    Some(v)
                 }
             };
             self.set_scoped_config(&key, v, wt)?;
@@ -676,15 +888,47 @@ impl Repo {
             }
             Op::RemoteUrl | Op::RemoteFetch | Op::RemotePushurl | Op::RemotePush => {
                 let key = self.var_key_for(&op, scope)?;
-                let v = match at(0) {
-                    "" => None,
-                    v if v.chars().any(char::is_control) => {
-                        return Err(format!("invalid value {v:?}"));
-                    }
-                    v => Some(v),
+                let raw = at(0);
+                if raw.is_empty() {
+                    self.set_scoped_config(&key, None, worktree)?;
+                    return done(format!("{key} = (unset)"));
+                }
+                if raw.chars().any(char::is_control) {
+                    return Err(format!("invalid value {raw:?}"));
+                }
+                let multi = matches!(op, Op::RemoteUrl | Op::RemotePushurl | Op::RemoteFetch);
+                let expand_url = matches!(op, Op::RemoteUrl | Op::RemotePushurl);
+                let vals: Vec<String> = if multi {
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| {
+                            if expand_url && (s == "~" || s.starts_with("~/")) {
+                                std::env::var("HOME")
+                                    .map(|h| format!("{h}{}", &s[1..]))
+                                    .unwrap_or_else(|_| s.to_owned())
+                            } else {
+                                s.to_owned()
+                            }
+                        })
+                        .collect()
+                } else {
+                    vec![raw.to_owned()]
                 };
-                self.set_config(&key, v)?;
-                done(format!("{key} = {}", v.unwrap_or("(unset)")))
+                if vals.is_empty() {
+                    self.set_scoped_config(&key, None, worktree)?;
+                    return done(format!("{key} = (unset)"));
+                }
+                if vals.len() == 1 {
+                    self.set_scoped_config(&key, Some(&vals[0]), worktree)?;
+                    return done(format!("{key} = {}", vals[0]));
+                }
+                self.set_scoped_config(&key, None, worktree)?;
+                let flag = if worktree { "--worktree" } else { "--local" };
+                for v in &vals {
+                    self.read(&["config", flag, "--add", "--", &key, v])?;
+                }
+                done(format!("{key} = {}", vals.join(", ")))
             }
             Op::OrphanStartFirst => {
                 let first = at(0);
@@ -758,19 +1002,6 @@ impl Repo {
                 self.read(&["update-ref", "-d", &r])?;
                 done(format!("Deleted shelved {s}"))
             }
-            Op::PushNotesRef => {
-                let n = value(at(0))?;
-                let r = value(at(1))?;
-                if !self.remotes()?.iter().any(|x| x == r) {
-                    return Err(format!("No remote {r:?}"));
-                }
-                let note = if n.starts_with("refs/") {
-                    n.to_owned()
-                } else {
-                    format!("refs/notes/{n}")
-                };
-                Ok(Next::Git(vec!["push".into(), r.into(), note]))
-            }
             Op::Unshelve => {
                 let raw = value(at(0))?;
                 let s = raw.strip_prefix("refs/shelved/").unwrap_or(raw);
@@ -792,31 +1023,40 @@ impl Repo {
                 done(format!("Unshelved {name}"))
             }
             Op::Unshallow => {
-                let r = self.this_remote()?;
-                let fetch = self
-                    .read(&["config", "--get-all", &format!("remote.{r}.fetch")])
-                    .unwrap_or_default();
-                let fetch = String::from_utf8_lossy(&fetch);
-                let lines: Vec<&str> = fetch.lines().collect();
-                if lines.len() == 1 && !lines[0].contains('*') {
-                    let (prompts, defaults) =
-                        self.configure_prompts(&Op::UnshallowRefspec(r.clone()))?;
-                    return Ok(Next::Ask(
-                        Question::Configure(Op::UnshallowRefspec(r)),
-                        prompts,
-                        defaults,
-                    ));
-                }
-                Ok(Next::Git(vec!["fetch".into(), "--unshallow".into(), r]))
+                let r = match scope {
+                    Some(s) => s.to_owned(),
+                    None => match self.this_remote() {
+                        Ok(r) => r,
+                        Err(_) => {
+                            if self.remotes()?.is_empty() {
+                                return Err("No remote".into());
+                            }
+                            let (prompts, defaults) =
+                                self.remote_prompts(&super::remote::Op::UnshallowRemote)?;
+                            return Ok(Next::Ask(
+                                Question::Remote(super::remote::Op::UnshallowRemote),
+                                prompts,
+                                defaults,
+                            ));
+                        }
+                    },
+                };
+                self.unshallow_remote(&r)
             }
             Op::UnshallowRefspec(r) => {
                 if at(0) == "yes" {
-                    self.set_config(
+                    self.set_scoped_config(
                         &format!("remote.{r}.fetch"),
                         Some(&format!("+refs/heads/*:refs/remotes/{r}/*")),
+                        false,
                     )?;
                 }
-                Ok(Next::Git(vec!["fetch".into(), "--unshallow".into(), r]))
+                Ok(Next::Git(vec![
+                    "fetch".into(),
+                    "--unshallow".into(),
+                    "--".into(),
+                    r,
+                ]))
             }
             _ => Err("unexpected configure step".into()),
         }

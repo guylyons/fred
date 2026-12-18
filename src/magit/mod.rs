@@ -1657,6 +1657,10 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.magit_prefix = 0;
             ed.magit_branch_scope = None;
             ed.magit_branch_scope_ready = false;
+            ed.magit_remote_scope = None;
+            ed.magit_remote_scope_ready = false;
+            ed.magit_net_desc.clear();
+            ed.magit_net_hidden.clear();
             ed.magit_reopen_menu = None;
             ed.vim.pending.clear();
             ed.msg = None;
@@ -1785,6 +1789,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 if let Action::TransientSet(save) = action {
                     ed.mode = Mode::Normal;
                     ed.magit_menu = None;
+                    ed.magit_prefix = 0;
                     let am = arg_menu(menu);
                     // Strip buffer-local `-- <files>` filters so setting/saving defaults
                     // from `'D'` or `'R'` never pollutes global diff/log defaults.
@@ -1940,19 +1945,37 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                     } else {
                         ed.pending_effect = Some(ExEffect::Magit(Action::Menu('c')));
                     }
+                } else if let Action::Menu('e') = action {
+                    // magit-remote-configure: prompt for remote scope when invoked from
+                    // magit-remote with magit-remote-direct-configure = true; otherwise
+                    // route through Session so C-u and missing current remote are checked.
+                    if menu == 'O' && options::flag("magit-remote-direct-configure", true) {
+                        ed.magit_prefix = 0;
+                        ed.pending_effect =
+                            Some(ExEffect::Magit(Action::Remote(remote::Op::ConfigureScope)));
+                    } else {
+                        ed.pending_effect = Some(ExEffect::Magit(Action::Menu('e')));
+                    }
                 } else if let Action::Menu(next_menu) = action {
+                    ed.magit_prefix = 0;
                     ed.magit_branch_scope = None;
                     ed.magit_branch_scope_ready = false;
+                    ed.magit_remote_scope = None;
+                    ed.magit_remote_scope_ready = false;
+                    ed.magit_net_desc.clear();
+                    ed.magit_net_hidden.clear();
                     open_menu(ed, next_menu);
                 } else {
                     if let Action::Configure(ref op) = action
-                        && matches!(menu, 'b' | 'c')
+                        && matches!(menu, 'b' | 'c' | 'O' | 'e' | 'P')
                         && configure::is_transient_var(op)
                     {
                         ed.magit_reopen_menu = Some(menu);
                     } else if !matches!(action, Action::Configure(_)) {
                         ed.magit_branch_scope = None;
                         ed.magit_branch_scope_ready = false;
+                        ed.magit_remote_scope = None;
+                        ed.magit_remote_scope_ready = false;
                     }
                     ed.pending_effect = Some(ExEffect::Magit(action));
                 }
@@ -3200,7 +3223,7 @@ mod tests;
 fn menu_help(menu: char) -> Option<&'static str> {
     Some(match menu {
         'O' => {
-            "Remote: a add  r rename  k remove  p prune branches  P prune refspecs; -f fetch after add"
+            "Remote: a add  r rename  x remove  p prune branches  P prune refspecs  C configure  du default branch  z unshallow; -f fetch after add"
         }
         'X' => "Reset: b branch  f file  m mixed  s soft  h hard  k keep  i index  w worktree",
         'z' => {
@@ -3357,7 +3380,12 @@ pub enum Question {
     DiscardDiff(usize, Option<usize>),
     /// Keep side of a UU conflict hunk when discarding a conflict hunk (`[o]urs/[b]ase/[t]heirs`).
     SmergeSide(PathBuf, usize),
-    Net(network::Op),
+    /// Network prompt: op, menu arguments, prefix count.
+    Net(network::Op, Vec<String>, u8),
+    /// Second step of `PushOther`: source ref, menu arguments.
+    NetPushOther(String, Vec<String>),
+    /// `magit-confirm 'set-and-push`: op, answers, menu arguments.
+    NetConfirm(network::Op, Vec<String>, Vec<String>),
     Diff(diff::Op),
     FindFile,
     File(blob::FileOp),
@@ -3467,6 +3495,7 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::Submodule(_) => "remove-modules",
                 Question::Wip(wip::Op::PurgeConfirmed(_)) => "purge-dangling-wiprefs",
                 Question::Remote(remote::Op::PruneStale(..)) => "prune-stale-refspecs",
+                Question::NetConfirm(..) => "set-and-push",
                 Question::File(blob::FileOp::DeleteDir | blob::FileOp::Delete) => "delete",
                 Question::File(blob::FileOp::Rename) => "rename",
                 Question::File(blob::FileOp::Untrack) => "untrack",
@@ -3522,7 +3551,8 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
                 Question::Merge(merge::Op::AbsorbMain(_))
                     | Question::Branch(
                         branch::Op::ResetConfirmed(..) | branch::Op::ResetConfirmedUpstream(..)
-                    ),
+                    )
+                    | Question::Configure(configure::Op::UnshallowRefspec(_)),
                 ..
             )
         );
@@ -3609,7 +3639,8 @@ pub fn answer(ed: &mut Editor, text: &str) {
                     Question::Merge(merge::Op::AbsorbMain(_))
                         | Question::Branch(
                             branch::Op::ResetConfirmed(..) | branch::Op::ResetConfirmedUpstream(..)
-                        ),
+                        )
+                        | Question::Configure(configure::Op::UnshallowRefspec(_)),
                     ..
                 )
             )
@@ -3730,8 +3761,10 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 crate::pick::magit_menu(ed, menu);
                 return;
             }
-            if matches!(prefix, "--mainline=" | "-p" | "--graph-lane-limit=")
-                && !trimmed.is_empty()
+            if matches!(
+                prefix,
+                "--mainline=" | "-p" | "--graph-lane-limit=" | "--jobs="
+            ) && !trimmed.is_empty()
                 && !trimmed.parse::<usize>().is_ok_and(|n| n >= 1)
             {
                 ed.set_err("Value must be a positive integer");
@@ -3771,10 +3804,23 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 }
                 let stored = if prefix == "--graph-lane-limit=" {
                     trimmed.to_owned()
+                } else if prefix == "--push-option=" {
+                    let cleaned: Vec<&str> = text
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if cleaned.is_empty() {
+                        String::new()
+                    } else {
+                        cleaned.join(",")
+                    }
                 } else {
                     text.to_owned()
                 };
-                ed.magit_values.insert((arg_menu(menu), prefix), stored);
+                if !stored.is_empty() {
+                    ed.magit_values.insert((arg_menu(menu), prefix), stored);
+                }
             }
             if ed.commit_repo.is_some() && arg_menu(menu) == 'C' {
                 ed.commit_args = commit_arguments(ed);
@@ -4111,7 +4157,12 @@ pub fn menu_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str
                 "explicit refspec",
                 Action::Net(network::Op::FetchRefspec),
             ),
-            ("m", "Fetch", "submodules", Action::Menu('Z')),
+            (
+                "m",
+                "Fetch",
+                "submodules",
+                Action::Net(network::Op::FetchModules),
+            ),
         ]),
         _ => {}
     }
@@ -4440,12 +4491,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Set push option",
                     ReadOption("--push-option="),
                 ),
-                (
-                    "n",
-                    "Push",
-                    "a note ref",
-                    Configure(configure::Op::PushNotesRef),
-                ),
+                ("n", "Push", "a note ref", Net(PushNotesRef)),
                 ("C", "Configure", "Set variables...", Menu('c')),
             ]
         }
@@ -4476,9 +4522,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 ("a", "Fetch from", "all remotes", Net(FetchAll)),
                 ("o", "Fetch", "another branch", Net(FetchBranch)),
                 ("r", "Fetch", "explicit refspec", Net(FetchRefspec)),
-                // Fred has no prefix argument: m opens magit-fetch-modules'
-                // transient, as C-u m does upstream.
-                ("m", "Fetch", "submodules", Menu('Z')),
+                ("m", "Fetch", "submodules", Net(FetchModules)),
                 (
                     "-u",
                     "Arguments",
@@ -4539,13 +4583,6 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Arguments",
                     "Autostash",
                     ToggleOption(MenuOption::Switch('P', "--autostash")),
-                ),
-                ("f", "Fetch from", "remotes", GitRun(&["remote", "update"])),
-                (
-                    "F",
-                    "Fetch from",
-                    "remotes and prune",
-                    GitRun(&["remote", "update", "--prune"]),
                 ),
                 ("C", "Configure", "variables...", Menu('c')),
             ]
@@ -4904,7 +4941,12 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "List modules",
                     Submodule(O::List),
                 ),
-                ("f", "Populated modules actions", "Fetch modules", Menu('Z')),
+                (
+                    "f",
+                    "Populated modules actions",
+                    "Fetch modules",
+                    Net(network::Op::FetchModules),
+                ),
             ]
         }
         'k' => {
@@ -6896,10 +6938,20 @@ pub fn shown_entries(
             if menu == 'R' && e.0 == "x" && !in_log {
                 return false;
             }
+            if ed.magit_net_hidden.contains(&(menu, e.0)) {
+                return false;
+            }
             if menu == 'b'
                 && e.1 == "Configure branch"
                 && ed.magit_branch_scope_ready
                 && ed.magit_branch_scope.is_none()
+            {
+                return false;
+            }
+            if menu == 'O'
+                && e.1 == "Configure remote"
+                && ed.magit_remote_scope_ready
+                && ed.magit_remote_scope.is_none()
             {
                 return false;
             }
@@ -7125,6 +7177,14 @@ pub fn effective_menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
     }
 }
 
+/// Reset unsaved one-shot arguments for `menu` back to its session-set/saved/default values.
+pub fn reset_menu_oneshot(ed: &mut Editor, menu: char) {
+    let am = arg_menu(menu);
+    ed.magit_menus_init.remove(&am);
+    let saved = saved_or_default_arguments(ed, am);
+    set_menu_arguments(ed, am, &saved);
+}
+
 pub fn menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
     let mut args: Vec<_> = ed
         .magit_options
@@ -7135,7 +7195,18 @@ pub fn menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
             ed.magit_values
                 .iter()
                 .filter(|((m, _), _)| *m == menu)
-                .map(|((_, prefix), value)| format!("{prefix}{value}")),
+                .flat_map(|((_, prefix), value)| {
+                    if *prefix == "--push-option=" {
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| format!("{prefix}{s}"))
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![format!("{prefix}{value}")]
+                    }
+                }),
         )
         .collect();
     args.sort();
@@ -7157,7 +7228,13 @@ pub fn set_menu_arguments(ed: &mut Editor, menu: char, args: &[String]) {
     for (_, _, _, action) in menu_entries(menu) {
         match action {
             Action::ReadOption(prefix) => {
-                if let Some(value) = args.iter().find_map(|a| a.strip_prefix(prefix)) {
+                if prefix == "--push-option=" {
+                    let vals: Vec<&str> =
+                        args.iter().filter_map(|a| a.strip_prefix(prefix)).collect();
+                    if !vals.is_empty() {
+                        ed.magit_values.insert((menu, prefix), vals.join(","));
+                    }
+                } else if let Some(value) = args.iter().find_map(|a| a.strip_prefix(prefix)) {
                     ed.magit_values.insert((menu, prefix), value.to_owned());
                 }
             }

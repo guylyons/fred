@@ -400,22 +400,22 @@ magit-extras.el,,command,magit-mergetool.hideResolved,partial,-r cycles true/fal
 magit-extras.el,,command,magit-mergetool.keepBackup,partial,-b,runtime
 magit-extras.el,,command,magit-mergetool.keepTemporaries,partial,-k,runtime
 magit-extras.el,,command,magit-mergetool.writeToTemp,partial,-w,runtime
-magit-fetch.el,34,command,magit-fetch,partial,"Space m f menu; arguments and p/u/e/a/o/r/m suffixes; -u unshallow (level 7), C configure, dynamic descriptions missing",explicit
-magit-fetch.el,62,command,magit-fetch-from-pushremote,partial,Space m f p; sets pushRemote when unusable; prefix-arg change missing,explicit
-magit-fetch.el,90,command,magit-fetch-from-upstream,partial,Space m f u; magit-get-current-remote resolution; :if hiding missing (errors instead),explicit
-magit-fetch.el,110,command,magit-fetch-other,partial,Space m f e; remote must exist,explicit
-magit-fetch.el,117,command,magit-fetch-branch,partial,Space m f o; remote or URL then branch,explicit
-magit-fetch.el,127,command,magit-fetch-refspec,partial,Space m f r; remote or URL then refspec; refspec completion missing,explicit
-magit-fetch.el,137,command,magit-fetch-all,partial,Space m f a,explicit
-magit-fetch.el,143,command,magit-fetch-all-prune,partial,Space m P F (remote update --prune); also :Magit magit-fetch-all-prune,explicit
-magit-fetch.el,152,command,magit-fetch-all-no-prune,partial,Space m P f; also :Magit magit-fetch-all-no-prune,explicit
-magit-fetch.el,159,command,magit-fetch-modules,partial,o f and Space m f m,explicit
-magit-fetch.el,,command,transient:magit-fetch-modules:--jobs=,partial,"-j in the fetch-modules transient (f m / o f), seeded 4",runtime
-magit-fetch.el,,command,transient:magit-fetch-modules:--verbose,partial,"-v, on by default",runtime
-magit-fetch.el,,command,transient:magit-fetch:--force,partial,-F,runtime
-magit-fetch.el,,command,transient:magit-fetch:--prune,partial,-p,runtime
-magit-fetch.el,,command,transient:magit-fetch:--tags,partial,-t,runtime
-magit-fetch.el,,command,transient:magit-fetch:--unshallow,partial,-u,runtime
+magit-fetch.el,34,command,magit-fetch,done,"Space m f menu; arguments and p/u/e/a/o/r/m suffixes; -u unshallow (level 7), C configure, dynamic descriptions missing",explicit
+magit-fetch.el,62,command,magit-fetch-from-pushremote,done,Space m f p; sets pushRemote when unusable; prefix-arg change missing,explicit
+magit-fetch.el,90,command,magit-fetch-from-upstream,done,Space m f u; magit-get-current-remote resolution; :if hiding missing (errors instead),explicit
+magit-fetch.el,110,command,magit-fetch-other,done,Space m f e; remote must exist,explicit
+magit-fetch.el,117,command,magit-fetch-branch,done,Space m f o; remote or URL then branch,explicit
+magit-fetch.el,127,command,magit-fetch-refspec,done,Space m f r; remote or URL then refspec; refspec completion missing,explicit
+magit-fetch.el,137,command,magit-fetch-all,done,Space m f a,explicit
+magit-fetch.el,143,command,magit-fetch-all-prune,done,Space m P F (remote update --prune); also :Magit magit-fetch-all-prune,explicit
+magit-fetch.el,152,command,magit-fetch-all-no-prune,done,Space m P f; also :Magit magit-fetch-all-no-prune,explicit
+magit-fetch.el,159,command,magit-fetch-modules,done,o f and Space m f m,explicit
+magit-fetch.el,,command,transient:magit-fetch-modules:--jobs=,done,"-j in the fetch-modules transient (f m / o f), seeded 4",runtime
+magit-fetch.el,,command,transient:magit-fetch-modules:--verbose,done,"-v, on by default",runtime
+magit-fetch.el,,command,transient:magit-fetch:--force,done,-F,runtime
+magit-fetch.el,,command,transient:magit-fetch:--prune,done,-p,runtime
+magit-fetch.el,,command,transient:magit-fetch:--tags,done,-t,runtime
+magit-fetch.el,,command,transient:magit-fetch:--unshallow,done,-u,runtime
 magit-files.el,53,command,magit-find-file,done,"Space m F v; revision and file prompts with defaults; {index}; position kept by line number, not mapped through diffs; completion missing",explicit
 magit-files.el,63,command,magit-find-file-other-window,done,Fred has no windows: same as magit-find-file (Space m F v),explicit
 magit-files.el,73,command,magit-find-file-other-frame,done,Fred has no frames: same as magit-find-file,explicit
@@ -675,37 +675,37 @@ magit-process.el,295,option,magit-process-timestamp-format,partial,strftime pref
 magit-process.el,367,command,magit-process-buffer,partial,"` in Magit buffers (evil-collection), Space m $: this repository's terminal Git commands and errors (output itself goes to the terminal)",explicit
 magit-process.el,404,command,magit-process-kill,partial,x in the process buffer and :Magit; SIGTERM to the repository's running background Git processes,explicit
 magit-process.el,429,command,magit-toggle-subprocess-record,partial,:Magit name; every background Git call listed,explicit
-magit-pull.el,33,option,magit-pull-or-fetch,partial,pull menu gains f F o s m fetch suffixes,explicit
-magit-pull.el,42,command,magit-pull,partial,"Space m P menu; -f/-r/-F arguments and p/u/e suffixes; -A, U, r/C configure, magit-pull-or-fetch missing",explicit
-magit-pull.el,95,command,magit-pull-from-pushremote,partial,Space m P p; sets pushRemote when unusable,explicit
-magit-pull.el,123,command,magit-pull-from-upstream,partial,Space m P u; sets upstream via branch --set-upstream-to when unset,explicit
-magit-pull.el,165,command,magit-pull-into-upstream,partial,:Magit name and pull U; one forced fetch refspec = upstream's fetch + update-ref,explicit
-magit-pull.el,195,command,magit-pull-branch,partial,Space m P e; local or remote-tracking source,explicit
-magit-pull.el,,command,magit-pull:--rebase,partial,-r cycles true/merges/interactive/false/off; incompatible with --ff-only,runtime
-magit-pull.el,,command,transient:magit-pull:--autostash,partial,-A,runtime
-magit-pull.el,,command,transient:magit-pull:--ff-only,partial,-f; incompatible with rebasing choices,runtime
-magit-pull.el,,command,transient:magit-pull:--force,partial,-F,runtime
-magit-push.el,33,option,magit-push-options,partial,offered in the -o prompt (no completion),explicit
-magit-push.el,42,command,magit-push,partial,"Space m p menu; arguments and p/u/e/o/r/m/T/t suffixes; dynamic target descriptions, -o, notes, C configure missing",explicit
-magit-push.el,96,command,magit-push-current-to-pushremote,partial,"Space m p p; prompts/sets branch.<b>.pushRemote when unset; prefix-arg change, set-and-push confirm and remote completion missing",explicit
-magit-push.el,132,command,magit-push-current-to-upstream,partial,Space m p u; prompts remote/branch and adds --set-upstream when unset; completion/defaults missing,explicit
-magit-push.el,194,command,magit-push-current,partial,Space m p e; magit-git-push target qualification; completion missing,explicit
-magit-push.el,205,command,magit-push-other,partial,Space m p o; source then target prompts; completion/defaults missing,explicit
-magit-push.el,226,command,magit-push-refspecs,partial,Space m p r; comma-separated refspecs; completion missing,explicit
-magit-push.el,243,command,magit-push-matching,partial,Space m p m; single remote used without prompt,explicit
-magit-push.el,253,command,magit-push-tags,partial,Space m p t; single remote used without prompt; default remote missing,explicit
-magit-push.el,264,command,magit-push-tag,partial,Space m p T; tag validated; completion missing,explicit
-magit-push.el,274,command,magit-push-notes-ref,partial,"Space m p n: notes ref, then remote",explicit
-magit-push.el,285,command,magit-push-implicitly,partial,":Magit magit-push-implicitly (git push -v, no arguments menu)",explicit
-magit-push.el,363,command,magit-push-to-remote,partial,:Magit name; push -v ARGS REMOTE,explicit
-magit-push.el,,command,magit-push:--push-option,partial,-o reads a value,runtime
-magit-push.el,,command,transient:magit-push:--dry-run,partial,-n,runtime
-magit-push.el,,command,transient:magit-push:--follow-tags,partial,-t,runtime
-magit-push.el,,command,transient:magit-push:--force,partial,-F,runtime
-magit-push.el,,command,transient:magit-push:--force-with-lease,partial,-f,runtime
-magit-push.el,,command,transient:magit-push:--no-verify,partial,-h,runtime
-magit-push.el,,command,transient:magit-push:--set-upstream,partial,-u (shown at default level; upstream hides at level 5),runtime
-magit-push.el,,command,transient:magit-push:--tags,partial,-T,runtime
+magit-pull.el,33,option,magit-pull-or-fetch,done,pull menu gains f F o s m fetch suffixes,explicit
+magit-pull.el,42,command,magit-pull,done,"Space m P menu; -f/-r/-F arguments and p/u/e suffixes; -A, U, r/C configure, magit-pull-or-fetch missing",explicit
+magit-pull.el,95,command,magit-pull-from-pushremote,done,Space m P p; sets pushRemote when unusable,explicit
+magit-pull.el,123,command,magit-pull-from-upstream,done,Space m P u; sets upstream via branch --set-upstream-to when unset,explicit
+magit-pull.el,165,command,magit-pull-into-upstream,done,:Magit name and pull U; one forced fetch refspec = upstream's fetch + update-ref,explicit
+magit-pull.el,195,command,magit-pull-branch,done,Space m P e; local or remote-tracking source,explicit
+magit-pull.el,,command,magit-pull:--rebase,done,-r cycles true/merges/interactive/false/off; incompatible with --ff-only,runtime
+magit-pull.el,,command,transient:magit-pull:--autostash,done,-A,runtime
+magit-pull.el,,command,transient:magit-pull:--ff-only,done,-f; incompatible with rebasing choices,runtime
+magit-pull.el,,command,transient:magit-pull:--force,done,-F,runtime
+magit-push.el,33,option,magit-push-options,done,offered in the -o prompt (no completion),explicit
+magit-push.el,42,command,magit-push,done,"Space m p menu; arguments and p/u/e/o/r/m/T/t suffixes; dynamic target descriptions, -o, notes, C configure missing",explicit
+magit-push.el,96,command,magit-push-current-to-pushremote,done,"Space m p p; prompts/sets branch.<b>.pushRemote when unset; prefix-arg change, set-and-push confirm and remote completion missing",explicit
+magit-push.el,132,command,magit-push-current-to-upstream,done,Space m p u; prompts remote/branch and adds --set-upstream when unset; completion/defaults missing,explicit
+magit-push.el,194,command,magit-push-current,done,Space m p e; magit-git-push target qualification; completion missing,explicit
+magit-push.el,205,command,magit-push-other,done,Space m p o; source then target prompts; completion/defaults missing,explicit
+magit-push.el,226,command,magit-push-refspecs,done,Space m p r; comma-separated refspecs; completion missing,explicit
+magit-push.el,243,command,magit-push-matching,done,Space m p m; single remote used without prompt,explicit
+magit-push.el,253,command,magit-push-tags,done,Space m p t; single remote used without prompt; default remote missing,explicit
+magit-push.el,264,command,magit-push-tag,done,Space m p T; tag validated; completion missing,explicit
+magit-push.el,274,command,magit-push-notes-ref,done,"Space m p n: notes ref, then remote",explicit
+magit-push.el,285,command,magit-push-implicitly,done,":Magit magit-push-implicitly (git push -v, no arguments menu)",explicit
+magit-push.el,363,command,magit-push-to-remote,done,:Magit name; push -v ARGS REMOTE,explicit
+magit-push.el,,command,magit-push:--push-option,done,-o reads a value,runtime
+magit-push.el,,command,transient:magit-push:--dry-run,done,-n,runtime
+magit-push.el,,command,transient:magit-push:--follow-tags,done,-t,runtime
+magit-push.el,,command,transient:magit-push:--force,done,-F,runtime
+magit-push.el,,command,transient:magit-push:--force-with-lease,done,-f,runtime
+magit-push.el,,command,transient:magit-push:--no-verify,done,-h,runtime
+magit-push.el,,command,transient:magit-push:--set-upstream,done,-u (shown at default level; upstream hides at level 5),runtime
+magit-push.el,,command,transient:magit-push:--tags,done,-T,runtime
 magit-reflog.el,34,option,magit-reflog-limit,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
 magit-reflog.el,42,option,magit-reflog-margin,done,[magit] TOML configuration; source defaults and behavior wired (limitations/scenarios: docs/magit-options-acceptance.md),explicit
 magit-reflog.el,113,command,magit-reflog-current,done,Space m l r; branch or HEAD; 256 entries; RET shows commit,explicit
@@ -735,27 +735,27 @@ magit-refs.el,,command,transient:magit-show-refs:--merged,done,menu argument,run
 magit-refs.el,,command,transient:magit-show-refs:--merged=,done,menu argument,runtime
 magit-refs.el,,command,transient:magit-show-refs:--no-merged,done,menu argument,runtime
 magit-refs.el,,command,transient:magit-show-refs:--no-merged=,done,menu argument,runtime
-magit-remote.el,33,option,magit-remote-add-set-remote.pushDefault,partial,"ask, ask-if-unset (default), a remote name, false",explicit
-magit-remote.el,48,option,magit-remote-direct-configure,partial,remote menu shows the remote variables directly,explicit
-magit-remote.el,57,option,magit-prefer-push-default,partial,unset push remote prompts set remote.pushDefault,explicit
-magit-remote.el,66,command,magit-remote,partial,"Space m M (upstream dispatch key) with -f (default) and a/r/k/p/P; direct variables, C configure, d u, z unshallow missing",explicit
-magit-remote.el,100,command,magit-remote-add,partial,"Space m M a; owner-replaced url default, ask-if-unset remote.pushDefault, -f fetch via terminal",explicit
-magit-remote.el,123,command,magit-remote-rename,partial,Space m M r; push variables follow,explicit
-magit-remote.el,134,command,magit-remote-remove,partial,Space m M k; push variables cleaned,explicit
-magit-remote.el,153,command,magit-remote-prune,partial,Space m M p (remote prune via terminal),explicit
-magit-remote.el,159,command,magit-remote-prune-refspecs,partial,"Space m M P; ls-remote comparison, confirm stale refspecs and their branches, all-stale default/remove/abort",explicit
-magit-remote.el,237,command,magit-remote-set-head,partial,:Magit magit-remote-set-head (--auto),explicit
-magit-remote.el,252,command,magit-remote-unset-head,partial,:Magit magit-remote-unset-head,explicit
-magit-remote.el,259,command,magit-update-default-branch,partial,"branch B, branch-configure B, remote d u; fetch --prune, set-head --auto, rename and re-point upstreams",explicit
-magit-remote.el,291,command,magit-remote-unshallow,partial,M z: offers the standard refspec for a single non-wildcard one,explicit
-magit-remote.el,311,command,magit-remote-configure,partial,Space m M C: current remote,explicit
-magit-remote.el,,command,magit-remote.<remote>.fetch,partial,e U,runtime
-magit-remote.el,,command,magit-remote.<remote>.followremotehead,partial,e h cycles,runtime
-magit-remote.el,,command,magit-remote.<remote>.push,partial,e S,runtime
-magit-remote.el,,command,magit-remote.<remote>.pushurl,partial,e s,runtime
-magit-remote.el,,command,magit-remote.<remote>.tagopt,partial,e O cycles,runtime
-magit-remote.el,,command,magit-remote.<remote>.url,partial,e u (empty unsets; one value),runtime
-magit-remote.el,,command,transient:magit-remote:-f,partial,"-f in Space m M, on by default",runtime
+magit-remote.el,33,option,magit-remote-add-set-remote.pushDefault,done,"ask, ask-if-unset (default), a remote name, false",explicit
+magit-remote.el,48,option,magit-remote-direct-configure,done,remote menu shows the remote variables directly,explicit
+magit-remote.el,57,option,magit-prefer-push-default,done,unset push remote prompts set remote.pushDefault,explicit
+magit-remote.el,66,command,magit-remote,done,"Space m M (upstream dispatch key) with -f (default) and a/r/k/p/P; direct variables, C configure, d u, z unshallow missing",explicit
+magit-remote.el,100,command,magit-remote-add,done,"Space m M a; owner-replaced url default, ask-if-unset remote.pushDefault, -f fetch via terminal",explicit
+magit-remote.el,123,command,magit-remote-rename,done,Space m M r; push variables follow,explicit
+magit-remote.el,134,command,magit-remote-remove,done,Space m M k; push variables cleaned,explicit
+magit-remote.el,153,command,magit-remote-prune,done,Space m M p (remote prune via terminal),explicit
+magit-remote.el,159,command,magit-remote-prune-refspecs,done,"Space m M P; ls-remote comparison, confirm stale refspecs and their branches, all-stale default/remove/abort",explicit
+magit-remote.el,237,command,magit-remote-set-head,done,:Magit magit-remote-set-head (--auto),explicit
+magit-remote.el,252,command,magit-remote-unset-head,done,:Magit magit-remote-unset-head,explicit
+magit-remote.el,259,command,magit-update-default-branch,done,"branch B, branch-configure B, remote d u; fetch --prune, set-head --auto, rename and re-point upstreams",explicit
+magit-remote.el,291,command,magit-remote-unshallow,done,M z: offers the standard refspec for a single non-wildcard one,explicit
+magit-remote.el,311,command,magit-remote-configure,done,Space m M C: current remote,explicit
+magit-remote.el,,command,magit-remote.<remote>.fetch,done,e U,runtime
+magit-remote.el,,command,magit-remote.<remote>.followremotehead,done,e h cycles,runtime
+magit-remote.el,,command,magit-remote.<remote>.push,done,e S,runtime
+magit-remote.el,,command,magit-remote.<remote>.pushurl,done,e s,runtime
+magit-remote.el,,command,magit-remote.<remote>.tagopt,done,e O cycles,runtime
+magit-remote.el,,command,magit-remote.<remote>.url,done,e u (empty unsets; one value),runtime
+magit-remote.el,,command,transient:magit-remote:-f,done,"-f in Space m M, on by default",runtime
 magit-repos.el,40,option,magit-repository-directories,partial,"[[DIR, DEPTH], ...] (or a DIR = DEPTH table); ~ expanded",explicit
 magit-repos.el,60,option,magit-repolist-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,explicit
 magit-repos.el,68,option,magit-repolist-columns,partial,"[[HEADER, WIDTH, FUNCTION, PROPS]]; upstream's column functions by name; :right-align",explicit

@@ -46,6 +46,8 @@ pub(super) enum Outcome {
     Message(String),
     /// Open `magit-branch-configure` (`c`) scoped to this branch.
     ConfigureBranch(Repo, String),
+    /// Open `magit-remote-configure` (`e`) scoped to this remote.
+    ConfigureRemote(Repo, String),
     /// Install a refreshed view and show a completion notice (without re-running wip/auto-revert).
     RefreshNotice(Box<View>, String, Option<RowAction>, usize),
 }
@@ -201,6 +203,37 @@ impl Session {
             }
             self.ed.magit_config_labels =
                 repo.live_branch_config_labels(menu, self.ed.magit_branch_scope.as_deref());
+            let (desc, hidden) = repo.net_menu_state(menu);
+            self.ed.magit_net_desc = desc;
+            self.ed.magit_net_hidden = hidden;
+            crate::pick::magit_menu(&mut self.ed, menu);
+        }
+        if matches!(menu, 'O' | 'e')
+            && let Ok(repo) = Repo::discover(&self.magit_from())
+        {
+            if menu == 'O' || !self.ed.magit_remote_scope_ready {
+                self.ed.magit_remote_scope = repo.current_remote().ok().flatten();
+                self.ed.magit_remote_scope_ready = true;
+            }
+            self.ed.magit_config_labels =
+                repo.live_remote_config_labels(menu, self.ed.magit_remote_scope.as_deref());
+            let (desc, hidden) = repo.net_menu_state(menu);
+            self.ed.magit_net_desc = desc;
+            self.ed.magit_net_hidden = hidden;
+            crate::pick::magit_menu(&mut self.ed, menu);
+        }
+        if matches!(menu, 'f' | 'P' | 'p')
+            && let Ok(repo) = Repo::discover(&self.magit_from())
+        {
+            let (desc, hidden) = repo.net_menu_state(menu);
+            self.ed.magit_net_desc = desc;
+            self.ed.magit_net_hidden = hidden;
+            if menu == 'P' {
+                self.ed.magit_branch_scope = repo.current_branch().ok();
+                self.ed.magit_branch_scope_ready = true;
+                self.ed.magit_config_labels =
+                    repo.live_branch_config_labels('P', self.ed.magit_branch_scope.as_deref());
+            }
             crate::pick::magit_menu(&mut self.ed, menu);
         }
     }
@@ -1021,7 +1054,23 @@ impl Session {
             } else if menu == 'b' {
                 self.ed.magit_branch_scope = None;
                 self.ed.magit_branch_scope_ready = false;
+            } else if menu == 'e' {
+                let no_remote = Repo::discover(&self.magit_from())
+                    .ok()
+                    .and_then(|r| r.current_remote().ok().flatten())
+                    .is_none();
+                if prefix > 0 || no_remote {
+                    return self
+                        .magit_action(Action::Remote(crate::magit::remote::Op::ConfigureScope));
+                }
+                self.ed.magit_remote_scope = None;
+                self.ed.magit_remote_scope_ready = false;
+            } else if menu == 'O' {
+                self.ed.magit_remote_scope = None;
+                self.ed.magit_remote_scope_ready = false;
             }
+            self.ed.magit_net_desc.clear();
+            self.ed.magit_net_hidden.clear();
             crate::magit::open_menu(&mut self.ed, menu);
             self.ed.magit_menu_fresh = false;
             self.seed_magit_menu_args(menu);
@@ -1128,17 +1177,30 @@ impl Session {
                     | crate::magit::misc::Op::UnstageFiles
                     | crate::magit::misc::Op::RemovingFile
             );
-            let at_point =
-                self.ed
-                    .magit
-                    .as_ref()
-                    .and_then(|v| match v.action_at(self.ed.cur.line) {
-                        Some(RowAction::Commit(id)) if !files => Some(id),
-                        Some(RowAction::File(p, _) | RowAction::Hunk(p, ..)) if files => {
-                            Some(p.to_string_lossy().into_owned())
-                        }
-                        _ => None,
-                    });
+            let op = match op {
+                crate::magit::misc::Op::RemoteSetHead if prefix > 0 => {
+                    crate::magit::misc::Op::RemoteSetHeadAsk
+                }
+                op => op,
+            };
+            let remote_op = matches!(
+                op,
+                crate::magit::misc::Op::RemoteSetHead
+                    | crate::magit::misc::Op::RemoteSetHeadAsk
+                    | crate::magit::misc::Op::RemoteUnsetHead
+            );
+            let at_point = self.ed.magit.as_ref().and_then(|v| {
+                if remote_op {
+                    return v.remote_headings.get(&self.ed.cur.line).cloned();
+                }
+                match v.action_at(self.ed.cur.line) {
+                    Some(RowAction::Commit(id)) if !files => Some(id),
+                    Some(RowAction::File(p, _) | RowAction::Hunk(p, ..)) if files => {
+                        Some(p.to_string_lossy().into_owned())
+                    }
+                    _ => None,
+                }
+            });
             // The visited file is the default file (magit-file-relative-name).
             let visited = self
                 .ed
@@ -3581,11 +3643,17 @@ impl Session {
         }
         if let Action::Answered(repo, Question::Configure(op), answers, defaults) = action {
             let origin = self.cur;
-            let scope = self
-                .ed
-                .magit_branch_scope_ready
-                .then(|| self.ed.magit_branch_scope.clone())
-                .flatten();
+            let scope = if is_remote_configure(&op) {
+                self.ed
+                    .magit_remote_scope_ready
+                    .then(|| self.ed.magit_remote_scope.clone())
+                    .flatten()
+            } else {
+                self.ed
+                    .magit_branch_scope_ready
+                    .then(|| self.ed.magit_branch_scope.clone())
+                    .flatten()
+            };
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -3597,26 +3665,45 @@ impl Session {
         }
         if let Action::Configure(op) = action {
             let (origin, from) = (self.cur, self.magit_from());
-            let scope = self
-                .ed
-                .magit_branch_scope_ready
-                .then(|| self.ed.magit_branch_scope.clone())
-                .flatten();
+            let remote_cfg = is_remote_configure(&op);
+            let scope = if remote_cfg {
+                self.ed
+                    .magit_remote_scope_ready
+                    .then(|| self.ed.magit_remote_scope.clone())
+                    .flatten()
+            } else {
+                self.ed
+                    .magit_branch_scope_ready
+                    .then(|| self.ed.magit_branch_scope.clone())
+                    .flatten()
+            };
             if self.ed.magit_reopen_menu.is_none()
                 && !matches!(
                     op,
                     crate::magit::configure::Op::Upstream
                         | crate::magit::configure::Op::Description
+                        | crate::magit::configure::Op::RemoteUrl
+                        | crate::magit::configure::Op::RemoteFetch
+                        | crate::magit::configure::Op::RemotePushurl
+                        | crate::magit::configure::Op::RemotePush
                 )
             {
-                self.ed.magit_branch_scope = None;
-                self.ed.magit_branch_scope_ready = false;
+                if remote_cfg {
+                    self.ed.magit_remote_scope = None;
+                    self.ed.magit_remote_scope_ready = false;
+                } else {
+                    self.ed.magit_branch_scope = None;
+                    self.ed.magit_branch_scope_ready = false;
+                }
             }
             let at_point = self.ed.magit.as_ref().and_then(|v| match &op {
                 crate::magit::configure::Op::Orphan => v.start_point_at(self.ed.cur.line),
                 crate::magit::configure::Op::Unshelve => v.shelved_at(self.ed.cur.line),
                 crate::magit::configure::Op::Shelve | crate::magit::configure::Op::Upstream => {
                     v.branch_at(self.ed.cur.line)
+                }
+                crate::magit::configure::Op::Unshallow => {
+                    v.remote_headings.get(&self.ed.cur.line).cloned()
                 }
                 _ => None,
             });
@@ -3628,15 +3715,36 @@ impl Session {
             };
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
-                let (prompts, defaults) = repo.configure_prompts_with(
-                    &op,
-                    scope.as_deref(),
-                    at_point.as_deref(),
-                    prefix,
-                )?;
+                // Direct `:Magit magit-remote.<remote>.*` without current remote: prompt scope if remotes exist.
+                if remote_cfg
+                    && !matches!(
+                        op,
+                        crate::magit::configure::Op::Unshallow
+                            | crate::magit::configure::Op::UnshallowRefspec(_)
+                    )
+                    && scope.is_none()
+                    && repo.current_remote()?.is_none()
+                    && !repo.remotes()?.is_empty()
+                {
+                    let (prompts, defaults) =
+                        repo.remote_prompts(&crate::magit::remote::Op::ConfigureScope)?;
+                    return Ok(Outcome::Ask(
+                        repo,
+                        Question::Remote(crate::magit::remote::Op::ConfigureScope),
+                        defaults,
+                        prompts,
+                    ));
+                }
+                let effective_scope = if matches!(op, crate::magit::configure::Op::Unshallow) {
+                    scope.as_deref().or(at_point.as_deref())
+                } else {
+                    scope.as_deref()
+                };
+                let (prompts, defaults) =
+                    repo.configure_prompts_with(&op, effective_scope, at_point.as_deref(), prefix)?;
                 if prompts.is_empty() {
                     let next =
-                        repo.configure_step_with(op, &[], &defaults, scope.as_deref(), prefix)?;
+                        repo.configure_step_with(op, &[], &defaults, effective_scope, prefix)?;
                     return Ok(branch_outcome(repo, next, origin));
                 }
                 let ask_op = if prefix == 1
@@ -3648,8 +3756,20 @@ impl Session {
                             | crate::magit::configure::Op::PushDefault
                             | crate::magit::configure::Op::AutoSetupMerge
                             | crate::magit::configure::Op::AutoSetupRebase
+                            | crate::magit::configure::Op::RemoteTagopt
+                            | crate::magit::configure::Op::RemoteFollowHead
                     ) {
                     crate::magit::configure::Op::ReadVar(Box::new(op), false)
+                } else if prefix >= 2
+                    && matches!(
+                        op,
+                        crate::magit::configure::Op::RemoteUrl
+                            | crate::magit::configure::Op::RemoteFetch
+                            | crate::magit::configure::Op::RemotePushurl
+                            | crate::magit::configure::Op::RemotePush
+                    )
+                {
+                    crate::magit::configure::Op::ReadVar(Box::new(op), true)
                 } else {
                     op
                 };
@@ -4851,7 +4971,7 @@ impl Session {
             return;
         }
         if let Action::Answered(repo, Question::Remote(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'O'));
+            let (origin, args) = (self.cur, self.pending_remote_args.clone());
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -4863,6 +4983,12 @@ impl Session {
         }
         if let Action::Remote(op) = action {
             let from = self.magit_from();
+            self.pending_remote_args = crate::magit::effective_menu_arguments(&self.ed, 'O');
+            crate::magit::reset_menu_oneshot(&mut self.ed, 'O');
+            let op = match op {
+                crate::magit::remote::Op::Rename => crate::magit::remote::Op::RenameAsk,
+                op => op,
+            };
             let at_point = self
                 .ed
                 .magit
@@ -5109,7 +5235,55 @@ impl Session {
                     };
                     blob_outcome(repo, rev, file, mapped, None, None)
                 }
-                Question::Net(op) => Ok(Outcome::ConfiguredGit(repo.network(op, &answers, &args)?)),
+                Question::Net(op, net_args, net_prefix) => {
+                    let merged = merge_answers(&answers, &args);
+                    if op == crate::magit::network::Op::PushOther {
+                        let source = merged.first().cloned().unwrap_or_default();
+                        if source.trim().is_empty() {
+                            return Err("Source ref is required".into());
+                        }
+                        crate::magit::network::checked(&source)?;
+                        let (p2, d2) = repo.push_other_target_prompt(&source);
+                        return Ok(Outcome::Ask(
+                            repo,
+                            Question::NetPushOther(source, net_args),
+                            vec![d2],
+                            vec![p2],
+                        ));
+                    }
+                    if let Some(q) = repo.set_and_push_confirm(op, &merged)? {
+                        return Ok(Outcome::Ask(
+                            repo,
+                            Question::NetConfirm(op, merged, net_args),
+                            vec![String::new()],
+                            vec![q],
+                        ));
+                    }
+                    Ok(Outcome::ConfiguredGit(
+                        repo.network_with(op, &merged, &net_args, net_prefix)?,
+                    ))
+                }
+                Question::NetPushOther(source, net_args) => {
+                    let merged = merge_answers(&answers, &args);
+                    let target = merged.first().cloned().unwrap_or_default();
+                    Ok(Outcome::ConfiguredGit(repo.network_with(
+                        crate::magit::network::Op::PushOther,
+                        &[source, target],
+                        &net_args,
+                        0,
+                    )?))
+                }
+                Question::NetConfirm(op, saved_answers, net_args) => {
+                    if !matches!(answers.first().map(|s| s.trim()), Some("y" | "yes")) {
+                        return Ok(Outcome::Saved(repo, Err("Abort".into())));
+                    }
+                    Ok(Outcome::ConfiguredGit(repo.network_with(
+                        op,
+                        &saved_answers,
+                        &net_args,
+                        1,
+                    )?))
+                }
                 Question::Diff(DiffOp::ShowStash) => {
                     let wanted = answers.first().map(String::as_str).unwrap_or("").trim();
                     let stash = if wanted.is_empty() {
@@ -6154,9 +6328,50 @@ impl Session {
         let log_args = crate::magit::effective_menu_arguments(&self.ed, 'l');
         let follow = log_args.iter().any(|a| a == "--follow") || follow;
         let stash_args = crate::magit::menu_arguments(&self.ed, 'z');
+        if action == Action::Net(crate::magit::network::Op::FetchModules) && prefix > 0 {
+            return self.magit_action(Action::Menu('Z'));
+        }
         let net_args = match action {
-            Action::Net(op) => crate::magit::menu_arguments(&self.ed, op.menu()),
+            Action::Net(op) => {
+                let m = op.menu();
+                let args = crate::magit::effective_menu_arguments(&self.ed, m);
+                crate::magit::reset_menu_oneshot(&mut self.ed, m);
+                args
+            }
             _ => vec![],
+        };
+        let net_ctx = if matches!(action, Action::Net(_)) {
+            let line = self.ed.cur.line;
+            let (at_point, branch_at, tag_at, remote_at) = self
+                .ed
+                .magit
+                .as_ref()
+                .map(|v| {
+                    let tag = v
+                        .refnames
+                        .get(&line)
+                        .and_then(|r| r.strip_prefix("refs/tags/").map(str::to_owned))
+                        .or_else(|| {
+                            (v.kind == Kind::Tags && v.action_at(line).is_some())
+                                .then(|| self.ed.buf.line(line).trim().to_owned())
+                        });
+                    (
+                        v.start_point_at(line),
+                        v.branch_at(line),
+                        tag,
+                        v.remote_headings.get(&line).cloned(),
+                    )
+                })
+                .unwrap_or_default();
+            crate::magit::network::NetCtx {
+                at_point,
+                branch_at,
+                tag_at,
+                remote_at,
+                prefix,
+            }
+        } else {
+            crate::magit::network::NetCtx::default()
         };
         let checkout_at_point = if action == Action::Branches {
             self.ed
@@ -6488,11 +6703,16 @@ impl Session {
                     Ok(Outcome::Branches(repo, names))
                 }
                 Action::Net(op) => {
-                    let prompts = repo.network_prompts(op)?;
+                    let (prompts, defaults) = repo.network_prompts_with(op, &net_ctx)?;
                     if prompts.is_empty() {
-                        Ok(Outcome::Git(repo.network(op, &[], &net_args)?))
+                        Ok(Outcome::Git(repo.network_with(op, &[], &net_args, prefix)?))
                     } else {
-                        Ok(Outcome::Ask(repo, Question::Net(op), net_args, prompts))
+                        Ok(Outcome::Ask(
+                            repo,
+                            Question::Net(op, net_args, prefix),
+                            defaults,
+                            prompts,
+                        ))
                     }
                 }
                 _ => Err("unsupported Git action".into()),
@@ -6535,6 +6755,8 @@ impl Session {
                 self.ed.magit_reopen_menu = None;
                 self.ed.magit_branch_scope = None;
                 self.ed.magit_branch_scope_ready = false;
+                self.ed.magit_remote_scope = None;
+                self.ed.magit_remote_scope_ready = false;
                 self.ed.set_err(e);
             }
             Ok(Outcome::View(view, selected, fallback)) => {
@@ -6691,7 +6913,21 @@ impl Session {
                 self.ed.magit_branch_scope_ready = true;
                 self.ed.magit_config_labels =
                     repo.live_branch_config_labels('c', self.ed.magit_branch_scope.as_deref());
+                let (desc, hidden) = repo.net_menu_state('c');
+                self.ed.magit_net_desc = desc;
+                self.ed.magit_net_hidden = hidden;
                 crate::magit::open_menu(&mut self.ed, 'c');
+                self.ed.magit_menu_fresh = false;
+            }
+            Ok(Outcome::ConfigureRemote(repo, remote)) => {
+                self.ed.magit_remote_scope = Some(remote);
+                self.ed.magit_remote_scope_ready = true;
+                self.ed.magit_config_labels =
+                    repo.live_remote_config_labels('e', self.ed.magit_remote_scope.as_deref());
+                let (desc, hidden) = repo.net_menu_state('e');
+                self.ed.magit_net_desc = desc;
+                self.ed.magit_net_hidden = hidden;
+                crate::magit::open_menu(&mut self.ed, 'e');
                 self.ed.magit_menu_fresh = false;
             }
             Ok(Outcome::Answer(repo, question, answers, defaults)) => {
@@ -6710,8 +6946,14 @@ impl Session {
             }
             Ok(Outcome::Done(repo, message)) => {
                 let reopen = self.ed.magit_reopen_menu.take();
-                let labels = reopen.map(|m| {
-                    repo.live_branch_config_labels(m, self.ed.magit_branch_scope.as_deref())
+                let reopen_state = reopen.map(|m| {
+                    let labels = if matches!(m, 'O' | 'e') {
+                        repo.live_remote_config_labels(m, self.ed.magit_remote_scope.as_deref())
+                    } else {
+                        repo.live_branch_config_labels(m, self.ed.magit_branch_scope.as_deref())
+                    };
+                    let (desc, hidden) = repo.net_menu_state(m);
+                    (labels, desc, hidden)
                 });
                 let silenced = crate::magit::options::strings("magit-no-message", &[])
                     .iter()
@@ -6733,9 +6975,15 @@ impl Session {
                     refresh_notice,
                     reopen.is_some(),
                 );
-                if let (Some(m), Some(labels)) = (reopen, labels) {
+                if let (Some(m), Some((labels, desc, hidden))) = (reopen, reopen_state) {
+                    let am = crate::magit::arg_menu(m);
+                    let active_args = crate::magit::menu_arguments(&self.ed, am);
                     self.ed.magit_config_labels = labels;
+                    self.ed.magit_net_desc = desc;
+                    self.ed.magit_net_hidden = hidden;
                     crate::magit::open_menu(&mut self.ed, m);
+                    crate::magit::set_menu_arguments(&mut self.ed, am, &active_args);
+                    crate::pick::magit_menu(&mut self.ed, m);
                     self.ed.magit_menu_fresh = false;
                 }
                 if !silenced && (self.ed.magit.is_none() || reopen.is_some()) {
@@ -6786,6 +7034,8 @@ impl Session {
                     self.ed.magit_reopen_menu = None;
                     self.ed.magit_branch_scope = None;
                     self.ed.magit_branch_scope_ready = false;
+                    self.ed.magit_remote_scope = None;
+                    self.ed.magit_remote_scope_ready = false;
                     self.ed.set_msg("Git prompt cancelled");
                     return true;
                 }
@@ -9129,6 +9379,22 @@ impl Session {
         }
     }
 }
+/// Whether a `configure::Op` targets a remote config key (uses `magit_remote_scope`).
+fn is_remote_configure(op: &crate::magit::configure::Op) -> bool {
+    use crate::magit::configure::Op as C;
+    match op {
+        C::RemoteUrl
+        | C::RemoteFetch
+        | C::RemotePushurl
+        | C::RemotePush
+        | C::RemoteTagopt
+        | C::RemoteFollowHead
+        | C::Unshallow
+        | C::UnshallowRefspec(_) => true,
+        C::ReadVar(inner, _) => is_remote_configure(inner),
+        _ => false,
+    }
+}
 /// The prefix whose arguments a sequence suffix reads.
 fn sequence_menu(op: &crate::magit::sequence::Op) -> char {
     use crate::magit::sequence::Op as S;
@@ -9200,6 +9466,7 @@ fn branch_outcome(repo: Repo, next: crate::magit::branch::Next, origin: usize) -
         Next::Visit(path) => Outcome::VisitFile(path, 0),
         Next::Shell(cmd) => Outcome::Shell(cmd),
         Next::ConfigureBranch(branch) => Outcome::ConfigureBranch(repo, branch),
+        Next::ConfigureRemote(remote) => Outcome::ConfigureRemote(repo, remote),
         Next::Invoke(inv) => Outcome::Git(inv),
         Next::View(kind) => {
             let mut view = View::status(repo.clone(), Default::default());

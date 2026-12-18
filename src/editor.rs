@@ -234,8 +234,16 @@ pub struct Editor {
     pub magit_branch_scope: Option<String>,
     /// True once `magit_branch_scope` has been seeded for the currently open menu.
     pub magit_branch_scope_ready: bool,
-    /// Live Git config display annotations for `(menu, key)` in configure menus (`b`/`c`).
+    /// Active remote scope for `magit-remote` (`O`) / `magit-remote-configure` (`e`).
+    pub magit_remote_scope: Option<String>,
+    /// True once `magit_remote_scope` has been seeded for the currently open menu.
+    pub magit_remote_scope_ready: bool,
+    /// Live Git config display annotations for `(menu, key)` in configure menus (`b`/`c`/`O`/`e`/`P`).
     pub magit_config_labels: std::collections::HashMap<(char, &'static str), String>,
+    /// Dynamic suffix descriptions / group headings for network menus (`f`/`P`/`p`).
+    pub magit_net_desc: std::collections::HashMap<(char, &'static str), String>,
+    /// Contextually hidden suffixes in network menus (`f`/`P`/`p`/`O`) (e.g. detached HEAD).
+    pub magit_net_hidden: std::collections::HashSet<(char, &'static str)>,
     /// Menu to keep open (`:transient t`) after a variable infix finishes in `Session`.
     pub magit_reopen_menu: Option<char>,
     /// Menu levels set with C-x l (transient-set-level).
@@ -364,7 +372,11 @@ impl Editor {
             magit_prefix: 0,
             magit_branch_scope: None,
             magit_branch_scope_ready: false,
+            magit_remote_scope: None,
+            magit_remote_scope_ready: false,
             magit_config_labels: std::collections::HashMap::new(),
+            magit_net_desc: std::collections::HashMap::new(),
+            magit_net_hidden: std::collections::HashSet::new(),
             magit_reopen_menu: None,
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
@@ -1145,6 +1157,10 @@ impl Editor {
         if cl.kind == '=' && k == Key::ctrl('g') {
             self.magit_prompt = None;
             self.magit_reopen_menu = None;
+            self.magit_branch_scope = None;
+            self.magit_branch_scope_ready = false;
+            self.magit_remote_scope = None;
+            self.magit_remote_scope_ready = false;
             self.magit_prefix = 0;
             self.mode = Mode::Normal;
             return;
@@ -1161,6 +1177,10 @@ impl Editor {
         if leaving {
             self.magit_prompt = None;
             self.magit_reopen_menu = None;
+            self.magit_branch_scope = None;
+            self.magit_branch_scope_ready = false;
+            self.magit_remote_scope = None;
+            self.magit_remote_scope_ready = false;
             self.magit_prefix = 0;
             self.org_then = None;
             self.vim.pending_op = None;
