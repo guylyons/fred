@@ -1990,7 +1990,12 @@ pub fn transient_layout(
     // Each entry as styled cells, grouped in order of first appearance.
     let mut groups: Vec<Group> = vec![];
     for (i, (key, group, label, action)) in entries.iter().enumerate() {
-        let display_group = if menu == 'P'
+        let display_group = if menu == 'N'
+            && *key == "c"
+            && ed.magit_net_desc.get(&('N', "c")).map(String::as_str) == Some("Commit merge")
+        {
+            "Actions (merging)".to_owned()
+        } else if menu == 'P'
             && *group == "Arguments"
             && crate::magit::options::flag("magit-pull-or-fetch", false)
         {
@@ -2053,7 +2058,12 @@ pub fn transient_layout(
                     },
                 );
             }
-            Action::Configure(_) => {
+            Action::Configure(_)
+            | Action::Notes(
+                crate::magit::notes::Op::NotesRef(_)
+                | crate::magit::notes::Op::DisplayRef(_)
+                | crate::magit::notes::Op::NotesRefOrCommit,
+            ) => {
                 if let Some(val) = ed.magit_config_labels.get(&(menu, *key)) {
                     let is_set = val.contains('*') || (val != "[unset]" && !val.contains('|'));
                     spans.push(Span::raw(" "));

@@ -1,4 +1,4 @@
-# Magit port: handoff notes (2026-12-17)
+# Magit port: handoff notes (2026-12-18)
 
 The owner's request: **finish porting Magit to Fred, in a separate worktree.**
 "Finished" means full parity with upstream Magit at commit
@@ -20,7 +20,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 ## Where things are
 
 - **Worktree**: `/Users/glyons/github/personal/fred.magit-parity`, branch
-  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 5, 6, 7, 8, 9, 10. Do
+  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 5, 6, 7, 8, 9, 10, 11. Do
   all Magit parity work here. Never touch `main` unless asked. Never push.
 - **Worktree tool**: the owner uses worktrunk (`wt list`, `wt switch --create
   <branch> -y`, `wt remove`, `wt merge`), not raw `git worktree`.
@@ -39,7 +39,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 
 ## Score and tracks
 
-The roadmap score is **71/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), 5 (commit/message editing), 6 (stash), 7 (sequence/rebase/merge/ediff), 8 (log/reflog/refs/margin), 9 (branch/tracking), and 10 (remotes/fetch/pull/push) are accepted. A track
+The roadmap score is **75/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), 5 (commit/message editing), 6 (stash), 7 (sequence/rebase/merge/ediff), 8 (log/reflog/refs/margin), 9 (branch/tracking), 10 (remotes/fetch/pull/push), and 11 (tags/notes) are accepted. A track
 earns its points only when **all five gates** pass:
 
 1. Source and option mapping is done.
@@ -61,8 +61,9 @@ Partial work scores 0.
 | 8 log/refs | magit-log.el, magit-reflog.el, magit-refs.el, magit-margin.el | **accepted (6/6)** |
 | 9 branch | magit-branch.el | **accepted (6/6)** |
 | 10 network | magit-remote.el, magit-fetch.el, magit-pull.el, magit-push.el | **accepted (7/7)** |
-| 11 tags/notes | magit-tag.el, magit-notes.el | next |
-| 12–16 | blame/bisect, modules, repo files, patch/bundle, config | not started |
+| 11 tags/notes | magit-tag.el, magit-notes.el | **accepted (4/4)** |
+| 12 blame/bisect | magit-blame.el, magit-bisect.el | next |
+| 13–16 | modules, repo files, patch/bundle, config | not started |
 
 The empty worktrees `fred.magit-t02-menus`, `-t03-status`, `-t04-diff`,
 `-t05-commit` and `-t07-sequence` came from an abandoned attempt to run the
@@ -152,7 +153,7 @@ them. **Work one track at a time and commit after each closed item.**
   resolution + background `DeleteRemoteFallback` sentinel + PR-remote cleanup,
   `magit-published-branches` + `edit-published`, hardened `--` argv, Gate 5 reviewed
   (`src/session/tests/magit_t09_branch.rs`).
-- Track 10 `feat(magit): complete Track 10 (remotes, fetch, pull, push and refspecs) parity`
+- `cfb99a0` `feat(magit): complete Track 10 (remotes, fetch, pull, push and refspecs) parity`
   (accepted 7/7, roadmap 71/100): full `O`/`e`/`f`/`Z`/`P`/`p` menus with dynamic
   target descriptions, group headings & contextual hiding, live `--show-scope`
   remote config labels (case-sensitive subsections, multi-value `url`/`fetch`/`pushurl`/`push`
@@ -166,21 +167,32 @@ them. **Work one track at a time and commit after each closed item.**
   ancestor default, `push-notes-ref`/`push-implicitly`/`push-to-remote`,
   `magit-confirm 'set-and-push`, one-shot menu arg isolation, Gate 5 reviewed
   (`src/session/tests/magit_t10_network.rs`).
+- Track 11 `feat(magit): complete Track 11 (tags and notes) parity`
+  (accepted 4/4, roadmap 75/100): full `t`/`N` menus (`C-u` `--annotate`,
+  `magit-openpgp-default-signing-key` `-u` default, Fred-as-`$GIT_EDITOR` for
+  `tag create`/`tag release` with `After::ShowRefs("HEAD")`, Visual-region
+  multi-tag delete with `magit-confirm t`, hardened `tag prune` preview/local
+  retention/`--`, single-call `--show-scope` live notes config labels,
+  `:transient t` local/worktree/global `core.notesRef`/`notes.displayRef`,
+  `for-each-ref` namespace/glob notes rendering in revision views,
+  `NotesRefOrCommit` & `"Actions (merging)"` while merging, validated `--ref=`/
+  `--strategy=`, one-shot arg & visual-tag cleanup, `TEST_GLOBAL_CONFIG` test
+  isolation), Gate 5 reviewed (`src/session/tests/magit_t11_tags_notes.rs`).
 
-## Next up: Track 11 (Tags and notes, 4 points)
+## Next up: Track 12 (Blame and bisect, 4 points)
 
 Start here next — working tree on `magit-parity`:
 
 - **Upstream reference**: `/private/tmp/fred-magit-upstream/lisp/` —
-  `magit-tag.el`, `magit-notes.el`.
-- **Scenario file**: `src/session/tests/magit_t11_tags_notes.rs`.
+  `magit-blame.el`, `magit-bisect.el`.
+- **Scenario file**: `src/session/tests/magit_t12_blame_bisect.rs`.
 - **Check gaps first**:
-  - `grep -E "^(magit-tag|magit-notes)\.el," docs/magit-parity.csv`
-  - `grep -E "(magit-tag|magit-notes)\.el" docs/magit-scenarios.md`
+  - `grep -E "^(magit-blame|magit-bisect)\.el," docs/magit-parity.csv`
+  - `grep -E "(magit-blame|magit-bisect)\.el" docs/magit-scenarios.md`
 - Follow the five gates below (including Gate 5 independent review + fixes),
-  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 75/100),
-  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 11 commit.
-- Subsequent tracks in roadmap order: Track 11 (tags/notes, 4 pts), then 12–16.
+  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 79/100),
+  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 12 commit.
+- Subsequent tracks in roadmap order: Track 12 (blame/bisect, 4 pts), then 13–16.
 
 ## How to work a track
 

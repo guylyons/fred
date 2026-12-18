@@ -222,6 +222,15 @@ impl Session {
             self.ed.magit_net_hidden = hidden;
             crate::pick::magit_menu(&mut self.ed, menu);
         }
+        if menu == 'N'
+            && let Ok(repo) = Repo::discover(&self.magit_from())
+        {
+            let (desc, hidden, labels) = repo.notes_menu_state();
+            self.ed.magit_net_desc = desc;
+            self.ed.magit_net_hidden = hidden;
+            self.ed.magit_config_labels = labels;
+            crate::pick::magit_menu(&mut self.ed, 'N');
+        }
         if matches!(menu, 'f' | 'P' | 'p')
             && let Ok(repo) = Repo::discover(&self.magit_from())
         {
@@ -551,10 +560,13 @@ impl Session {
             };
         }
         if self.magit_job.is_some() || self.pending_git.is_some() || self.git_busy {
-            self.ed.magit_reopen_menu = None;
+            if let Some(m) = self.ed.magit_reopen_menu.take() {
+                crate::magit::reset_menu_oneshot(&mut self.ed, m);
+            }
             self.ed.magit_prefix = 0;
             self.ed.magit_visual_branches = None;
             self.ed.magit_visual_commits = None;
+            self.ed.magit_visual_tags = None;
             self.ed.set_err("Git operation in progress");
             return;
         }
@@ -573,6 +585,9 @@ impl Session {
             Action::Menu(_) | Action::Branch(_) | Action::Sequence(_)
         ) {
             self.ed.magit_visual_commits = None;
+        }
+        if !matches!(action, Action::Menu('t') | Action::Tag(_)) {
+            self.ed.magit_visual_tags = None;
         }
         if action == Action::CheckoutStage {
             let from = self.magit_from();
@@ -767,8 +782,8 @@ impl Session {
             });
             return;
         }
-        if let Action::Answered(repo, Question::Tag(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 't'));
+        if let Action::Answered(repo, Question::Tag(op, args), answers, defaults) = action {
+            let origin = self.cur;
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
@@ -1071,6 +1086,7 @@ impl Session {
             }
             self.ed.magit_net_desc.clear();
             self.ed.magit_net_hidden.clear();
+            self.ed.magit_config_labels.clear();
             crate::magit::open_menu(&mut self.ed, menu);
             self.ed.magit_menu_fresh = false;
             self.seed_magit_menu_args(menu);
@@ -4148,12 +4164,14 @@ impl Session {
             });
             return;
         }
-        if let Action::Answered(repo, Question::Notes(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'N'));
+        if let Action::Answered(repo, Question::Notes(op, args, nprefix), answers, defaults) =
+            action
+        {
+            let origin = self.cur;
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
-                    .notes_step(op, &merged, &args)
+                    .notes_step_with(op, &merged, &args, nprefix)
                     .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
                 Ok(branch_outcome(repo, next, origin))
             });
@@ -4162,21 +4180,49 @@ impl Session {
         if let Action::Notes(op) = action {
             use crate::magit::notes::Op as N;
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'N');
-            let at_point =
-                self.ed
-                    .magit
-                    .as_ref()
-                    .and_then(|v| match v.action_at(self.ed.cur.line) {
-                        Some(RowAction::Commit(id)) => Some(id),
-                        Some(RowAction::Stash(s)) => Some(s.id),
-                        _ => None,
-                    });
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'N');
+            let is_merge_commit_c = op == N::NotesRefOrCommit
+                && self.ed.magit_net_desc.get(&('N', "c")).map(String::as_str)
+                    == Some("Commit merge");
+            if is_merge_commit_c
+                || matches!(
+                    op,
+                    N::Edit | N::Remove | N::Merge | N::Prune | N::MergeCommit | N::MergeAbort
+                )
+            {
+                crate::magit::reset_menu_oneshot(&mut self.ed, 'N');
+            }
+            let at_point = self.ed.magit.as_ref().and_then(|v| {
+                let line = self.ed.cur.line;
+                match v.action_at(line) {
+                    Some(RowAction::Stash(s)) => Some(s.id),
+                    _ => match &v.kind {
+                        Kind::StashPatch(s, _) => Some(s.id.clone()),
+                        _ => v.start_point_at(line),
+                    },
+                }
+            });
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
                 let op = match (repo.notes_merging(), op) {
-                    (true, N::NotesRef(false)) => N::MergeCommit,
-                    (true, op @ (N::MergeAbort | N::NotesRef(true) | N::DisplayRef(_))) => op,
+                    (true, N::NotesRefOrCommit) => {
+                        crate::magit::coverage::record(
+                            "action",
+                            &format!("{:?}", Action::Notes(N::MergeCommit)),
+                        );
+                        N::MergeCommit
+                    }
+                    (false, N::NotesRefOrCommit) => {
+                        crate::magit::coverage::record(
+                            "action",
+                            &format!("{:?}", Action::Notes(N::NotesRef(false))),
+                        );
+                        N::NotesRef(false)
+                    }
+                    (
+                        true,
+                        op @ (N::MergeAbort | N::MergeCommit | N::NotesRef(_) | N::DisplayRef(_)),
+                    ) => op,
                     (true, _) => {
                         return Err("A notes merge is in progress: c commit, a abort".into());
                     }
@@ -4185,14 +4231,19 @@ impl Session {
                     }
                     (false, op) => op,
                 };
-                let (prompts, defaults) = repo.notes_prompts(op, at_point);
+                let (prompts, defaults) = repo.notes_prompts_with(op, at_point, prefix)?;
                 if prompts.is_empty() {
                     let next = repo
-                        .notes_step(op, &[], &args)
+                        .notes_step_with(op, &[], &args, prefix)
                         .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
                     return Ok(branch_outcome(repo, next, origin));
                 }
-                Ok(Outcome::Ask(repo, Question::Notes(op), defaults, prompts))
+                Ok(Outcome::Ask(
+                    repo,
+                    Question::Notes(op, args, prefix),
+                    defaults,
+                    prompts,
+                ))
             });
             return;
         }
@@ -5056,25 +5107,85 @@ impl Session {
         }
         if let Action::Tag(op) = action {
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 't');
-            // The tag at point in the tags list.
-            let at_point = self
+            let visual_tags = self.ed.magit_visual_tags.take();
+            let op = match op {
+                crate::magit::tag::Op::Delete => match visual_tags {
+                    Some(tags) => crate::magit::tag::Op::DeleteMany(tags),
+                    None => crate::magit::tag::Op::Delete,
+                },
+                op => op,
+            };
+            let mut args = crate::magit::effective_menu_arguments(&self.ed, 't');
+            crate::magit::reset_menu_oneshot(&mut self.ed, 't');
+            if op == crate::magit::tag::Op::Create
+                && prefix > 0
+                && !args.iter().any(|a| a == "--annotate")
+            {
+                args.push("--annotate".into());
+            }
+            let line = self.ed.cur.line;
+            let (at_point, commit_for_tag) = self
                 .ed
                 .magit
                 .as_ref()
-                .filter(|v| v.kind == Kind::Tags)
-                .and_then(|v| {
-                    v.action_at(self.ed.cur.line)
-                        .map(|_| self.ed.buf.line(self.ed.cur.line).to_string())
-                });
+                .map(|v| match &op {
+                    crate::magit::tag::Op::Create => (v.start_point_at(line), None),
+                    crate::magit::tag::Op::Delete => {
+                        let direct = v
+                            .refnames
+                            .get(&line)
+                            .and_then(|r| r.strip_prefix("refs/tags/").map(str::to_owned))
+                            .or_else(|| {
+                                v.log_refs.get(&line).and_then(|refs| {
+                                    refs.iter()
+                                        .find_map(|r| r.strip_prefix("tag: ").map(str::to_owned))
+                                })
+                            });
+                        let commit = direct
+                            .is_none()
+                            .then(|| match v.action_at(line) {
+                                Some(RowAction::Commit(id)) => Some(id),
+                                _ => match &v.kind {
+                                    Kind::Patch(id) | Kind::Diff(Target::Commit(id), _) => {
+                                        Some(id.clone())
+                                    }
+                                    _ => None,
+                                },
+                            })
+                            .flatten();
+                        (direct, commit)
+                    }
+                    crate::magit::tag::Op::Prune => {
+                        let rem = v.remote_headings.get(&line).cloned().or_else(|| {
+                            v.branch_at(line)
+                                .and_then(|b| v.repo.remote_split(&b).map(|(r, _)| r))
+                        });
+                        (rem, None)
+                    }
+                    _ => (None, None),
+                })
+                .unwrap_or((None, None));
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
+                let at_point = at_point.or_else(|| {
+                    commit_for_tag.and_then(|c| {
+                        repo.read(&["describe", "--exact-match", "--tags", "--", &c])
+                            .ok()
+                            .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                    })
+                });
                 let (prompts, defaults) = repo.tag_prompts(&op, &args, at_point)?;
                 if prompts.is_empty() {
                     let next = repo.tag_step(op, &defaults, &args)?;
                     return Ok(branch_outcome(repo, next, origin));
                 }
-                Ok(Outcome::Ask(repo, Question::Tag(op), defaults, prompts))
+                Ok(Outcome::Ask(
+                    repo,
+                    Question::Tag(op, args),
+                    defaults,
+                    prompts,
+                ))
             });
             return;
         }
@@ -5173,7 +5284,7 @@ impl Session {
             self.start_magit(move || match question {
                 Question::File(_)
                 | Question::Branch(_)
-                | Question::Tag(_)
+                | Question::Tag(..)
                 | Question::Merge(_)
                 | Question::Reset(_)
                 | Question::Remote(_)
@@ -5183,7 +5294,7 @@ impl Session {
                 | Question::Stash(_)
                 | Question::Worktree(_)
                 | Question::Reflog
-                | Question::Notes(_)
+                | Question::Notes(..)
                 | Question::Bisect(_)
                 | Question::Log(_)
                 | Question::Submodule(_)
@@ -6752,7 +6863,9 @@ impl Session {
         match result {
             Err(e) => {
                 self.pending_add_log = None;
-                self.ed.magit_reopen_menu = None;
+                if let Some(m) = self.ed.magit_reopen_menu.take() {
+                    crate::magit::reset_menu_oneshot(&mut self.ed, m);
+                }
                 self.ed.magit_branch_scope = None;
                 self.ed.magit_branch_scope_ready = false;
                 self.ed.magit_remote_scope = None;
@@ -6947,13 +7060,18 @@ impl Session {
             Ok(Outcome::Done(repo, message)) => {
                 let reopen = self.ed.magit_reopen_menu.take();
                 let reopen_state = reopen.map(|m| {
-                    let labels = if matches!(m, 'O' | 'e') {
-                        repo.live_remote_config_labels(m, self.ed.magit_remote_scope.as_deref())
+                    if m == 'N' {
+                        let (desc, hidden, labels) = repo.notes_menu_state();
+                        (labels, desc, hidden)
                     } else {
-                        repo.live_branch_config_labels(m, self.ed.magit_branch_scope.as_deref())
-                    };
-                    let (desc, hidden) = repo.net_menu_state(m);
-                    (labels, desc, hidden)
+                        let labels = if matches!(m, 'O' | 'e') {
+                            repo.live_remote_config_labels(m, self.ed.magit_remote_scope.as_deref())
+                        } else {
+                            repo.live_branch_config_labels(m, self.ed.magit_branch_scope.as_deref())
+                        };
+                        let (desc, hidden) = repo.net_menu_state(m);
+                        (labels, desc, hidden)
+                    }
                 });
                 let silenced = crate::magit::options::strings("magit-no-message", &[])
                     .iter()
@@ -7031,7 +7149,9 @@ impl Session {
                     || self.ed.mode != Mode::Normal
                 {
                     self.pending_add_log = None;
-                    self.ed.magit_reopen_menu = None;
+                    if let Some(m) = self.ed.magit_reopen_menu.take() {
+                        crate::magit::reset_menu_oneshot(&mut self.ed, m);
+                    }
                     self.ed.magit_branch_scope = None;
                     self.ed.magit_branch_scope_ready = false;
                     self.ed.magit_remote_scope = None;
@@ -7151,11 +7271,16 @@ impl Session {
             }
             Ok(Outcome::Git(inv) | Outcome::ConfiguredGit(inv)) => {
                 self.pending_add_log = None;
+                if let Some(m) = self.ed.magit_reopen_menu.take() {
+                    crate::magit::reset_menu_oneshot(&mut self.ed, m);
+                }
                 self.pending_git = Some(inv);
             }
             Ok(Outcome::Saved(repo, result)) => {
-                if result.is_err() {
-                    self.ed.magit_reopen_menu = None;
+                if result.is_err()
+                    && let Some(m) = self.ed.magit_reopen_menu.take()
+                {
+                    crate::magit::reset_menu_oneshot(&mut self.ed, m);
                 }
                 self.finish_git(
                     GitInvocation {
@@ -9297,6 +9422,19 @@ impl Session {
             });
             return;
         }
+        if let Some(crate::magit::repo::After::ShowRefs(rev)) = inv.after {
+            let (origin, repo) = (self.cur, inv.repo);
+            let args = self.direct_menu_args(&repo, 'y');
+            let count = crate::magit::refs::initial_count();
+            self.start_magit(move || {
+                Ok(branch_outcome(
+                    repo,
+                    crate::magit::branch::Next::View(Kind::Refs(rev, args, count)),
+                    origin,
+                ))
+            });
+            return;
+        }
         if let Some(crate::magit::repo::After::Clone(after)) = inv.after {
             let (origin, repo) = (self.cur, inv.repo);
             self.start_magit(move || {
@@ -10285,9 +10423,10 @@ fn refresh_refs(view: &mut View) -> Result<(), String> {
     }
     let bytes = view.repo.read(&[
         "for-each-ref",
-        "--format=%(objectname)%00%(refname:short)",
+        "--format=%(objectname)%00%(refname)",
         "refs/tags/",
     ])?;
+    view.refnames.clear();
     view.rows = vec![Row {
         text: "Enter inspect  gr refresh  q return".into(),
         action: None,
@@ -10295,9 +10434,12 @@ fn refresh_refs(view: &mut View) -> Result<(), String> {
     for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let mut parts = line.splitn(2, |b| *b == 0);
         let id = String::from_utf8_lossy(parts.next().unwrap_or_default()).to_string();
-        let name = String::from_utf8_lossy(parts.next().ok_or("invalid reference listing")?);
+        let full = String::from_utf8_lossy(parts.next().ok_or("invalid reference listing")?);
+        let text = label(Path::new(full.strip_prefix("refs/tags/").unwrap_or(&full)));
+        let idx = view.rows.len();
+        view.refnames.insert(idx, full.into_owned());
         view.rows.push(Row {
-            text: label(Path::new(name.as_ref())),
+            text,
             action: Some(RowAction::Commit(id)),
         });
     }
@@ -10499,6 +10641,7 @@ fn spawn_like_this_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> JoinHandle<T> {
     let options = crate::magit::options::test_snapshot();
+    let global_cfg = crate::magit::repo::test_global_config_snapshot();
     let mut builder = std::thread::Builder::new();
     if let Some(name) = std::thread::current().name() {
         builder = builder.name(name.to_owned());
@@ -10506,6 +10649,7 @@ fn spawn_like_this_thread<T: Send + 'static>(
     builder
         .spawn(move || {
             crate::magit::options::test_install(options);
+            crate::magit::repo::test_global_config_install(global_cfg);
             work()
         })
         .expect("spawn a Git worker")

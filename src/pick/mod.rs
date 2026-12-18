@@ -1219,7 +1219,12 @@ pub fn magit_menu(ed: &mut Editor, menu: char) {
         .into_iter()
         .enumerate()
         .map(|(index, (key, group, label, action))| {
-            let display_group = if menu == 'P'
+            let display_group = if menu == 'N'
+                && key == "c"
+                && ed.magit_net_desc.get(&('N', "c")).map(String::as_str) == Some("Commit merge")
+            {
+                "Actions (merging)"
+            } else if menu == 'P'
                 && group == "Arguments"
                 && crate::magit::options::flag("magit-pull-or-fetch", false)
             {
@@ -1263,7 +1268,12 @@ pub fn magit_menu(ed: &mut Editor, menu: char) {
                     " [on]".into()
                 }
                 crate::magit::Action::ToggleOption(_) => " [off]".into(),
-                crate::magit::Action::Configure(_) => ed
+                crate::magit::Action::Configure(_)
+                | crate::magit::Action::Notes(
+                    crate::magit::notes::Op::NotesRef(_)
+                    | crate::magit::notes::Op::DisplayRef(_)
+                    | crate::magit::notes::Op::NotesRefOrCommit,
+                ) => ed
                     .magit_config_labels
                     .get(&(menu, key))
                     .map(|v| format!(" {v}"))

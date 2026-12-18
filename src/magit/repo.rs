@@ -135,6 +135,10 @@ impl Repo {
         c.arg("-C").arg(&self.root);
         // Fred owns commit-message editing; continuations accept the existing message.
         c.env("GIT_EDITOR", "true");
+        #[cfg(test)]
+        if let Some(p) = test_global_config_snapshot() {
+            c.env("GIT_CONFIG_GLOBAL", p);
+        }
         c
     }
     pub fn run(&self, args: &[OsString], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -689,6 +693,29 @@ pub struct GitInvocation {
     /// Work to finish after the terminal command succeeds.
     pub after: Option<After>,
 }
+#[cfg(test)]
+thread_local! {
+    /// Per-test-thread override for `GIT_CONFIG_GLOBAL` so `--global` config tests
+    /// never touch the real `~/.gitconfig` and never race across parallel tests.
+    static TEST_GLOBAL_CONFIG: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+pub fn set_test_global_config(path: Option<PathBuf>) {
+    TEST_GLOBAL_CONFIG.with(|c| *c.borrow_mut() = path);
+}
+pub fn test_global_config_snapshot() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEST_GLOBAL_CONFIG.with(|c| c.borrow().clone());
+    #[cfg(not(test))]
+    None
+}
+pub fn test_global_config_install(path: Option<PathBuf>) {
+    #[cfg(test)]
+    TEST_GLOBAL_CONFIG.with(|c| *c.borrow_mut() = path);
+    #[cfg(not(test))]
+    let _ = path;
+}
+
 /// What follows a successful terminal Git command.
 #[derive(Clone, Debug)]
 pub enum After {
@@ -702,6 +729,8 @@ pub enum After {
     /// remote branch(es) no longer exist on the remote, prune local tracking refs.
     /// Stores `(remote, Vec<(local_tracking_ref, remote_ref)>)`.
     DeleteRemoteFallback(String, Vec<(String, String)>),
+    /// magit-tag-release sentinel: open `magit-refs-mode` focused on this ref.
+    ShowRefs(String),
 }
 impl Repo {
     pub fn file_history(&self, file: &Path, follow: bool) -> Result<Vec<Commit>, String> {
@@ -930,11 +959,26 @@ impl Repo {
             out.push_str(l);
             out.push('\n');
         }
-        // magit-insert-revision-notes.
-        if let Ok(notes) = self.read(&["notes", "show", id]) {
+        // magit-insert-revision-notes: render core.notesRef and all active notes.displayRef refs.
+        for nref in self.active_notes_refs() {
+            let Ok(notes) = self.read(&[
+                "-c",
+                &format!("core.notesRef={nref}"),
+                "notes",
+                "show",
+                "--end-of-options",
+                id,
+            ]) else {
+                continue;
+            };
             let notes = String::from_utf8_lossy(&notes);
             if !notes.trim().is_empty() {
-                out.push_str("\nNotes:\n");
+                if nref == "refs/notes/commits" {
+                    out.push_str("\nNotes:\n");
+                } else {
+                    let short = nref.strip_prefix("refs/notes/").unwrap_or(&nref);
+                    out.push_str(&format!("\nNotes ({short}):\n"));
+                }
                 for l in notes.trim_end().lines() {
                     out.push_str(&format!("    {l}\n"));
                 }

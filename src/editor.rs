@@ -227,6 +227,8 @@ pub struct Editor {
     pub magit_visual_lines: Option<(usize, usize)>,
     /// Branch names captured from Visual mode in a Refs buffer for multi-branch delete (`x` / `b x`).
     pub magit_visual_branches: Option<Vec<String>>,
+    /// Tag names captured from Visual mode in a Refs/Tags buffer for multi-tag delete (`x` / `t x`).
+    pub magit_visual_tags: Option<Vec<String>>,
     /// Universal prefix-arg count (`C-u` inside Magit menus, or `:Magit!`): 0=none, 1=C-u, 2=C-u C-u.
     pub magit_prefix: u8,
     /// Active branch scope for `magit-branch` (`b`) / `magit-branch-configure` (`c`).
@@ -369,6 +371,7 @@ impl Editor {
             magit_visual_commits: None,
             magit_visual_lines: None,
             magit_visual_branches: None,
+            magit_visual_tags: None,
             magit_prefix: 0,
             magit_branch_scope: None,
             magit_branch_scope_ready: false,
@@ -1156,7 +1159,9 @@ impl Editor {
         };
         if cl.kind == '=' && k == Key::ctrl('g') {
             self.magit_prompt = None;
-            self.magit_reopen_menu = None;
+            if let Some(m) = self.magit_reopen_menu.take() {
+                crate::magit::reset_menu_oneshot(self, m);
+            }
             self.magit_branch_scope = None;
             self.magit_branch_scope_ready = false;
             self.magit_remote_scope = None;
@@ -1176,7 +1181,9 @@ impl Editor {
             || (k.code == KeyCode::Backspace && cl.text.is_empty());
         if leaving {
             self.magit_prompt = None;
-            self.magit_reopen_menu = None;
+            if let Some(m) = self.magit_reopen_menu.take() {
+                crate::magit::reset_menu_oneshot(self, m);
+            }
             self.magit_branch_scope = None;
             self.magit_branch_scope_ready = false;
             self.magit_remote_scope = None;
@@ -1185,6 +1192,9 @@ impl Editor {
             self.org_then = None;
             self.vim.pending_op = None;
         }
+        let Mode::Command(cl) = &mut self.mode else {
+            return;
+        };
         // Magit prompts keep a history per question (transient-history,
         // the minibuffer's): M-p / M-n as well as Up / Down.
         let empty = vec![];

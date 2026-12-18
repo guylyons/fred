@@ -616,20 +616,20 @@ magit-mode.el,1414,command,magit-go-forward,done,C-c C-f in reused diff/revision
 magit-mode.el,1562,command,magit-zap-caches,done,:Magit name; drops margin stamps and refreshes,explicit
 magit-mode.el,1598,command,magit-toggle-verbose-refresh,done,:Magit name; toggles verbose refresh timing in the echo area,explicit
 magit-mode.el,,command,magit-mode-menu,done,:Magit name; dispatch transient lists the same commands,runtime
-magit-notes.el,34,command,magit-notes,partial,"Space m T (magit-dispatch key) with c/d/C/D config, -n, -s strategy and T/r/m/p; c/a commit/abort while merging; -r --ref missing",explicit
-magit-notes.el,110,command,magit-notes-edit,partial,Space m T T (Fred as Git editor),explicit
-magit-notes.el,121,command,magit-notes-remove,partial,Space m T r,explicit
-magit-notes.el,132,command,magit-notes-merge,partial,Space m T m with -s,explicit
-magit-notes.el,145,command,magit-notes-merge-commit,partial,Space m T c while merging,explicit
-magit-notes.el,151,command,magit-notes-merge-abort,partial,Space m T a while merging,explicit
-magit-notes.el,157,command,magit-notes-prune,partial,Space m T p with -n,explicit
-magit-notes.el,,command,magit-core.notesRef,partial,Space m T c,runtime
-magit-notes.el,,command,magit-global-core.notesRef,partial,Space m T C,runtime
-magit-notes.el,,command,magit-global-notes.displayRef,partial,Space m T D,runtime
-magit-notes.el,,command,magit-notes.displayRef,partial,Space m T d (comma separated),runtime
-magit-notes.el,,command,magit-notes:--ref,partial,-r in the notes menu: git notes --ref=REF edit/remove,runtime
-magit-notes.el,,command,magit-notes:--strategy,partial,-s cycles upstream choices,runtime
-magit-notes.el,,command,transient:magit-notes:--dry-run,partial,-n,runtime
+magit-notes.el,34,command,magit-notes,done,Space m T menu with c/d/C/D scoped config (:transient t and live labels); -r --ref=; -s --strategy=; -n --dry-run; T/r/m/p; while merging hides normal actions/infixes and exposes Actions (merging) c Commit merge and a Abort merge,explicit
+magit-notes.el,110,command,magit-notes-edit,done,Space m T T (Fred as Git editor; defaults to commit at point or HEAD; honors --ref=),explicit
+magit-notes.el,121,command,magit-notes-remove,done,Space m T r (defaults to commit at point or HEAD; honors --ref=),explicit
+magit-notes.el,132,command,magit-notes-merge,done,Space m T m (honors --ref= and validated --strategy=; accepts refs and OIDs),explicit
+magit-notes.el,145,command,magit-notes-merge-commit,done,Space m T c while merging (commits .git/NOTES_MERGE_WORKTREE),explicit
+magit-notes.el,151,command,magit-notes-merge-abort,done,Space m T a while merging (aborts active notes merge),explicit
+magit-notes.el,157,command,magit-notes-prune,done,Space m T p (honors --ref= and -n --dry-run),explicit
+magit-notes.el,,command,magit-core.notesRef,done,Space m T c (local or C-u C-u worktree core.notesRef; :transient t; live label; unset on empty),runtime
+magit-notes.el,,command,magit-global-core.notesRef,done,Space m T C (global core.notesRef; :transient t; live label; unset on empty),runtime
+magit-notes.el,,command,magit-global-notes.displayRef,done,Space m T D (global comma-separated notes.displayRef; :transient t; live label; rendered in revision views),runtime
+magit-notes.el,,command,magit-notes.displayRef,done,Space m T d (local or C-u C-u worktree comma-separated notes.displayRef; :transient t; live label; rendered in revision views),runtime
+magit-notes.el,,command,magit-notes:--ref,done,-r in Space m T (normalized refs/notes/ ref with core.notesRef default),runtime
+magit-notes.el,,command,magit-notes:--strategy,done,-s in Space m T (cycles upstream strategies: manual/ours/theirs/union/cat_sort_uniq),runtime
+magit-notes.el,,command,transient:magit-notes:--dry-run,done,-n in Space m T (--dry-run),runtime
 magit-patch.el,35,option,magit-patch-save-arguments,partial,"""buffer"", [""exclude"", ARGS...] (default [exclude --stat]) or an argument list",explicit
 magit-patch.el,56,command,magit-patch,partial,Space m W: c w a s r,explicit
 magit-patch.el,66,command,magit-patch-create,partial,W c menu K (C-m x keys are =x); range or commit (single commit = X^..X); in-process format-patch; visits cover letter; no -- files,explicit
@@ -965,16 +965,16 @@ magit-subtree.el,,command,magit-subtree:--prefix,partial,-P reads a value (valid
 magit-subtree.el,,command,transient:magit-subtree-export:--ignore-joins,partial,menu switch,runtime
 magit-subtree.el,,command,transient:magit-subtree-export:--rejoin,partial,menu switch,runtime
 magit-subtree.el,,command,transient:magit-subtree-import:--squash,partial,menu switch,runtime
-magit-tag.el,37,command,magit-tag,partial,Space m t menu with -f -e -a -s and t/r/k/p (plus Fred list l); --local-user option missing,explicit
-magit-tag.el,65,command,magit-tag-create,partial,Space m t t; name and revision prompts; annotate/sign/edit read the message in Fred (no Git editor) and pass -m,explicit
-magit-tag.el,78,command,magit-tag-delete,partial,Space m t k; default tag at point in the tags list; region multi-delete missing,explicit
-magit-tag.el,91,command,magit-tag-prune,partial,"Space m t p; ls-remote comparison, confirm local then remote deletion",explicit
-magit-tag.el,148,command,magit-tag-release,partial,"Space m t r; magit--list-releases version ordering, Release version commits, derived annotated messages; refs buffer afterwards missing",explicit
-magit-tag.el,,command,magit-tag:--local-user,partial,-u reads a value,runtime
-magit-tag.el,,command,transient:magit-tag:--annotate,partial,switch in Space m t,runtime
-magit-tag.el,,command,transient:magit-tag:--edit,partial,switch in Space m t,runtime
-magit-tag.el,,command,transient:magit-tag:--force,partial,switch in Space m t,runtime
-magit-tag.el,,command,transient:magit-tag:--sign,partial,switch in Space m t,runtime
+magit-tag.el,37,command,magit-tag,done,Space m t menu with -f -a -s -u -e (C-u adds --annotate) and t/r/k/p (plus Fred list l),explicit
+magit-tag.el,65,command,magit-tag-create,done,Space m t t; name and revision prompts; opens Fred as Git editor when annotating/signing/editing; supports --force/--local-user,explicit
+magit-tag.el,78,command,magit-tag-delete,done,Space m t k; defaults to tag at point; Visual-region multi-tag delete in Refs/Tags with magit-confirm t,explicit
+magit-tag.el,91,command,magit-tag-prune,done,Space m t p; ls-remote comparison; tag preview and local then remote confirmation/deletion with safe -- argv,explicit
+magit-tag.el,148,command,magit-tag-release,done,Space m t r; magit--list-releases version ordering; Release version commits; derived annotated messages; Fred as Git editor (first release auto-edits); opens refs buffer afterwards,explicit
+magit-tag.el,,command,magit-tag:--local-user,done,-u in Space m t (defaults to magit-openpgp-default-signing-key; validates key value),runtime
+magit-tag.el,,command,transient:magit-tag:--annotate,done,-a in Space m t (--annotate),runtime
+magit-tag.el,,command,transient:magit-tag:--edit,done,-e in Space m t (--edit),runtime
+magit-tag.el,,command,transient:magit-tag:--force,done,-f in Space m t (--force),runtime
+magit-tag.el,,command,transient:magit-tag:--sign,done,-s in Space m t (--sign),runtime
 magit-wip.el,43,option,magit-wip-mode-lighter,n/a,"Emacs faces, overlays, fringes, images, tooltips or mode-line lighters; Fred's terminal UI has fixed equivalents",explicit
 magit-wip.el,49,option,magit-wip-merge-branch,partial,merge the branch into the wip ref instead of restarting it,explicit
 magit-wip.el,71,option,magit-wip-namespace,partial,"prefix of wip refs (commit, logs, purge)",explicit

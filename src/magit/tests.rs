@@ -1611,10 +1611,11 @@ fn tag_suffixes_create_release_delete_and_prune() {
     let (d, r, bare) = with_remote();
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let run = |n: Next| match n {
-        Next::Git(args) => {
+        Next::Git(args) | Next::GitEditor(args) => {
             let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
             r.run(&args, None).map(|_| ())
         }
+        Next::Invoke(inv) => r.run(&inv.args, inv.input.as_deref()).map(|_| ()),
         Next::Done(res) => res.map(|_| ()),
         Next::Ask(q, p, _) => Err(format!("asked {q:?} {p:?}")),
         other => Err(format!("{other:?}")),
@@ -1625,15 +1626,18 @@ fn tag_suffixes_create_release_delete_and_prune() {
     .unwrap();
     assert!(r.tag_step(Op::Create, &s(&["-x", "HEAD"]), &[]).is_err());
     assert!(r.tag_step(Op::Create, &s(&["ok", "--all"]), &[]).is_err());
+    // Annotate/edit passes flags directly to `Next::GitEditor` (Fred opens TAG_EDITMSG).
     let annotate = s(&["--annotate", "--edit"]);
-    assert!(
-        r.tag_step(Op::Create, &s(&["v0", "HEAD", ""]), &annotate)
-            .is_err()
-    );
-    run(r
-        .tag_step(Op::Create, &s(&["v0.9", "HEAD", "Nine"]), &annotate)
-        .unwrap())
-    .unwrap();
+    match r
+        .tag_step(Op::Create, &s(&["v0.9", "HEAD"]), &annotate)
+        .unwrap()
+    {
+        Next::GitEditor(argv) => {
+            assert_eq!(argv, ["tag", "--annotate", "--edit", "--", "v0.9", "HEAD"]);
+        }
+        other => panic!("expected GitEditor, got {other:?}"),
+    }
+    git(d.path(), &["tag", "-a", "-m", "Nine", "v0.9", "HEAD"]);
     assert_eq!(git(d.path(), &["cat-file", "-t", "v0.9"]), b"tag\n");
     // Releases: highest version first; a "Release version" commit names the tag.
     assert_eq!(r.releases()[0].1, "v1.0.0");
@@ -1653,7 +1657,7 @@ fn tag_suffixes_create_release_delete_and_prune() {
     assert_eq!(defaults, ["v1.1.0"]);
     run(r.tag_step(Op::Release, &defaults, &[]).unwrap()).unwrap();
     assert_eq!(r.releases()[0].1, "v1.1.0");
-    // Annotated release messages derive from the previous one.
+    // Annotated release messages derive from the previous one and invoke editor + ShowRefs.
     git(d.path(), &["tag", "-d", "v1.1.0"]);
     git(d.path(), &["tag", "-d", "v1.0.0"]);
     git(
@@ -1664,20 +1668,31 @@ fn tag_suffixes_create_release_delete_and_prune() {
         .tag_step(Op::Release, &s(&["v1.1.0"]), &s(&["--annotate"]))
         .unwrap()
     {
-        Next::Ask(Q::Tag(Op::ReleaseMessage(t)), _, defaults) => {
+        Next::Invoke(inv) => {
+            assert!(inv.editor);
             assert_eq!(
-                (t.as_str(), defaults[0].as_str()),
-                ("v1.1.0", "Project 1.1.0")
-            )
+                inv.args,
+                ["tag", "--annotate", "-m", "Project 1.1.0", "--", "v1.1.0"]
+                    .map(std::ffi::OsString::from)
+            );
+            assert!(matches!(inv.after, Some(super::repo::After::ShowRefs(ref h)) if h == "HEAD"));
         }
-        _ => panic!("expected a message question"),
+        other => panic!("expected Next::Invoke with derived -m, got {other:?}"),
     }
-    // -e alone still asks for a message on a later release.
-    assert!(matches!(
-        r.tag_step(Op::Release, &s(&["v1.2.0"]), &s(&["--edit"]))
-            .unwrap(),
-        Next::Ask(Q::Tag(Op::ReleaseMessage(_)), ..)
-    ));
+    // -e alone on a later release passes `--edit` without `-m`.
+    match r
+        .tag_step(Op::Release, &s(&["v1.2.0"]), &s(&["--edit"]))
+        .unwrap()
+    {
+        Next::Invoke(inv) => {
+            assert!(inv.editor);
+            assert_eq!(
+                inv.args,
+                ["tag", "--edit", "--", "v1.2.0"].map(std::ffi::OsString::from)
+            );
+        }
+        other => panic!("expected Next::Invoke with --edit, got {other:?}"),
+    }
     // Option-like remote names are never offered.
     git(
         d.path(),
@@ -1705,7 +1720,7 @@ fn tag_suffixes_create_release_delete_and_prune() {
     git(other.path(), &["push", "-q", "origin", "remote-only"]);
     git(d.path(), &["tag", "local-only"]);
     let next = r.tag_step(Op::Prune, &s(&["origin"]), &[]).unwrap();
-    let Next::Ask(Q::Tag(op @ Op::PruneLocal(..)), prompts, _) = next else {
+    let Next::Ask(Q::Tag(op @ Op::PruneLocal(..), _), prompts, _) = next else {
         panic!("expected local prune question");
     };
     assert_eq!(prompts, ["Delete local-only locally? (y or n) "]);
@@ -1715,7 +1730,7 @@ fn tag_suffixes_create_release_delete_and_prune() {
             .windows(10)
             .any(|w| w == b"local-only")
     );
-    let Next::Ask(Q::Tag(op @ Op::PruneRemote(..)), _, _) = next else {
+    let Next::Ask(Q::Tag(op @ Op::PruneRemote(..), _), _, _) = next else {
         panic!("expected remote prune question");
     };
     run(r.tag_step(op, &s(&["y"]), &[]).unwrap()).unwrap();
@@ -2589,10 +2604,7 @@ fn notes_suffixes_configure_edit_remove_merge_and_prune() {
         .notes_step(Op::Merge, &s(&["other"]), &s(&["--strategy=union"]))
         .unwrap()
     {
-        Next::GitEditor(argv) => assert_eq!(
-            argv,
-            ["notes", "merge", "--strategy=union", "refs/notes/other"]
-        ),
+        Next::GitEditor(argv) => assert_eq!(argv, ["notes", "merge", "--strategy=union", "other"]),
         other => panic!("{other:?}"),
     }
     match r.notes_step(Op::Prune, &[], &s(&["--dry-run"])).unwrap() {
