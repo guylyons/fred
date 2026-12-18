@@ -10,9 +10,9 @@ does something else; `missing`: not in Fred's menu.
 | Status | Entries |
 | --- | ---: |
 | disabled upstream | 1 |
-| missing | 9 |
+| missing | 11 |
 | moved | 7 |
-| same | 548 |
+| same | 546 |
 
 | Prefix | Key | Command | Fred menu | Fred key | Status | Note |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -376,10 +376,10 @@ does something else; `missing`: not in Fred's menu.
 | magit-pull | `-f` | transient:magit-pull:--ff-only | P | `-f` | same |  |
 | magit-pull | `-r` | magit-pull:--rebase | P | `-r` | same |  |
 | magit-pull | `C` | magit-branch-configure | P | `C` | same |  |
-| magit-pull | `F` | magit-fetch-all-prune | P | `F` | same |  |
+| magit-pull | `F` | magit-fetch-all-prune | P | `` | missing | shown when magit-pull-or-fetch is true (as upstream) |
 | magit-pull | `U` | magit-pull-into-upstream | P | `U` | same |  |
 | magit-pull | `e` | magit-pull-branch | P | `e` | same |  |
-| magit-pull | `f` | magit-fetch-all-no-prune | P | `f` | same |  |
+| magit-pull | `f` | magit-fetch-all-no-prune | P | `` | missing | shown when magit-pull-or-fetch is true (as upstream) |
 | magit-pull | `m` | magit-fetch-modules | P | `` | missing | shown when magit-pull-or-fetch is true (as upstream) |
 | magit-pull | `o` | magit-fetch-branch | P | `` | missing | shown when magit-pull-or-fetch is true (as upstream) |
 | magit-pull | `p` | magit-pull-from-pushremote | P | `p` | same |  |

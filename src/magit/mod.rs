@@ -53,7 +53,10 @@ use std::path::PathBuf;
 pub const HELP: &str = "Magit: s status  p push  P pull  f fetch  c commit menu  l log menu  L file log  b branch menu  r revert  z stash  t tag  C commit  M merge  R rebase  x cherry-pick";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Open a Magit menu (e.g. 'b', 'c', 'd', 'l').
     Menu(char),
+    /// Run a Magit action with a C-u prefix argument (from `:Magit! NAME`).
+    WithPrefix(Box<Action>),
     ToggleOption(MenuOption),
     CycleOption(&'static str),
     /// A transient-option read from the minibuffer: its argument prefix.
@@ -474,6 +477,19 @@ pub struct View {
     pub margin: Option<margin::Margin>,
     /// Author and date of the commits (and stashes) shown, by object id.
     pub stamps: HashMap<String, margin::Stamp>,
+    /// Per-row stamps (e.g., reflog action timestamps that differ per reflog entry).
+    pub row_stamps: HashMap<usize, margin::Stamp>,
+    /// Parsed ref decorations per row in `Kind::Log`/`Kind::FileLog` (`branches_at`).
+    pub log_refs: HashMap<usize, Vec<String>>,
+    /// Extra state for `Kind::FileLog` (blob revision & full log arguments).
+    pub file_log_rev: Option<String>,
+    pub file_log_args: Option<Vec<String>>,
+    /// Buffer-local commit limits for `Kind::Reflog` (`None` = uninitialized,
+    /// `Some(Some(n))` = limited to `n`, `Some(None)` = unlimited) and `Kind::Stashes`.
+    pub reflog_limit: Option<Option<usize>>,
+    pub stashes_limit: Option<usize>,
+    /// Remote heading rows in `Kind::Refs` (`row -> remote name`).
+    pub remote_headings: HashMap<usize, String>,
     /// magit-diff-refine-hunk and magit-diff-fontify-hunk (both nil by default).
     pub refine: bool,
     pub fontify: bool,
@@ -846,6 +862,13 @@ impl View {
             suspended: vec![],
             margin: None,
             stamps: HashMap::new(),
+            row_stamps: HashMap::new(),
+            log_refs: HashMap::new(),
+            file_log_rev: None,
+            file_log_args: None,
+            reflog_limit: None,
+            stashes_limit: None,
+            remote_headings: HashMap::new(),
             // nil, t (each hunk once selected) or all: Fred refines all.
             refine: options::flag("magit-diff-refine-hunk", false),
             fontify: options::flag("magit-diff-fontify-hunk", false),
@@ -914,11 +937,15 @@ impl View {
         // magit-refs-margin-for-tags: tag rows get a margin only when set.
         if matches!(self.kind, Kind::Refs(..))
             && !options::flag("magit-refs-margin-for-tags", false)
-            && self.rows[..line]
-                .iter()
-                .any(|r| r.action.is_none() && r.text.starts_with("Tags ("))
+            && self
+                .refnames
+                .get(&line)
+                .is_some_and(|r| r.starts_with("refs/tags/"))
         {
             return None;
+        }
+        if let Some(stamp) = self.row_stamps.get(&line) {
+            return Some(m.text(stamp, now));
         }
         let id = match &self.rows.get(line)?.action {
             Some(RowAction::Commit(id)) => id,
@@ -928,7 +955,7 @@ impl View {
         Some(m.text(self.stamps.get(id)?, now))
     }
     /// magit-local-branch-at-point and magit-remote-branch-at-point: from
-    /// a refs buffer row, or a log row's ref labels.
+    /// a refs buffer row, or a log row's ref labels (`View::log_refs`).
     pub fn branches_at(&self, line: usize) -> (Option<String>, Option<String>) {
         if let Some(r) = self.refnames.get(&line) {
             return match (
@@ -940,22 +967,24 @@ impl View {
                 _ => (None, None),
             };
         }
-        if !matches!(self.kind, Kind::Log(..)) {
+        if !matches!(self.kind, Kind::Log(..) | Kind::FileLog(..)) {
             return (None, None);
         }
-        let text = self.rows.get(line).map_or("", |r| r.text.as_str());
-        let Some(labels) = text
-            .split_once(" (")
-            .and_then(|(_, r)| r.split_once(')'))
-            .map(|(l, _)| l)
-        else {
+        let Some(labels) = self.log_refs.get(&line) else {
             return (None, None);
         };
         let remotes = self.repo.remotes().unwrap_or_default();
         let (mut local, mut remote) = (None, None);
-        for l in labels.split(", ") {
-            let l = l.strip_prefix("HEAD -> ").unwrap_or(l);
-            if l == "HEAD" || l.starts_with("tag: ") {
+        for raw in labels {
+            let l = raw
+                .strip_prefix("HEAD -> ")
+                .or_else(|| raw.split_once("/HEAD -> ").map(|(_, r)| r))
+                .unwrap_or(raw.as_str());
+            if l == "HEAD"
+                || l.starts_with("tag: ")
+                || l.ends_with("/HEAD")
+                || l.starts_with("refs/")
+            {
                 continue;
             }
             if remotes.iter().any(|r| l.starts_with(&format!("{r}/"))) {
@@ -966,14 +995,34 @@ impl View {
         }
         (local, remote)
     }
-    /// magit--default-starting-point's branch part, with
-    /// magit-prefer-remote-upstream.
-    pub fn start_point_at(&self, line: usize) -> Option<String> {
+    /// Local or remote branch at `line` (without falling back to bare commits or stashes).
+    pub fn branch_at(&self, line: usize) -> Option<String> {
         let (l, r) = self.branches_at(line);
         if options::flag("magit-prefer-remote-upstream", false) {
             r.or(l)
         } else {
             l.or(r)
+        }
+    }
+    /// Shelved ref at `line` (stripped of `refs/shelved/`), if any.
+    pub fn shelved_at(&self, line: usize) -> Option<String> {
+        self.refnames
+            .get(&line)
+            .and_then(|r| r.strip_prefix("refs/shelved/"))
+            .map(str::to_owned)
+    }
+    /// magit--default-starting-point: branch at point, else stash at point, else commit at point.
+    pub fn start_point_at(&self, line: usize) -> Option<String> {
+        if let Some(b) = self.branch_at(line) {
+            return Some(b);
+        }
+        match self.action_at(line) {
+            Some(RowAction::Stash(s)) => Some(s.selector),
+            Some(RowAction::Commit(id)) => Some(id),
+            _ => match &self.kind {
+                Kind::Patch(id) | Kind::Diff(diff::Target::Commit(id), _) => Some(id.clone()),
+                _ => None,
+            },
         }
     }
     pub fn kind_is_refs(&self) -> bool {
@@ -991,16 +1040,22 @@ impl View {
     pub fn load_stamps(&mut self) -> Result<(), String> {
         if self.margin.is_none() {
             self.margin = margin::Margin::for_kind(&self.kind);
-            // magit-log-select-margin for selection logs.
-            if self.select.is_some()
-                && let Some(m) = margin::Margin::parse_option("magit-log-select-margin")
-            {
-                self.margin = Some(m);
+            // magit-log-select-margin for selection logs (defaults author details to true).
+            if self.select.is_some() {
+                if let Some(m) = margin::Margin::parse_option("magit-log-select-margin") {
+                    self.margin = Some(m);
+                } else if let Some(m) = self.margin.as_mut() {
+                    m.details = true;
+                }
             }
         }
         let Some(m) = self.margin.clone().filter(|m| m.shown) else {
             return Ok(());
         };
+        // Reflog rows already carry per-entry reflog timestamps in `row_stamps`.
+        if matches!(self.kind, Kind::Reflog(_)) && !self.row_stamps.is_empty() {
+            return Ok(());
+        }
         let mut id_set: HashSet<String> = self
             .rows
             .iter()
@@ -1212,31 +1267,44 @@ impl View {
             };
             section(rows, sec, heading, body);
         };
-        let emit_log =
+        let status_limit = log::limit(&self.status_log_args).unwrap_or(status::LIMIT);
+        let refname_after = options::flag("magit-log-show-refname-after-summary", false);
+        let mut status_labelled = HashSet::new();
+        let mut emit_log =
             |rows: &mut Vec<Row>, s: Section, heading: &str, commits: &[repo::Commit]| {
                 if commits.is_empty() {
                     return;
                 }
+                let start = rows.len() + 1;
                 let body: Vec<Row> = commits
                     .iter()
-                    .map(|c| Row {
-                        text: [
-                            &c.id[..c.id.len().min(7)],
-                            &c.refs,
-                            &label(std::path::Path::new(&c.subject)),
-                        ]
-                        .iter()
-                        .filter(|p| !p.is_empty())
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                        action: Some(RowAction::Commit(c.id.clone())),
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let subj = label(std::path::Path::new(&c.subject));
+                        let hash = &c.id[..c.id.len().min(7)];
+                        let parts: [&str; 3] = if refname_after {
+                            [hash, &subj, &c.refs]
+                        } else {
+                            [hash, &c.refs, &subj]
+                        };
+                        if !c.refs.is_empty() && !self.closed.contains(&s) {
+                            status_labelled.insert(start + i);
+                        }
+                        Row {
+                            text: parts
+                                .iter()
+                                .filter(|p| !p.is_empty())
+                                .copied()
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                            action: Some(RowAction::Commit(c.id.clone())),
+                        }
                     })
                     .collect();
                 // magit-section-show-child-count, except for recent commits.
                 let count = if heading == "Recent commits" || !show_counts {
                     String::new()
-                } else if body.len() >= status::LIMIT {
+                } else if body.len() >= status_limit {
                     format!(" ({}+)", body.len())
                 } else {
                     format!(" ({})", body.len())
@@ -1533,6 +1601,7 @@ impl View {
                 _ => {}
             }
         }
+        self.labelled = status_labelled;
         self.rows = rows;
     }
     pub fn selection(&self, action: &Option<RowAction>, fallback: usize) -> usize {
@@ -1586,6 +1655,18 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.magit_menu = None;
             ed.magit_history_pos = None;
             ed.magit_visual_commits = None;
+            ed.magit_visual_lines = None;
+            ed.magit_visual_branches = None;
+            ed.magit_visual_tags = None;
+            ed.magit_prefix = 0;
+            ed.magit_branch_scope = None;
+            ed.magit_branch_scope_ready = false;
+            ed.magit_remote_scope = None;
+            ed.magit_remote_scope_ready = false;
+            ed.magit_net_desc.clear();
+            ed.magit_net_hidden.clear();
+            ed.magit_config_labels.clear();
+            ed.magit_reopen_menu = None;
             ed.vim.pending.clear();
             ed.msg = None;
             // Cancelling a menu discards unsaved one-shot toggles so subsequent direct
@@ -1594,6 +1675,16 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.magit_menus_init.remove(&am);
             let saved = saved_or_default_arguments(ed, am);
             set_menu_arguments(ed, am, &saved);
+            return true;
+        }
+        // Universal prefix argument inside a Magit menu (C-u / C-u C-u).
+        if ed.vim.pending.is_empty() && !ed.magit_menu_help && k == Key::ctrl('u') {
+            ed.magit_prefix = ed.magit_prefix.saturating_add(1).min(2);
+            ed.set_msg(if ed.magit_prefix >= 2 {
+                "C-u C-u"
+            } else {
+                "C-u"
+            });
             return true;
         }
         // transient-history-prev / -next: M-p / M-n (and C-x p / C-x n below).
@@ -1684,6 +1775,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 "C-xl" => {
                     ed.mode = Mode::Normal;
                     ed.magit_menu = None;
+                    ed.magit_visual_tags = None;
                     prompt(ed, Prompt::MenuLevel(menu, None));
                     return true;
                 }
@@ -1691,6 +1783,9 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             };
             if let Some(action) = found.map(|e| e.3).or(transient) {
                 coverage::record("action", &format!("{action:?}"));
+                if matches!(action, Action::CycleOption("--")) && arg_menu(menu) == 'l' {
+                    coverage::record("action", "CycleOption(\"--*-order\")");
+                }
                 if let Action::ToggleOption(opt) = action {
                     coverage::record(
                         "action",
@@ -1700,8 +1795,15 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 if let Action::TransientSet(save) = action {
                     ed.mode = Mode::Normal;
                     ed.magit_menu = None;
+                    ed.magit_prefix = 0;
+                    ed.magit_visual_tags = None;
                     let am = arg_menu(menu);
-                    let args = menu_arguments(ed, am);
+                    // Strip buffer-local `-- <files>` filters so setting/saving defaults
+                    // from `'D'` or `'R'` never pollutes global diff/log defaults.
+                    let args: Vec<String> = menu_arguments(ed, am)
+                        .into_iter()
+                        .filter(|a| !a.starts_with("-- "))
+                        .collect();
                     ed.magit_set.insert(am, args.clone());
                     match save.then(|| save_values(am, &args)) {
                         Some(Err(e)) => {
@@ -1753,6 +1855,22 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                     for (a, b) in [
                         (MenuOption::CherryFf, MenuOption::CherryX),
                         (MenuOption::RevertEdit, MenuOption::RevertNoEdit),
+                        (
+                            MenuOption::Switch('l', "--merges"),
+                            MenuOption::Switch('l', "--no-merges"),
+                        ),
+                        (
+                            MenuOption::Switch('l', "--dense"),
+                            MenuOption::Switch('l', "--sparse"),
+                        ),
+                        (
+                            MenuOption::Switch('l', "--graph"),
+                            MenuOption::Switch('l', "--reverse"),
+                        ),
+                        (
+                            MenuOption::Switch('y', "--merged"),
+                            MenuOption::Switch('y', "--no-merged"),
+                        ),
                     ] {
                         if option == a {
                             ed.magit_options.remove(&b);
@@ -1760,6 +1878,15 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                         if option == b {
                             ed.magit_options.remove(&a);
                         }
+                    }
+                    // Menu 'y' mutual exclusions between --merged/--no-merged switches and values.
+                    if matches!(
+                        option,
+                        MenuOption::Switch('y', "--merged")
+                            | MenuOption::Switch('y', "--no-merged")
+                    ) {
+                        ed.magit_values.remove(&('y', "--merged="));
+                        ed.magit_values.remove(&('y', "--no-merged="));
                     }
                     if option == MenuOption::MergeFfOnly {
                         ed.magit_options.remove(&MenuOption::MergeNoFf);
@@ -1814,9 +1941,65 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                     blame::quit(ed);
                 } else if action == Action::BlameCycle {
                     blame::cycle(ed);
-                } else if let Action::Menu(menu) = action {
-                    open_menu(ed, menu);
+                } else if let Action::Menu('c') = action {
+                    // magit-branch-configure: prompt for branch scope when invoked from
+                    // magit-branch with magit-branch-direct-configure = true; otherwise
+                    // route through Session so C-u and detached HEAD are always checked.
+                    if menu == 'b' && options::flag("magit-branch-direct-configure", true) {
+                        ed.magit_prefix = 0;
+                        ed.pending_effect =
+                            Some(ExEffect::Magit(Action::Branch(branch::Op::ConfigureScope)));
+                    } else {
+                        ed.pending_effect = Some(ExEffect::Magit(Action::Menu('c')));
+                    }
+                } else if let Action::Menu('e') = action {
+                    // magit-remote-configure: prompt for remote scope when invoked from
+                    // magit-remote with magit-remote-direct-configure = true; otherwise
+                    // route through Session so C-u and missing current remote are checked.
+                    if menu == 'O' && options::flag("magit-remote-direct-configure", true) {
+                        ed.magit_prefix = 0;
+                        ed.pending_effect =
+                            Some(ExEffect::Magit(Action::Remote(remote::Op::ConfigureScope)));
+                    } else {
+                        ed.pending_effect = Some(ExEffect::Magit(Action::Menu('e')));
+                    }
+                } else if let Action::Menu(next_menu) = action {
+                    ed.magit_prefix = 0;
+                    ed.magit_visual_tags = None;
+                    ed.magit_branch_scope = None;
+                    ed.magit_branch_scope_ready = false;
+                    ed.magit_remote_scope = None;
+                    ed.magit_remote_scope_ready = false;
+                    ed.magit_net_desc.clear();
+                    ed.magit_net_hidden.clear();
+                    ed.magit_config_labels.clear();
+                    open_menu(ed, next_menu);
                 } else {
+                    if let Action::Configure(ref op) = action
+                        && matches!(menu, 'b' | 'c' | 'O' | 'e' | 'P')
+                        && configure::is_transient_var(op)
+                    {
+                        ed.magit_reopen_menu = Some(menu);
+                    } else if menu == 'N'
+                        && matches!(
+                            action,
+                            Action::Notes(
+                                notes::Op::NotesRef(_)
+                                    | notes::Op::DisplayRef(_)
+                                    | notes::Op::NotesRefOrCommit
+                            )
+                        )
+                        && !(action == Action::Notes(notes::Op::NotesRefOrCommit)
+                            && ed.magit_net_desc.get(&('N', "c")).map(String::as_str)
+                                == Some("Commit merge"))
+                    {
+                        ed.magit_reopen_menu = Some('N');
+                    } else if !matches!(action, Action::Configure(_)) {
+                        ed.magit_branch_scope = None;
+                        ed.magit_branch_scope_ready = false;
+                        ed.magit_remote_scope = None;
+                        ed.magit_remote_scope_ready = false;
+                    }
                     ed.pending_effect = Some(ExEffect::Magit(action));
                 }
             } else {
@@ -1833,7 +2016,38 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         && !k.alt
         && let Some(view) = ed.magit.as_ref().filter(|v| !v.text_mode)
     {
+        let visual_only_tags = || -> Option<Vec<String>> {
+            if !matches!(view.kind, Kind::Refs(..) | Kind::Tags) {
+                return None;
+            }
+            let mut tags = Vec::new();
+            for line in lo..=hi {
+                let r = view.refnames.get(&line)?;
+                let t = r.strip_prefix("refs/tags/")?;
+                tags.push(t.to_owned());
+            }
+            (!tags.is_empty()).then_some(tags)
+        };
         if k == Key::ch('x') {
+            if let Some(tags) = visual_only_tags() {
+                ed.mode = Mode::Normal;
+                ed.pending_effect = Some(ExEffect::Magit(Action::Tag(tag::Op::DeleteMany(tags))));
+                return true;
+            }
+            if matches!(view.kind, Kind::Refs(..)) {
+                let branches: Vec<String> = (lo..=hi)
+                    .filter_map(|line| view.refnames.get(&line))
+                    .filter(|r| r.starts_with("refs/heads/") || r.starts_with("refs/remotes/"))
+                    .cloned()
+                    .collect();
+                if !branches.is_empty() {
+                    ed.mode = Mode::Normal;
+                    ed.pending_effect = Some(ExEffect::Magit(Action::Branch(
+                        branch::Op::DeleteMany(branches, false),
+                    )));
+                    return true;
+                }
+            }
             let stashes: Vec<workflows::Stash> = (lo..=hi)
                 .filter_map(|line| match view.action_at(line) {
                     Some(RowAction::Stash(s)) => Some(s),
@@ -1845,6 +2059,41 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
                     stashes,
                 ))));
+                return true;
+            }
+        }
+        if k == Key::ch('t')
+            && let Some(tags) = visual_only_tags()
+        {
+            ed.magit_visual_tags = Some(tags);
+            ed.mode = Mode::Normal;
+            open_menu(ed, 't');
+            return true;
+        }
+        if k == Key::ch('b') {
+            if matches!(view.kind, Kind::Refs(..)) {
+                let branches: Vec<String> = (lo..=hi)
+                    .filter_map(|line| view.refnames.get(&line))
+                    .filter(|r| r.starts_with("refs/heads/") || r.starts_with("refs/remotes/"))
+                    .cloned()
+                    .collect();
+                if !branches.is_empty() {
+                    ed.magit_visual_branches = Some(branches);
+                    ed.mode = Mode::Normal;
+                    open_menu(ed, 'b');
+                    return true;
+                }
+            }
+            let commits: Vec<String> = (lo..=hi)
+                .filter_map(|line| match view.action_at(line) {
+                    Some(RowAction::Commit(id)) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            if !commits.is_empty() {
+                ed.magit_visual_commits = Some(commits);
+                ed.mode = Mode::Normal;
+                open_menu(ed, 'b');
                 return true;
             }
         }
@@ -1883,6 +2132,24 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.pending_effect = Some(ExEffect::Magit(Action::Region(kind, lo, hi)));
             return true;
         }
+    }
+    // Visual-mode `Space m` in a source file buffer captures the selected line range
+    // for `magit-log-buffer-file` (`Space m L` -> `git log -L start,end:file`).
+    // Never intercept `Space` itself (Vim handles it in Visual & Select modes) and
+    // never clear `ed.vim.pending` for non-`m` keys so `Space <other>` stays a safe no-op.
+    if let Some((lo, hi)) = ed.visual_lines()
+        && !ed.vim.select
+        && ed.magit.is_none()
+        && ed.zap.is_none()
+        && ed.explain.is_none()
+        && ed.vim.pending == [Key::ch(' ')]
+        && k.char() == Some('m')
+    {
+        ed.vim.pending.clear();
+        ed.magit_visual_lines = Some((lo, hi));
+        ed.mode = Mode::Normal;
+        open_menu(ed, '*');
+        return true;
     }
     // git-commit-mode keys in a commit draft work in both Normal and Insert mode
     // (C-c chords and M-p/M-n/M-k/M-j; gk/gj remain Normal-only inside message::key).
@@ -2135,7 +2402,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     if ed
         .magit
         .as_ref()
-        .is_some_and(|v| matches!(v.kind, Kind::Log(..)))
+        .is_some_and(|v| matches!(v.kind, Kind::Log(..) | Kind::FileLog(..)))
     {
         let selecting = ed.magit.as_ref().is_some_and(|v| v.select.is_some());
         if ed.vim.pending.is_empty() && k == Key::ctrl('c') {
@@ -2201,7 +2468,7 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
     if ed
         .magit
         .as_ref()
-        .is_some_and(|v| !matches!(v.kind, Kind::Log(..)))
+        .is_some_and(|v| !matches!(v.kind, Kind::Log(..) | Kind::FileLog(..)))
     {
         if ed.vim.pending.is_empty() && k == Key::ctrl('c') {
             ed.vim.pending = vec![k];
@@ -2289,22 +2556,52 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         return false;
     }
     // magit-log-toggle-commit-limit (=) and -double-commit-limit (+);
-    // evil-collection leaves - to revert.
-    if let Some(Kind::Log(_, args)) = ed.magit.as_mut().map(|v| &mut v.kind)
+    // works in Log, FileLog, Reflog, and Stashes buffers (evil-collection leaves - to revert).
+    if let Some(view) = ed.magit.as_mut()
         && !k.ctrl
         && !k.alt
         && matches!(k.char(), Some('=' | '+'))
+        && matches!(
+            view.kind,
+            Kind::Log(..) | Kind::FileLog(..) | Kind::Reflog(_) | Kind::Stashes
+        )
     {
-        let limit = log::limit(args);
-        let next = match (k.char(), limit) {
-            (Some('='), Some(_)) => None,
-            (Some('='), None) => Some(256),
-            (_, Some(n)) => Some(n.saturating_mul(2)),
-            (_, None) => Some(256),
+        let step_limit = |cur: Option<usize>, default_n: usize| -> Option<usize> {
+            match (k.char(), cur) {
+                (Some('='), Some(_)) => None,
+                (Some('='), None) => Some(default_n),
+                (_, Some(n)) => Some(n.saturating_mul(2)),
+                (_, None) => Some(default_n),
+            }
+            .filter(|n| *n > 0)
         };
-        // magit-log-set-commit-limit: a limit of 0 or less is no limit.
-        let next = next.filter(|n| *n > 0);
-        *args = log::with_limit(args, next);
+        match &mut view.kind {
+            Kind::Log(_, args) => {
+                let next = step_limit(log::limit(args), 256);
+                *args = log::with_limit(args, next);
+            }
+            Kind::FileLog(_, follow) => {
+                let cur_args = view.file_log_args.get_or_insert_with(|| {
+                    if *follow {
+                        vec!["-n256".into(), "--follow".into()]
+                    } else {
+                        vec!["-n256".into(), "--graph".into(), "--decorate".into()]
+                    }
+                });
+                let next = step_limit(log::limit(cur_args), 256);
+                *cur_args = log::with_limit(cur_args, next);
+            }
+            Kind::Reflog(_) => {
+                let def = options::int("magit-reflog-limit", 256).max(1) as usize;
+                let cur = view.reflog_limit.unwrap_or(Some(def));
+                view.reflog_limit = Some(step_limit(cur, def));
+            }
+            Kind::Stashes => {
+                let cur = view.stashes_limit;
+                view.stashes_limit = step_limit(cur, 256);
+            }
+            _ => unreachable!(),
+        }
         ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
         return true;
     }
@@ -2494,6 +2791,25 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         }
         // evil-collection: x discard (magit-delete-thing), - reverse,
         // S stage all modified, U unstage all.
+        // magit-remote-section-map: R renames and x removes the remote on `Remote <name> (...)`.
+        KeyCode::Char('R')
+            if !k.ctrl
+                && ed
+                    .magit
+                    .as_ref()
+                    .is_some_and(|v| v.remote_headings.contains_key(&ed.cur.line)) =>
+        {
+            Some(Action::Remote(remote::Op::Rename))
+        }
+        KeyCode::Char('x')
+            if !k.ctrl
+                && ed
+                    .magit
+                    .as_ref()
+                    .is_some_and(|v| v.remote_headings.contains_key(&ed.cur.line)) =>
+        {
+            Some(Action::Remote(remote::Op::Remove))
+        }
         // magit-branch-section-map remaps magit-file-rename to magit-branch-rename.
         KeyCode::Char('R')
             if !k.ctrl
@@ -2818,6 +3134,11 @@ pub fn buffer_revision(ed: &Editor) -> Option<String> {
             .iter()
             .find(|r| !r.starts_with('-'))
             .and_then(|r| resolve(r)),
+        Kind::FileLog(..) => view
+            .file_log_rev
+            .as_deref()
+            .and_then(resolve)
+            .or_else(|| resolve("HEAD")),
         Kind::Diff(diff::Target::Range(r), _) => {
             let right = r
                 .rsplit("..")
@@ -2887,16 +3208,57 @@ fn section_move(ed: &mut Editor, mv: Move) {
             .rev()
             .find(|&i| start(i) && rows[i].action.as_ref().map_or(0, level) < lvl),
     };
-    // magit-log-auto-more: moving past the last commit doubles the limit.
+    // magit-log-auto-more: moving past the last commit doubles the limit when truncated.
     if target.is_none()
         && mv == Move::Next
         && options::flag("magit-log-auto-more", false)
-        && let Some(Kind::Log(_, args)) = ed.magit.as_mut().map(|v| &mut v.kind)
-        && let Some(n) = log::limit(args)
+        && let Some(view) = ed.magit.as_mut()
+        && view
+            .rows
+            .last()
+            .is_some_and(|r| r.text == "Type + to show more history")
     {
-        *args = log::with_limit(args, Some(n.saturating_mul(2)));
-        ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
-        return;
+        let doubled = match &mut view.kind {
+            Kind::Log(_, args) => {
+                if let Some(n) = log::limit(args) {
+                    *args = log::with_limit(args, Some(n.saturating_mul(2)));
+                    true
+                } else {
+                    false
+                }
+            }
+            Kind::FileLog(..) => {
+                if let Some(cur_args) = view.file_log_args.as_mut()
+                    && let Some(n) = log::limit(cur_args)
+                {
+                    *cur_args = log::with_limit(cur_args, Some(n.saturating_mul(2)));
+                    true
+                } else {
+                    false
+                }
+            }
+            Kind::Reflog(_) => {
+                if let Some(Some(n)) = view.reflog_limit {
+                    view.reflog_limit = Some(Some(n.saturating_mul(2)));
+                    true
+                } else {
+                    false
+                }
+            }
+            Kind::Stashes => {
+                if let Some(n) = view.stashes_limit {
+                    view.stashes_limit = Some(n.saturating_mul(2));
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if doubled {
+            ed.pending_effect = Some(ExEffect::Magit(Action::Refresh));
+            return;
+        }
     }
     match target {
         Some(i) => ed.set_cursor(i, 0),
@@ -2909,7 +3271,7 @@ mod tests;
 fn menu_help(menu: char) -> Option<&'static str> {
     Some(match menu {
         'O' => {
-            "Remote: a add  r rename  k remove  p prune branches  P prune refspecs; -f fetch after add"
+            "Remote: a add  r rename  x remove  p prune branches  P prune refspecs  C configure  du default branch  z unshallow; -f fetch after add"
         }
         'X' => "Reset: b branch  f file  m mixed  s soft  h hard  k keep  i index  w worktree",
         'z' => {
@@ -2922,7 +3284,7 @@ fn menu_help(menu: char) -> Option<&'static str> {
             "Blame: b addition  m echo  q quit  c cycle style; in blame n/p chunks  N/P same commit  RET commit"
         }
         'b' => {
-            "Branch: b checkout  l local  c new  s spin-off  n create  S spin-out  m rename  x reset  k delete"
+            "Branch: b checkout  l local  c new  s spin-off  n create  S spin-out  m rename  X reset  x delete"
         }
         'd' => {
             "Diff: d dwim  r range  p paths  u unstaged  s staged  w worktree  c commit  t stash"
@@ -2966,7 +3328,12 @@ fn menu_help(menu: char) -> Option<&'static str> {
         'S' => {
             "Shortlog: s since  r range; -n numbered  -s summary  -e email  -g group  -f format  -w wrap"
         }
-        't' => "Tag: t tag  r release  k delete  p prune; -a annotate -s sign -e message -f force",
+        't' => {
+            "Tag: t tag  r release  x delete  p prune  l list; -f force -e edit -a annotate -s sign -u sign as"
+        }
+        'N' => {
+            "Notes: c/d local core.notesRef/displayRef  C/D global; T edit  r remove  m merge  p prune; merging: c commit  a abort; -n dry-run -r ref -s strategy"
+        }
         'C' => "Commit: a amend  e extend  w reword  f fixup",
         'M' => {
             "Merge: m merge  e edit msg  n no commit  a absorb  p preview  s squash  d dissolve; merging: m commit  a abort"
@@ -3027,7 +3394,7 @@ pub enum Prompt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Question {
     Branch(branch::Op),
-    Tag(tag::Op),
+    Tag(tag::Op, Vec<String>),
     Merge(merge::Op),
     Reset(reset::Op),
     Remote(remote::Op),
@@ -3037,7 +3404,7 @@ pub enum Question {
     Stash(stash::Op),
     Worktree(worktree::Op),
     Reflog,
-    Notes(notes::Op),
+    Notes(notes::Op, Vec<String>, u8),
     Bisect(bisect::Op),
     Log(log::Op),
     Submodule(submodule::Op),
@@ -3066,7 +3433,12 @@ pub enum Question {
     DiscardDiff(usize, Option<usize>),
     /// Keep side of a UU conflict hunk when discarding a conflict hunk (`[o]urs/[b]ase/[t]heirs`).
     SmergeSide(PathBuf, usize),
-    Net(network::Op),
+    /// Network prompt: op, menu arguments, prefix count.
+    Net(network::Op, Vec<String>, u8),
+    /// Second step of `PushOther`: source ref, menu arguments.
+    NetPushOther(String, Vec<String>),
+    /// `magit-confirm 'set-and-push`: op, answers, menu arguments.
+    NetConfirm(network::Op, Vec<String>, Vec<String>),
     Diff(diff::Op),
     FindFile,
     File(blob::FileOp),
@@ -3080,12 +3452,20 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
     };
     let i = answers.len();
     match question {
-        Question::Branch(B::Create | B::CreateCheckout | B::Spinoff | B::Spinout) => i == 0,
+        Question::Branch(
+            B::Create
+            | B::CreateCheckout
+            | B::Spinoff
+            | B::Spinout
+            | B::SpinoffFrom(_)
+            | B::SpinoutFrom(_),
+        ) => i == 0,
         Question::Branch(B::Rename | B::StartFirst(_)) => i == 1,
+        Question::Branch(B::RenameTo { .. } | B::StartFirstName(..)) => i == 0,
         Question::Sequence(sequence::Op::NewBranch(..)) => i == 0,
         Question::Sequence(sequence::Op::NewBranchStartFirst(..)) => i == 1,
         Question::Stash(stash::Op::Branch | stash::Op::BranchHere) => i == 1,
-        Question::Configure(configure::Op::Orphan) => i == 0,
+        Question::Configure(configure::Op::Orphan | configure::Op::OrphanName(_)) => i == 0,
         _ => prompts.get(i).is_some_and(|p| p.contains("branch named")),
     }
 }
@@ -3116,9 +3496,21 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::ReverseDiff(..) | Question::ReverseRegion(..) => "reverse",
                 Question::DiscardDiff(..) => "discard",
                 Question::Branch(
-                    branch::Op::DeleteUnmerged(_) | branch::Op::DeleteCurrentUnmerged(..),
+                    branch::Op::DeleteUnmerged(_)
+                    | branch::Op::DeleteCurrentUnmerged(..)
+                    | branch::Op::DeleteRemoteUnmerged(_),
                 ) => "delete-unmerged-branch",
-                Question::Branch(branch::Op::DeleteRemote(_)) => "delete-branch-on-remote",
+                Question::Branch(
+                    branch::Op::DeleteRemote(_) | branch::Op::DeleteRemoteForce(_),
+                ) => "delete-branch-on-remote",
+                Question::Branch(branch::Op::DeleteManyConfirm(_, _, kind)) => match kind {
+                    branch::DeleteManyKind::LocalUnmerged
+                    | branch::DeleteManyKind::RemoteUnmerged => "delete-unmerged-branch",
+                    branch::DeleteManyKind::Remote => "delete-branch-on-remote",
+                    branch::DeleteManyKind::Local => return None,
+                },
+                Question::Branch(branch::Op::DeletePrRemote(..)) => "delete-pr-remote",
+                Question::Branch(branch::Op::EditPublished(_)) => "edit-published",
                 Question::Merge(merge::Op::Abort) => "abort-merge",
                 Question::Merge(merge::Op::Dirty(..)) => "merge-dirty",
                 Question::Rebase(rebase::Op::Abort) => "abort-rebase",
@@ -3156,6 +3548,7 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::Submodule(_) => "remove-modules",
                 Question::Wip(wip::Op::PurgeConfirmed(_)) => "purge-dangling-wiprefs",
                 Question::Remote(remote::Op::PruneStale(..)) => "prune-stale-refspecs",
+                Question::NetConfirm(..) => "set-and-push",
                 Question::File(blob::FileOp::DeleteDir | blob::FileOp::Delete) => "delete",
                 Question::File(blob::FileOp::Rename) => "rename",
                 Question::File(blob::FileOp::Untrack) => "untrack",
@@ -3194,6 +3587,28 @@ fn commit_default_rev(ed: &Editor) -> Option<String> {
     None
 }
 
+fn editor_repo(ed: &Editor) -> Option<Repo> {
+    if let Some(v) = ed.magit.as_ref() {
+        return Some(v.repo.clone());
+    }
+    if let Some(b) = ed.blob.as_ref() {
+        return Some(b.repo.clone());
+    }
+    if let Some(r) = ed.commit_repo.as_ref() {
+        return Some(r.clone());
+    }
+    if let Some(p) = ed.rebase_todo.as_ref() {
+        return Some(p.repo.clone());
+    }
+    let from = ed
+        .dired
+        .as_ref()
+        .map(|d| d.dir.as_path())
+        .or(ed.path.as_deref())
+        .unwrap_or(std::path::Path::new("."));
+    Repo::discover(from).ok()
+}
+
 pub fn prompt(ed: &mut Editor, question: Prompt) {
     // magit-no-confirm: answer yes without asking.
     if let Some(action) = confirm_action(&question)
@@ -3202,11 +3617,19 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         ed.magit_prompt = Some(question);
         return answer(ed, "yes");
     }
-    // magit-slow-confirm: these need a typed "yes" (AbsorbMain always requires "yes").
+    // magit-slow-confirm: these need a typed "yes" (AbsorbMain and dirty branch reset always require "yes").
     let slow = confirm_action(&question).is_some_and(options::slow_confirm)
         || matches!(
             question,
-            Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+            Prompt::Ask(
+                _,
+                Question::Merge(merge::Op::AbsorbMain(_))
+                    | Question::Branch(
+                        branch::Op::ResetConfirmed(..) | branch::Op::ResetConfirmedUpstream(..)
+                    )
+                    | Question::Configure(configure::Op::UnshallowRefspec(_)),
+                ..
+            )
         );
     let text = match &question {
         Prompt::Workflow(_, operation, _) => operation.prompt().unwrap_or("").to_owned(),
@@ -3244,10 +3667,27 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
             "--push-option= ({}) ",
             options::strings("magit-push-options", &["skip-ci", "ci.skip"]).join(", ")
         ),
-        Prompt::OptionValue(_, "--gpg-sign=") => {
+        Prompt::OptionValue(_, prefix @ ("--gpg-sign=" | "--local-user=")) => {
             match options::string("magit-openpgp-default-signing-key", None) {
-                Some(k) => format!("--gpg-sign= (default {k}) "),
-                None => "--gpg-sign=".into(),
+                Some(k) => format!("{prefix} (default {k}) "),
+                None => (*prefix).into(),
+            }
+        }
+        Prompt::OptionValue('N', "--ref=") => {
+            let repo = editor_repo(ed);
+            let default_ref = repo
+                .as_ref()
+                .and_then(|r| r.config("core.notesRef"))
+                .map(|n| n.strip_prefix("refs/notes/").unwrap_or(&n).to_owned())
+                .unwrap_or_else(|| "commits".into());
+            let avail = repo
+                .as_ref()
+                .map(|r| r.list_notes_refs())
+                .unwrap_or_default();
+            if avail.is_empty() {
+                format!("--ref= (default {default_ref}) ")
+            } else {
+                format!("--ref= (default {default_ref}; {}) ", avail.join(", "))
             }
         }
         Prompt::OptionValue(_, prefix @ ("--reuse-message=" | "--reedit-message=")) => {
@@ -3281,12 +3721,20 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
     }
 }
 pub fn answer(ed: &mut Editor, text: &str) {
-    // magit-slow-confirm: only a typed "yes" confirms (AbsorbMain always requires "yes").
+    // magit-slow-confirm: only a typed "yes" confirms (AbsorbMain and dirty branch reset always require "yes").
     let slow = ed.magit_prompt.as_ref().is_some_and(|p| {
         confirm_action(p).is_some_and(options::slow_confirm)
             || matches!(
                 p,
-                Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+                Prompt::Ask(
+                    _,
+                    Question::Merge(merge::Op::AbsorbMain(_))
+                        | Question::Branch(
+                            branch::Op::ResetConfirmed(..) | branch::Op::ResetConfirmedUpstream(..)
+                        )
+                        | Question::Configure(configure::Op::UnshallowRefspec(_)),
+                    ..
+                )
             )
     });
     let text = if slow && text.trim() != "yes" {
@@ -3386,8 +3834,16 @@ pub fn answer(ed: &mut Editor, text: &str) {
         Some(Prompt::OptionValue(menu, prefix)) => {
             // magit-openpgp-default-signing-key and commit-at-point/ORIG_HEAD defaults.
             let default_val = match prefix {
-                "--gpg-sign=" => options::string("magit-openpgp-default-signing-key", None),
+                "--gpg-sign=" | "--local-user=" => {
+                    options::string("magit-openpgp-default-signing-key", None)
+                }
                 "--reuse-message=" | "--reedit-message=" => commit_default_rev(ed),
+                "--ref=" if menu == 'N' => Some(
+                    editor_repo(ed)
+                        .as_ref()
+                        .and_then(|r| r.config("core.notesRef"))
+                        .unwrap_or_else(|| "refs/notes/commits".into()),
+                ),
                 _ => None,
             };
             let text = match (text.is_empty(), &default_val) {
@@ -3405,8 +3861,10 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 crate::pick::magit_menu(ed, menu);
                 return;
             }
-            if matches!(prefix, "--mainline=" | "-p")
-                && !trimmed.is_empty()
+            if matches!(
+                prefix,
+                "--mainline=" | "-p" | "--graph-lane-limit=" | "--jobs="
+            ) && !trimmed.is_empty()
                 && !trimmed.parse::<usize>().is_ok_and(|n| n >= 1)
             {
                 ed.set_err("Value must be a positive integer");
@@ -3427,13 +3885,60 @@ pub fn answer(ed: &mut Editor, text: &str) {
                 }
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), trimmed.to_owned());
-            } else if matches!(prefix, "--gpg-sign=" | "-p") {
-                // :allow-empty t: empty input enables `--gpg-sign=` or bare `-p`.
+            } else if matches!(prefix, "--gpg-sign=" | "-p" | "-w") {
+                // :allow-empty t: empty input enables `--gpg-sign=`, bare `-p`, or bare `-w`.
                 ed.magit_values
                     .insert((arg_menu(menu), prefix), trimmed.to_owned());
             } else if !text.is_empty() {
-                ed.magit_values
-                    .insert((arg_menu(menu), prefix), text.to_owned());
+                if arg_menu(menu) == 'y' && matches!(prefix, "--merged=" | "--no-merged=") {
+                    ed.magit_options
+                        .remove(&MenuOption::Switch('y', "--merged"));
+                    ed.magit_options
+                        .remove(&MenuOption::Switch('y', "--no-merged"));
+                    let other = if prefix == "--merged=" {
+                        "--no-merged="
+                    } else {
+                        "--merged="
+                    };
+                    ed.magit_values.remove(&('y', other));
+                }
+                let stored = if prefix == "--graph-lane-limit=" {
+                    trimmed.to_owned()
+                } else if prefix == "--local-user=" {
+                    if trimmed.chars().any(char::is_control) {
+                        ed.set_err(format!("invalid signing key {trimmed:?}"));
+                        ed.magit_menu = Some(menu);
+                        crate::pick::magit_menu(ed, menu);
+                        return;
+                    }
+                    trimmed.to_owned()
+                } else if prefix == "--ref=" && menu == 'N' {
+                    match notes::normalize_notes_ref(trimmed) {
+                        Ok(full) => full,
+                        Err(e) => {
+                            ed.set_err(e);
+                            ed.magit_menu = Some(menu);
+                            crate::pick::magit_menu(ed, menu);
+                            return;
+                        }
+                    }
+                } else if prefix == "--push-option=" {
+                    let cleaned: Vec<&str> = text
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if cleaned.is_empty() {
+                        String::new()
+                    } else {
+                        cleaned.join(",")
+                    }
+                } else {
+                    text.to_owned()
+                };
+                if !stored.is_empty() {
+                    ed.magit_values.insert((arg_menu(menu), prefix), stored);
+                }
             }
             if ed.commit_repo.is_some() && arg_menu(menu) == 'C' {
                 ed.commit_args = commit_arguments(ed);
@@ -3506,15 +4011,34 @@ pub(crate) fn open_menu(ed: &mut Editor, menu: char) {
             != Some("never")
     {
         match ed.magit.as_ref().map(|v| &v.kind) {
-            Some(Kind::FileLog(_, follow)) if menu == 'l' => {
-                if *follow {
+            Some(Kind::FileLog(_, follow)) if menu == 'l' || menu == 'R' => {
+                let follow = *follow;
+                let args = ed
+                    .magit
+                    .as_ref()
+                    .and_then(|v| v.file_log_args.clone())
+                    .unwrap_or_default();
+                if !args.is_empty() {
+                    let keep_files = menu == 'R';
+                    let args: Vec<String> = args
+                        .into_iter()
+                        .filter(|a| keep_files || !a.starts_with("-- "))
+                        .collect();
+                    set_menu_arguments(ed, 'l', &args);
+                }
+                if follow {
                     ed.magit_options.insert(MenuOption::LogFollow);
                 } else {
                     ed.magit_options.remove(&MenuOption::LogFollow);
                 }
             }
             Some(Kind::Log(_, args)) if menu == 'l' || menu == 'R' => {
-                let args = args.clone();
+                let keep_files = menu == 'R';
+                let args: Vec<String> = args
+                    .iter()
+                    .filter(|a| keep_files || !a.starts_with("-- "))
+                    .cloned()
+                    .collect();
                 set_menu_arguments(ed, 'l', &args);
             }
             Some(Kind::Refs(_, args, _)) if menu == 'y' => {
@@ -3751,7 +4275,12 @@ pub fn menu_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str
                 "explicit refspec",
                 Action::Net(network::Op::FetchRefspec),
             ),
-            ("m", "Fetch", "submodules", Action::Menu('Z')),
+            (
+                "m",
+                "Fetch",
+                "submodules",
+                Action::Net(network::Op::FetchModules),
+            ),
         ]),
         _ => {}
     }
@@ -4080,12 +4609,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Set push option",
                     ReadOption("--push-option="),
                 ),
-                (
-                    "n",
-                    "Push",
-                    "a note ref",
-                    Configure(configure::Op::PushNotesRef),
-                ),
+                ("n", "Push", "a note ref", Net(PushNotesRef)),
                 ("C", "Configure", "Set variables...", Menu('c')),
             ]
         }
@@ -4116,9 +4640,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 ("a", "Fetch from", "all remotes", Net(FetchAll)),
                 ("o", "Fetch", "another branch", Net(FetchBranch)),
                 ("r", "Fetch", "explicit refspec", Net(FetchRefspec)),
-                // Fred has no prefix argument: m opens magit-fetch-modules'
-                // transient, as C-u m does upstream.
-                ("m", "Fetch", "submodules", Menu('Z')),
+                ("m", "Fetch", "submodules", Net(FetchModules)),
                 (
                     "-u",
                     "Arguments",
@@ -4179,13 +4701,6 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Arguments",
                     "Autostash",
                     ToggleOption(MenuOption::Switch('P', "--autostash")),
-                ),
-                ("f", "Fetch from", "remotes", GitRun(&["remote", "update"])),
-                (
-                    "F",
-                    "Fetch from",
-                    "remotes and prune",
-                    GitRun(&["remote", "update", "--prune"]),
                 ),
                 ("C", "Configure", "variables...", Menu('c')),
             ]
@@ -4395,6 +4910,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "Trace line evolution",
                     ReadOption("-L"),
                 ),
+                ("--", "Commit limiting", "Limit to files", ReadOption("-- ")),
                 ("=M", "Commit limiting", "Only merges", sw("--merges")),
                 ("=m", "Commit limiting", "Omit merges", sw("--no-merges")),
                 (
@@ -4543,7 +5059,12 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "List modules",
                     Submodule(O::List),
                 ),
-                ("f", "Populated modules actions", "Fetch modules", Menu('Z')),
+                (
+                    "f",
+                    "Populated modules actions",
+                    "Fetch modules",
+                    Net(network::Op::FetchModules),
+                ),
             ]
         }
         'k' => {
@@ -5291,7 +5812,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "-g",
                     "Arguments",
                     "Group commits by",
-                    CycleOption("--group="),
+                    ReadOption("--group="),
                 ),
                 ("-f", "Arguments", "Format string", ReadOption("--format=")),
                 ("-w", "Arguments", "Linewrap", ReadOption("-w")),
@@ -5492,12 +6013,6 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 "Recurse submodules when checking out an existing branch",
                 ToggleOption(MenuOption::Switch('b', "--recurse-submodules")),
             ),
-            (
-                "B",
-                "Configure repository defaults",
-                "Update default branch",
-                Branch(branch::Op::UpdateDefault),
-            ),
             ("h", "Do", "shelve", Configure(configure::Op::Shelve)),
             ("H", "Do", "unshelve", Configure(configure::Op::Unshelve)),
         ],
@@ -5623,13 +6138,13 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 ToggleOption(MenuOption::TagAnnotate),
             ),
             ("-s", "Arguments", "Sign", ToggleOption(MenuOption::TagSign)),
+            ("-u", "Arguments", "Sign as", ReadOption("--local-user=")),
             ("t", "Create", "tag", Action::Tag(tag::Op::Create)),
             ("r", "Create", "release", Action::Tag(tag::Op::Release)),
             // evil-collection: x deletes.
             ("x", "Do", "delete", Action::Tag(tag::Op::Delete)),
             ("p", "Do", "prune", Action::Tag(tag::Op::Prune)),
             ("l", "Inspect", "List (Fred)", Tags),
-            ("-u", "Arguments", "Sign as", ReadOption("--local-user=")),
         ],
         'C' => vec![
             (
@@ -5831,7 +6346,7 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     "c",
                     "Configure local settings",
                     "core.notesRef / commit merge",
-                    Action::Notes(O::NotesRef(false)),
+                    Action::Notes(O::NotesRefOrCommit),
                 ),
                 (
                     "d",
@@ -5858,16 +6373,16 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                     ToggleOption(MenuOption::NotesDryRun),
                 ),
                 (
-                    "-s",
-                    "Arguments for merge",
-                    "Merge strategy",
-                    CycleOption("--strategy="),
-                ),
-                (
                     "-r",
                     "Arguments for edit and remove",
                     "Manipulate ref",
                     ReadOption("--ref="),
+                ),
+                (
+                    "-s",
+                    "Arguments for merge",
+                    "Merge strategy",
+                    CycleOption("--strategy="),
                 ),
                 ("T", "Actions", "Edit", Action::Notes(O::Edit)),
                 ("r", "Actions", "Remove", Action::Notes(O::Remove)),
@@ -6394,8 +6909,6 @@ pub fn choices(menu: char, prefix: &str) -> &'static [&'static str] {
         "--ignore-submodules=" => &["none", "untracked", "dirty", "all"],
         "--strategy=" => &["resolve", "recursive", "octopus", "ours", "subtree"],
         "--rebase-merges=" => &["no-rebase-cousins", "rebase-cousins"],
-        // "trailer:" takes a key Fred cannot read in a cycle.
-        "--group=" => &["author", "committer"],
         "--thread=" => &["deep", "shallow"],
         "-Xdiff-algorithm=" => &["default", "minimal", "patience", "histogram"],
         "--color-moved=" => &["default", "plain", "blocks", "zebra", "dimmed-zebra"],
@@ -6529,9 +7042,37 @@ pub fn shown_entries(
     menu: char,
 ) -> Vec<(&'static str, &'static str, &'static str, Action)> {
     let level = menu_level(ed, menu);
+    let in_refs = ed.magit.as_ref().is_some_and(|v| v.kind_is_refs());
+    let in_log = ed
+        .magit
+        .as_ref()
+        .is_some_and(|v| matches!(v.kind, Kind::Log(..) | Kind::FileLog(..)));
     menu_entries(menu)
         .into_iter()
         .filter(|e| {
+            if menu == 'L' && e.0 == "v" && !in_refs {
+                return false;
+            }
+            if menu == 'R' && e.0 == "x" && !in_log {
+                return false;
+            }
+            if ed.magit_net_hidden.contains(&(menu, e.0)) {
+                return false;
+            }
+            if menu == 'b'
+                && e.1 == "Configure branch"
+                && ed.magit_branch_scope_ready
+                && ed.magit_branch_scope.is_none()
+            {
+                return false;
+            }
+            if menu == 'O'
+                && e.1 == "Configure remote"
+                && ed.magit_remote_scope_ready
+                && ed.magit_remote_scope.is_none()
+            {
+                return false;
+            }
             let l = suffix_level(ed, menu, e.0);
             l >= 1 && l <= level
         })
@@ -6754,6 +7295,14 @@ pub fn effective_menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
     }
 }
 
+/// Reset unsaved one-shot arguments for `menu` back to its session-set/saved/default values.
+pub fn reset_menu_oneshot(ed: &mut Editor, menu: char) {
+    let am = arg_menu(menu);
+    ed.magit_menus_init.remove(&am);
+    let saved = saved_or_default_arguments(ed, am);
+    set_menu_arguments(ed, am, &saved);
+}
+
 pub fn menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
     let mut args: Vec<_> = ed
         .magit_options
@@ -6764,7 +7313,18 @@ pub fn menu_arguments(ed: &Editor, menu: char) -> Vec<String> {
             ed.magit_values
                 .iter()
                 .filter(|((m, _), _)| *m == menu)
-                .map(|((_, prefix), value)| format!("{prefix}{value}")),
+                .flat_map(|((_, prefix), value)| {
+                    if *prefix == "--push-option=" {
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| format!("{prefix}{s}"))
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![format!("{prefix}{value}")]
+                    }
+                }),
         )
         .collect();
     args.sort();
@@ -6786,7 +7346,13 @@ pub fn set_menu_arguments(ed: &mut Editor, menu: char, args: &[String]) {
     for (_, _, _, action) in menu_entries(menu) {
         match action {
             Action::ReadOption(prefix) => {
-                if let Some(value) = args.iter().find_map(|a| a.strip_prefix(prefix)) {
+                if prefix == "--push-option=" {
+                    let vals: Vec<&str> =
+                        args.iter().filter_map(|a| a.strip_prefix(prefix)).collect();
+                    if !vals.is_empty() {
+                        ed.magit_values.insert((menu, prefix), vals.join(","));
+                    }
+                } else if let Some(value) = args.iter().find_map(|a| a.strip_prefix(prefix)) {
                     ed.magit_values.insert((menu, prefix), value.to_owned());
                 }
             }

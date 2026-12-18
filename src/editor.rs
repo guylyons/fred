@@ -223,6 +223,31 @@ pub struct Editor {
     /// Commit OIDs captured from a Visual selection in a Magit Log buffer (newest-first)
     /// when opening `magit-cherry-pick` (`A`), `magit-revert` (`_`), or direct `a`.
     pub magit_visual_commits: Option<Vec<String>>,
+    /// Source-file line range captured from Visual mode when invoking `Space m` (`magit-log-buffer-file`).
+    pub magit_visual_lines: Option<(usize, usize)>,
+    /// Branch names captured from Visual mode in a Refs buffer for multi-branch delete (`x` / `b x`).
+    pub magit_visual_branches: Option<Vec<String>>,
+    /// Tag names captured from Visual mode in a Refs/Tags buffer for multi-tag delete (`x` / `t x`).
+    pub magit_visual_tags: Option<Vec<String>>,
+    /// Universal prefix-arg count (`C-u` inside Magit menus, or `:Magit!`): 0=none, 1=C-u, 2=C-u C-u.
+    pub magit_prefix: u8,
+    /// Active branch scope for `magit-branch` (`b`) / `magit-branch-configure` (`c`).
+    /// `None` on detached HEAD until a branch scope is chosen.
+    pub magit_branch_scope: Option<String>,
+    /// True once `magit_branch_scope` has been seeded for the currently open menu.
+    pub magit_branch_scope_ready: bool,
+    /// Active remote scope for `magit-remote` (`O`) / `magit-remote-configure` (`e`).
+    pub magit_remote_scope: Option<String>,
+    /// True once `magit_remote_scope` has been seeded for the currently open menu.
+    pub magit_remote_scope_ready: bool,
+    /// Live Git config display annotations for `(menu, key)` in configure menus (`b`/`c`/`O`/`e`/`P`).
+    pub magit_config_labels: std::collections::HashMap<(char, &'static str), String>,
+    /// Dynamic suffix descriptions / group headings for network menus (`f`/`P`/`p`).
+    pub magit_net_desc: std::collections::HashMap<(char, &'static str), String>,
+    /// Contextually hidden suffixes in network menus (`f`/`P`/`p`/`O`) (e.g. detached HEAD).
+    pub magit_net_hidden: std::collections::HashSet<(char, &'static str)>,
+    /// Menu to keep open (`:transient t`) after a variable infix finishes in `Session`.
+    pub magit_reopen_menu: Option<char>,
     /// Menu levels set with C-x l (transient-set-level).
     pub magit_levels: std::collections::HashMap<char, u8>,
     /// Per-suffix levels set with C-x l <suffix> (transient-set-level).
@@ -344,6 +369,18 @@ impl Editor {
             magit_values: std::collections::BTreeMap::new(),
             magit_menus_init: std::collections::HashSet::new(),
             magit_visual_commits: None,
+            magit_visual_lines: None,
+            magit_visual_branches: None,
+            magit_visual_tags: None,
+            magit_prefix: 0,
+            magit_branch_scope: None,
+            magit_branch_scope_ready: false,
+            magit_remote_scope: None,
+            magit_remote_scope_ready: false,
+            magit_config_labels: std::collections::HashMap::new(),
+            magit_net_desc: std::collections::HashMap::new(),
+            magit_net_hidden: std::collections::HashSet::new(),
+            magit_reopen_menu: None,
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
             magit_suffix_levels: std::collections::HashMap::new(),
@@ -1122,6 +1159,14 @@ impl Editor {
         };
         if cl.kind == '=' && k == Key::ctrl('g') {
             self.magit_prompt = None;
+            if let Some(m) = self.magit_reopen_menu.take() {
+                crate::magit::reset_menu_oneshot(self, m);
+            }
+            self.magit_branch_scope = None;
+            self.magit_branch_scope_ready = false;
+            self.magit_remote_scope = None;
+            self.magit_remote_scope_ready = false;
+            self.magit_prefix = 0;
             self.mode = Mode::Normal;
             return;
         }
@@ -1136,9 +1181,20 @@ impl Editor {
             || (k.code == KeyCode::Backspace && cl.text.is_empty());
         if leaving {
             self.magit_prompt = None;
+            if let Some(m) = self.magit_reopen_menu.take() {
+                crate::magit::reset_menu_oneshot(self, m);
+            }
+            self.magit_branch_scope = None;
+            self.magit_branch_scope_ready = false;
+            self.magit_remote_scope = None;
+            self.magit_remote_scope_ready = false;
+            self.magit_prefix = 0;
             self.org_then = None;
             self.vim.pending_op = None;
         }
+        let Mode::Command(cl) = &mut self.mode else {
+            return;
+        };
         // Magit prompts keep a history per question (transient-history,
         // the minibuffer's): M-p / M-n as well as Up / Down.
         let empty = vec![];

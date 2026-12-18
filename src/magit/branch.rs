@@ -12,25 +12,49 @@ pub enum Op {
     Create,
     /// c
     CreateCheckout,
-    /// s / S
+    /// s / S (optionally with Visual-region FROM commit)
     Spinoff,
     Spinout,
-    /// m
+    SpinoffFrom(String),
+    SpinoutFrom(String),
+    /// m (single-step for direct calls/tests; two-step RenameAsk/RenameTo for interactive)
     Rename,
-    /// x, and its confirmation for a dirty current branch.
+    RenameAsk {
+        force: bool,
+    },
+    RenameTo {
+        old: String,
+        force: bool,
+    },
+    /// X, and its confirmation for a dirty current branch (`ResetSetUpstream` for C-u).
     Reset,
-    /// x after the branch: read the target, defaulting to that branch's upstream.
+    ResetSetUpstream,
+    /// X after the branch: read the target, defaulting to that branch's upstream.
     ResetTo(String),
+    ResetToUpstream(String),
     ResetConfirmed(String, String),
-    /// k, and its follow-up questions.
+    ResetConfirmedUpstream(String, String),
+    /// x, and its follow-up questions (`DeleteForce` for C-u).
     Delete,
+    DeleteForce,
     DeleteRemote(String),
+    DeleteRemoteForce(String),
+    DeleteRemoteUnmerged(String),
     DeleteCurrent(String),
+    DeleteCurrentForce(String),
     /// Current branch, checkout target (None detaches): confirm unmerged deletion.
     DeleteCurrentUnmerged(String, Option<String>),
     DeleteUnmerged(String),
-    /// magit-branch-read-upstream-first: the start point, then the name.
+    /// magit-branch-maybe-delete-pr-remote: (remote, fetch_refspec).
+    DeletePrRemote(String, String),
+    /// Visual-region multi-branch deletion: (branches, force).
+    DeleteMany(Vec<String>, bool),
+    DeleteManyConfirm(Vec<String>, bool, DeleteManyKind),
+    /// magit-branch-read-upstream-first: two-prompt (unit-test compat) and two-step interactive.
     StartFirst(Box<Op>),
+    StartFirstAsk(Box<Op>),
+    StartFirstName(Box<Op>, String),
+    StartFirstStart(Box<Op>, String),
     /// Rename: also rename the push target (remote, old, new)?
     RenameRemote(String, String, String),
     /// magit-branch-or-checkout: a revision, or a new branch's name.
@@ -39,6 +63,10 @@ pub enum Op {
     /// magit-checkout-remote-ref: the remote, then one of its refs.
     RemoteRef,
     RemoteRefFetch(String),
+    /// magit-branch-configure scope prompt (when detached, C-u, or from direct-configure `b C`).
+    ConfigureScope,
+    /// magit-edit-line-commit / magit-diff-edit-hunk-commit `edit-published` confirmation.
+    EditPublished(String),
     /// magit-update-default-branch and its follow-up questions.
     UpdateDefault,
     /// The default is unchanged: replace upstreams named the answer with it.
@@ -75,6 +103,25 @@ pub enum Next {
     Visit(std::path::PathBuf),
     /// A shell command for the terminal (magit-shell-command).
     Shell(String),
+    /// Open `magit-branch-configure` (`c`) scoped to this local branch.
+    ConfigureBranch(String),
+    /// Open `magit-remote-configure` (`e`) scoped to this remote.
+    ConfigureRemote(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteManyKind {
+    Local,
+    LocalUnmerged,
+    RemoteUnmerged,
+    Remote,
+}
+
+pub(crate) fn is_stash_ref(s: &str) -> bool {
+    s.starts_with("stash@{")
+        && s.ends_with('}')
+        && s.len() > 8
+        && s[7..s.len() - 1].bytes().all(|b| b.is_ascii_digit())
 }
 
 fn name(v: &str) -> Result<&str, String> {
@@ -94,7 +141,13 @@ impl Repo {
     pub(super) fn local_branch(&self, b: &str) -> bool {
         self.ok(&["show-ref", "--verify", "-q", &format!("refs/heads/{b}")])
     }
-    fn commitish(&self, rev: &str) -> Result<String, String> {
+    pub(super) fn remote_branch(&self, b: &str) -> bool {
+        self.ok(&["show-ref", "--verify", "-q", &format!("refs/remotes/{b}")])
+    }
+    pub(super) fn branch_exists(&self, b: &str) -> bool {
+        self.local_branch(b) || self.remote_branch(b)
+    }
+    pub(super) fn commitish(&self, rev: &str) -> Result<String, String> {
         let rev = name(rev)?;
         self.read(&[
             "rev-parse",
@@ -107,7 +160,7 @@ impl Repo {
         .map_err(|_| format!("Not a valid starting-point: {rev}"))
     }
     /// magit-branch--read-name: valid and not taken.
-    fn new_branch(&self, b: &str) -> Result<String, String> {
+    pub(super) fn new_branch(&self, b: &str) -> Result<String, String> {
         let b = name(b)?;
         if self.local_branch(b) {
             return Err(format!("Cannot create {b}; it already exists"));
@@ -116,8 +169,61 @@ impl Repo {
             .map_err(|_| format!("{b:?} is not a valid branch name"))?;
         Ok(b.to_owned())
     }
+    /// magit-anything-modified-p t (ignore submodules).
     fn modified(&self) -> bool {
-        !self.ok(&["diff", "--quiet"]) || !self.ok(&["diff", "--cached", "--quiet"])
+        !self.ok(&["diff", "--quiet", "--ignore-submodules"])
+            || !self.ok(&["diff", "--cached", "--quiet", "--ignore-submodules"])
+    }
+    /// magit-get-tracked: resolve the remote ref for `refs/remotes/<remote>/<short>`
+    /// using the most specific matching `remote.<remote>.fetch` refspec, falling back
+    /// to `refs/heads/<short>`.
+    pub(super) fn tracked_remote_ref(&self, remote: &str, short: &str) -> String {
+        let safe =
+            |s: &str| !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control);
+        let target = format!("refs/remotes/{remote}/{short}");
+        let mut best: Option<(usize, String)> = None;
+        if let Ok(out) = self.read(&[
+            "config",
+            "--get-all",
+            "--",
+            &format!("remote.{remote}.fetch"),
+        ]) {
+            for raw in String::from_utf8_lossy(&out).lines() {
+                let spec = raw.trim().strip_prefix('+').unwrap_or(raw.trim());
+                let Some((src, dst)) = spec.split_once(':') else {
+                    continue;
+                };
+                if dst == target && safe(src) {
+                    return src.to_owned();
+                }
+                if let Some((dp, ds)) = dst.split_once('*')
+                    && let Some(mid) = target.strip_prefix(dp).and_then(|s| s.strip_suffix(ds))
+                    && let Some((sp, ss)) = src.split_once('*')
+                {
+                    let resolved = format!("{sp}{mid}{ss}");
+                    let specificity = dp.len() + ds.len();
+                    if safe(&resolved) && best.as_ref().is_none_or(|(b, _)| specificity > *b) {
+                        best = Some((specificity, resolved));
+                    }
+                }
+            }
+        }
+        best.map(|(_, r)| r)
+            .unwrap_or_else(|| format!("refs/heads/{short}"))
+    }
+    /// Short SHA for a ref (for recovery messages when deleting refs).
+    fn short_oid(&self, reference: &str) -> Option<String> {
+        self.read(&[
+            "rev-parse",
+            "--short",
+            "--verify",
+            "-q",
+            "--end-of-options",
+            reference,
+        ])
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+        .filter(|s| !s.is_empty())
     }
     pub(super) fn upstream_of(&self, b: &str) -> Option<String> {
         let out = self
@@ -126,7 +232,7 @@ impl Repo {
         Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|s| !s.is_empty())
     }
     /// magit-split-branch-name for remote-tracking names: the longest known remote.
-    fn remote_split(&self, name: &str) -> Option<(String, String)> {
+    pub(crate) fn remote_split(&self, name: &str) -> Option<(String, String)> {
         let mut remotes = self.remotes().ok()?;
         remotes.sort_by_key(|r| std::cmp::Reverse(r.len()));
         remotes.into_iter().find_map(|r| {
@@ -134,13 +240,12 @@ impl Repo {
             (!rest.is_empty()).then(|| (r.clone(), rest.to_owned()))
         })
     }
-    /// magit-branch-merged-p: merged into its upstream (if any) and into TARGET;
-    /// None means the current branch (false when detached), Some("") any other
-    /// local branch.
-    fn merged(&self, branch: &str, target: Option<&str>) -> bool {
-        let reference = format!("refs/heads/{branch}");
-        if let Some(u) = self.upstream_of(branch)
-            && !self.ok(&["merge-base", "--is-ancestor", &reference, &u])
+    /// magit-branch-merged-p for a local or remote ref: merged into its upstream
+    /// (for local branches) and into TARGET (`None` -> current branch/HEAD, `Some("")` -> any other local).
+    fn merged_ref(&self, reference: &str, local_name: Option<&str>, target: Option<&str>) -> bool {
+        if let Some(branch) = local_name
+            && let Some(u) = self.upstream_of(branch)
+            && !self.ok(&["merge-base", "--is-ancestor", reference, &u])
         {
             return false;
         }
@@ -150,21 +255,31 @@ impl Repo {
                     "for-each-ref",
                     "--format=%(refname:short)",
                     "--contains",
-                    &reference,
+                    reference,
                     "refs/heads/",
                 ])
-                .is_ok_and(|o| String::from_utf8_lossy(&o).lines().any(|b| b != branch)),
-            Some(t) => self.ok(&["merge-base", "--is-ancestor", &reference, t]),
+                .is_ok_and(|o| {
+                    String::from_utf8_lossy(&o)
+                        .lines()
+                        .any(|b| Some(b) != local_name)
+                }),
+            Some(t) => self.ok(&["merge-base", "--is-ancestor", reference, t]),
             None => match self.current_branch() {
                 Ok(c) => self.ok(&[
                     "merge-base",
                     "--is-ancestor",
-                    &reference,
+                    reference,
                     &format!("refs/heads/{c}"),
                 ]),
+                Err(_) if local_name.is_none() => {
+                    self.ok(&["merge-base", "--is-ancestor", reference, "HEAD"])
+                }
                 Err(_) => false,
             },
         }
+    }
+    fn merged(&self, branch: &str, target: Option<&str>) -> bool {
+        self.merged_ref(&format!("refs/heads/{branch}"), Some(branch), target)
     }
     /// magit-get-indirect-upstream-branch with FORCE, else magit-main-branch.
     fn delete_target(&self, branch: &str) -> Option<String> {
@@ -229,25 +344,57 @@ impl Repo {
         }
         Ok(())
     }
-    /// Local and remote-tracking branch names for completion.
+    /// magit-get-indirect-upstream-branch: if local `start` matches
+    /// `magit-branch-prefer-remote-upstream` (exact name if valid branch ref, else
+    /// Emacs regexp), tracks `<remote>/<start>` (`remote != "."`), and that remote
+    /// branch is an ancestor of `start`, return `<remote>/<start>`.
+    fn indirect_upstream(&self, start: &str) -> Option<String> {
+        if !self.local_branch(start) {
+            return None;
+        }
+        let preferred = super::options::strings("magit-branch-prefer-remote-upstream", &[]);
+        let listed = preferred.iter().any(|p| {
+            if !p.starts_with('-') && self.ok(&["check-ref-format", "--branch", p]) {
+                p == start
+            } else {
+                regex::Regex::new(&super::options::emacs_regex(p))
+                    .is_ok_and(|re| re.is_match(start))
+            }
+        });
+        if !listed {
+            return None;
+        }
+        let remote = self
+            .config(&format!("branch.{start}.remote"))
+            .filter(|r| !r.is_empty() && r != ".")?;
+        let u = self.upstream_of(start)?;
+        if u.strip_prefix(&format!("{remote}/")) == Some(start)
+            && self.ok(&[
+                "merge-base",
+                "--is-ancestor",
+                &u,
+                &format!("refs/heads/{start}"),
+            ])
+        {
+            Some(u)
+        } else {
+            None
+        }
+    }
     /// magit-branch-maybe-adjust-upstream: magit-branch-prefer-remote-upstream
     /// and magit-branch-adjust-remote-upstream-alist.
     pub(super) fn adjust_upstream(&self, branch: &str, start: &str) {
         use super::options;
-        // An indirect upstream: START tracks remote/START and is listed.
-        let preferred = options::strings("magit-branch-prefer-remote-upstream", &[]);
-        let listed = preferred
-            .iter()
-            .any(|p| p == start || regex::Regex::new(p).is_ok_and(|re| re.is_match(start)));
-        let indirect = listed
-            .then(|| self.upstream_of(start))
-            .flatten()
-            .filter(|u| {
-                u.split_once('/').is_some_and(|(_, b)| b == start)
-                    && self.ok(&["merge-base", "--is-ancestor", u, start])
-            });
+        let indirect = if self.upstream_of(branch).is_some() {
+            self.indirect_upstream(start)
+        } else {
+            None
+        };
         let rule = || -> Option<String> {
-            let (_, name) = self.remote_split(start)?;
+            if !self.remote_branch(start) {
+                return None;
+            }
+            let (_, short) = self.remote_split(start)?;
             let Some(toml::Value::Array(rules)) =
                 options::value("magit-branch-adjust-remote-upstream-alist")
             else {
@@ -257,31 +404,91 @@ impl Repo {
                 let upstream = r.first()?.as_str()?;
                 let applies = match r.get(1)? {
                     toml::Value::Array(names) => {
-                        !names.iter().any(|n| n.as_str() == Some(name.as_str()))
+                        !names.iter().any(|n| n.as_str() == Some(short.as_str()))
                     }
-                    toml::Value::String(re) => {
-                        regex::Regex::new(re).is_ok_and(|re| re.is_match(&name))
-                    }
+                    toml::Value::String(re) => regex::Regex::new(&options::emacs_regex(re))
+                        .is_ok_and(|re| re.is_match(&short)),
                     _ => false,
                 };
-                (applies && self.local_branch(upstream)).then(|| upstream.to_owned())
+                (applies && self.branch_exists(upstream)).then(|| upstream.to_owned())
             })
         };
-        let upstream = if self.upstream_of(branch).is_some() {
-            indirect
-        } else {
-            None
+        if let Some(u) = indirect.or_else(rule) {
+            let _ = self.git(&["branch", &format!("--set-upstream-to={u}"), "--", branch]);
         }
-        .or_else(rule);
-        if let Some(u) = upstream {
-            let _ = self.git(&["branch", &format!("--set-upstream-to={u}"), branch]);
+    }
+    /// Filtered `magit-branch-name-suggestions` (omitting already-existing local branches,
+    /// plus stripped remote branch name when `start` is a remote branch).
+    pub(super) fn suggestions_for(&self, start: Option<&str>) -> (Option<String>, String) {
+        let mut items: Vec<String> = vec![];
+        let mut default_name: Option<String> = None;
+        if let Some(s) = start
+            && self.remote_branch(s)
+            && let Some((_, short)) = self.remote_split(s)
+            && !self.local_branch(&short)
+        {
+            default_name = Some(short.clone());
+            items.push(short);
+        }
+        for s in super::options::strings("magit-branch-name-suggestions", &[]) {
+            if !s.is_empty() && !self.local_branch(&s) && !items.contains(&s) {
+                items.push(s);
+            }
+        }
+        let hint = if items.is_empty() {
+            String::new()
+        } else {
+            format!(" (suggestions: {})", items.join(" "))
+        };
+        (default_name, hint)
+    }
+    /// magit-branch-maybe-delete-pr-remote: after deleting a local branch, check if
+    /// `branch.<b >.pullRequestRemote` points to a single-PR remote whose fetch refspec
+    /// matches this branch. Returns `Some((remote, refspec))` when the user should confirm
+    /// deleting the remote; silently unsets the refspec if other fetch refspecs remain.
+    fn check_pr_remote(&self, branch: &str) -> Option<(String, String)> {
+        let remote = self
+            .config(&format!("branch.{branch}.pullRequestRemote"))
+            .filter(|r| !r.is_empty())?;
+        let variable = format!("remote.{remote}.fetch");
+        let out = self.read(&["config", "--get-all", "--", &variable]).ok()?;
+        let refspecs: Vec<String> = String::from_utf8_lossy(&out)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let wildcard = format!("+refs/heads/*:refs/remotes/{remote}/*");
+        if refspecs.iter().any(|s| s == &wildcard) {
+            return None;
+        }
+        let refspec = if self
+            .config(&format!("branch.{branch}.pushRemote"))
+            .as_deref()
+            == Some(remote.as_str())
+        {
+            format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}")
+        } else {
+            let merge = self.config(&format!("branch.{branch}.merge"))?;
+            let short = merge.strip_prefix("refs/heads/")?;
+            format!("+refs/heads/{short}:refs/remotes/{remote}/{short}")
+        };
+        if !refspecs.iter().any(|s| s == &refspec) {
+            return None;
+        }
+        if refspecs.len() == 1 {
+            Some((remote, refspec))
+        } else {
+            let pattern = format!("^{}$", regex::escape(&refspec));
+            let _ = self.git(&["config", "--unset-all", "--", &variable, &pattern]);
+            None
         }
     }
     pub fn branch_choices(&self) -> Vec<String> {
         // magit-list-refs-namespaces and magit-list-refs-sortby.
         let namespaces = super::options::strings(
             "magit-list-refs-namespaces",
-            &["refs/heads", "refs/remotes"],
+            &["refs/heads", "refs/remotes", "refs/tags"],
         );
         let sort: Vec<String> = super::options::strings("magit-list-refs-sortby", &[])
             .into_iter()
@@ -289,6 +496,7 @@ impl Repo {
             .collect();
         let mut argv: Vec<&str> = vec!["for-each-ref", "--format=%(refname:short)"];
         argv.extend(sort.iter().map(String::as_str));
+        argv.push("--");
         argv.extend(namespaces.iter().map(String::as_str));
         self.read(&argv)
             .map(|o| {
@@ -300,25 +508,99 @@ impl Repo {
             })
             .unwrap_or_default()
     }
+    /// Branch choices for `magit-checkout` (`b b`): excludes current branch, puts
+    /// contextual default (`at_point` else `@{-1}`) first.
+    pub fn checkout_choices(&self, at_point: Option<&str>) -> Vec<String> {
+        let current = self.current_branch().ok();
+        let prev = self
+            .read(&["rev-parse", "--abbrev-ref", "@{-1}"])
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+            .filter(|b| !b.is_empty() && b != "@{-1}" && Some(b.as_str()) != current.as_deref());
+        let preferred = at_point
+            .filter(|p| Some(*p) != current.as_deref())
+            .map(str::to_owned)
+            .or(prev);
+        let mut choices: Vec<String> = self
+            .branch_choices()
+            .into_iter()
+            .filter(|b| Some(b.as_str()) != current.as_deref())
+            .collect();
+        if let Some(p) = preferred {
+            if let Some(idx) = choices.iter().position(|c| c == &p) {
+                let item = choices.remove(idx);
+                choices.insert(0, item);
+            } else if !p.is_empty() {
+                choices.insert(0, p);
+            }
+        }
+        choices
+    }
 
-    /// Prompts and defaults for a menu suffix.
+    /// Prompts and defaults for a menu suffix (no contextual point).
     pub fn branch_prompts(&self, op: &Op) -> Result<(Vec<String>, Vec<String>), String> {
+        self.branch_prompts_with(op, None)
+    }
+    /// Prompts and defaults for a menu suffix, honoring contextual branch/commit/stash at point.
+    pub fn branch_prompts_with(
+        &self,
+        op: &Op,
+        at_point: Option<&str>,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
         let current = self.current_branch().ok();
         let here = current.clone().unwrap_or_else(|| "HEAD".into());
+        let start_default = at_point
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| here.clone());
+        let local_at_point = at_point.filter(|s| self.local_branch(s)).map(str::to_owned);
+        let branch_at_point = at_point
+            .filter(|s| self.branch_exists(s))
+            .map(str::to_owned);
         let previous = self
             .read(&["rev-parse", "--abbrev-ref", "@{-1}"])
             .ok()
             .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
-            .filter(|b| !b.is_empty() && self.local_branch(b))
+            .filter(|b| {
+                !b.is_empty() && self.local_branch(b) && Some(b.as_str()) != current.as_deref()
+            })
             .unwrap_or_default();
-        let two = |a: &str, b: String| {
+        let (_, sug) = self.suggestions_for(None);
+        let with_opt_default = |label: &str, d: &str| -> String {
+            if d.is_empty() {
+                format!("{label}: ")
+            } else {
+                format!("{label} (default {d}): ")
+            }
+        };
+        let two = |a: String, b: String| {
             (
-                vec![a.to_owned(), format!("{b}: ")],
-                vec![String::new(), here.clone()],
+                vec![a, format!("{b}: ")],
+                vec![String::new(), start_default.clone()],
             )
         };
         Ok(match op {
-            Op::CheckoutLocal => (vec!["Checkout branch: ".into()], vec![String::new()]),
+            Op::CheckoutLocal => {
+                // magit-branch-checkout default: branch at point (or its stripped local name if local exists).
+                let def = branch_at_point
+                    .as_deref()
+                    .and_then(|b| {
+                        if self.local_branch(b) && Some(b) != current.as_deref() {
+                            Some(b.to_owned())
+                        } else if let Some((_, short)) = self.remote_split(b) {
+                            if self.local_branch(&short) {
+                                (Some(short.as_str()) != current.as_deref()).then_some(short)
+                            } else {
+                                Some(b.to_owned())
+                            }
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| (!previous.is_empty()).then_some(previous.clone()))
+                    .unwrap_or_default();
+                (vec![with_opt_default("Checkout branch", &def)], vec![def])
+            }
             Op::StartFirst(inner) => {
                 let verb = if **inner == Op::Create {
                     "Create branch"
@@ -327,47 +609,90 @@ impl Repo {
                 };
                 (
                     vec![
-                        format!("{verb} starting at (default {here}): "),
-                        format!("Name for new branch{}: ", suggestions()),
+                        format!("{verb} starting at (default {start_default}): "),
+                        format!("Name for new branch{sug}: "),
                     ],
-                    vec![here.clone(), String::new()],
+                    vec![start_default.clone(), String::new()],
+                )
+            }
+            Op::StartFirstAsk(inner) => {
+                let verb = if **inner == Op::Create {
+                    "Create branch"
+                } else {
+                    "Create and checkout branch"
+                };
+                (
+                    vec![format!("{verb} starting at (default {start_default}): ")],
+                    vec![start_default.clone()],
                 )
             }
             Op::Create => two(
-                "Create branch named: ",
-                format!("Create branch starting at (default {here})"),
+                format!("Create branch named{sug}: "),
+                format!("Create branch starting at (default {start_default})"),
             ),
             Op::CreateCheckout => two(
-                "Create and checkout branch named: ",
-                format!("Create and checkout branch starting at (default {here})"),
+                format!("Create and checkout branch named{sug}: "),
+                format!("Create and checkout branch starting at (default {start_default})"),
             ),
-            Op::Spinoff => (vec!["Spin off branch: ".into()], vec![String::new()]),
-            Op::Spinout => (vec!["Spin out branch: ".into()], vec![String::new()]),
-            Op::Rename => (
-                vec![
-                    format!("Rename branch (default {here}): "),
-                    "Rename branch to: ".into(),
-                ],
-                vec![here.clone(), String::new()],
-            ),
-            Op::Reset => (
-                vec![format!("Reset branch (default {here}): ")],
-                vec![here.clone()],
-            ),
-            Op::Delete => (
-                vec![format!("Delete branch (default {previous}): ")],
-                vec![previous],
-            ),
-            Op::OrCheckout => (vec!["Checkout: ".into()], vec![String::new()]),
-            Op::RemoteRef => {
-                let d = self.current_remote()?.unwrap_or_default();
+            Op::Spinoff | Op::SpinoffFrom(_) => {
+                (vec!["Spin off branch: ".into()], vec![String::new()])
+            }
+            Op::Spinout | Op::SpinoutFrom(_) => {
+                (vec!["Spin out branch: ".into()], vec![String::new()])
+            }
+            Op::Rename => {
+                let def = local_at_point.unwrap_or_else(|| here.clone());
                 (
-                    vec![format!("Checkout ref from remote (default {d}): ")],
-                    vec![d],
+                    vec![
+                        with_opt_default("Rename branch", &def),
+                        "Rename branch to: ".into(),
+                    ],
+                    vec![def, String::new()],
                 )
             }
-            // Asks only after the remote has been consulted.
-            Op::UpdateDefault => (vec![], vec![]),
+            Op::RenameAsk { .. } => {
+                let def = local_at_point.unwrap_or_else(|| here.clone());
+                (vec![with_opt_default("Rename branch", &def)], vec![def])
+            }
+            Op::Reset | Op::ResetSetUpstream => {
+                let def = local_at_point.unwrap_or_else(|| here.clone());
+                (vec![with_opt_default("Reset branch", &def)], vec![def])
+            }
+            Op::Delete | Op::DeleteForce => {
+                let def = branch_at_point
+                    .clone()
+                    .filter(|b| Some(b.as_str()) != current.as_deref())
+                    .or_else(|| (!previous.is_empty()).then_some(previous.clone()))
+                    .or(branch_at_point)
+                    .unwrap_or_default();
+                (vec![with_opt_default("Delete branch", &def)], vec![def])
+            }
+            Op::OrCheckout => {
+                let def = at_point
+                    .filter(|p| !p.is_empty() && Some(*p) != current.as_deref())
+                    .map(str::to_owned)
+                    .or_else(|| (!previous.is_empty()).then_some(previous.clone()))
+                    .unwrap_or_default();
+                (vec![with_opt_default("Checkout", &def)], vec![def])
+            }
+            Op::RemoteRef => {
+                let remotes = self.remotes().unwrap_or_default();
+                if remotes.len() == 1 {
+                    (vec![], vec![])
+                } else {
+                    let d = self.current_remote()?.unwrap_or_default();
+                    (
+                        vec![with_opt_default("Checkout ref from remote", &d)],
+                        vec![d],
+                    )
+                }
+            }
+            Op::ConfigureScope => {
+                let def = local_at_point.or(current).unwrap_or_default();
+                (vec![with_opt_default("Configure branch", &def)], vec![def])
+            }
+            // Asks only after the remote has been consulted (or runs directly for DeleteMany).
+            Op::UpdateDefault | Op::DeleteMany(..) => (vec![], vec![]),
             _ => return Err("not a menu suffix".into()),
         })
     }
@@ -408,22 +733,80 @@ impl Repo {
         let blocked = || self.modified() && !checkout_args.contains(&"--merge");
         match op {
             Op::StartFirst(inner) => {
-                // 'fallback: a first answer that is no revision is the name.
-                let (start, name) = (at(0), at(1));
+                // Two-answer compat path: 'fallback treats a non-rev answer 1 as the branch name.
+                let (start, bname) = (at(0), at(1));
                 let fallback =
                     super::options::string("magit-branch-read-upstream-first", Some("t"))
                         .as_deref()
                         == Some("fallback");
-                let answers = if fallback && name.is_empty() && self.commitish(start).is_err() {
-                    vec![
-                        start.to_owned(),
-                        defaults.first().cloned().unwrap_or_default(),
-                    ]
+                let valid_start = self.commitish(start).is_ok()
+                    || (*inner == Op::CreateCheckout && is_stash_ref(start));
+                let answers = if fallback && !valid_start {
+                    let s = if bname.is_empty() {
+                        defaults.first().cloned().unwrap_or_default()
+                    } else {
+                        bname.to_owned()
+                    };
+                    vec![start.to_owned(), s]
                 } else {
-                    vec![name.to_owned(), start.to_owned()]
+                    vec![bname.to_owned(), start.to_owned()]
                 };
                 self.branch_step_inner(*inner, &answers, defaults, args)
             }
+            Op::StartFirstAsk(inner) => {
+                let first = at(0);
+                let fallback =
+                    super::options::string("magit-branch-read-upstream-first", Some("t"))
+                        .as_deref()
+                        == Some("fallback");
+                let valid_start = self.commitish(first).is_ok()
+                    || (*inner == Op::CreateCheckout && is_stash_ref(first));
+                if valid_start {
+                    let (def_name, sug) = self.suggestions_for(Some(first));
+                    let prompt = match &def_name {
+                        Some(d) => format!("Name for new branch (default {d}){sug}: "),
+                        None => format!("Name for new branch{sug}: "),
+                    };
+                    return Ok(Next::Ask(
+                        super::Question::Branch(Op::StartFirstName(inner, first.to_owned())),
+                        vec![prompt],
+                        vec![def_name.unwrap_or_default()],
+                    ));
+                }
+                if fallback {
+                    let new = self.new_branch(first)?;
+                    let start_def = defaults
+                        .first()
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| self.current_branch().unwrap_or_else(|_| "HEAD".into()));
+                    let verb = if *inner == Op::Create {
+                        "Create branch"
+                    } else {
+                        "Create and checkout branch"
+                    };
+                    return Ok(Next::Ask(
+                        super::Question::Branch(Op::StartFirstStart(inner, new)),
+                        vec![format!("{verb} starting at (default {start_def}): ")],
+                        vec![start_def],
+                    ));
+                }
+                Err(format!("Not a valid starting-point: {first}"))
+            }
+            Op::StartFirstName(inner, start) => {
+                self.branch_step_inner(*inner, &[at(0).to_owned(), start], defaults, args)
+            }
+            Op::StartFirstStart(inner, new) => {
+                self.branch_step_inner(*inner, &[new, at(0).to_owned()], defaults, args)
+            }
+            Op::ConfigureScope => {
+                let branch = name(at(0))?.to_owned();
+                if !self.local_branch(&branch) {
+                    return Err(format!("{branch} is not a local branch"));
+                }
+                Ok(Next::ConfigureBranch(branch))
+            }
+            Op::EditPublished(_) => Err("handled by session".into()),
             Op::OrCheckout => {
                 let choice = at(0);
                 let choice = name(choice.strip_prefix("heads/").unwrap_or(choice))?;
@@ -445,31 +828,64 @@ impl Repo {
                 ))
             }
             Op::OrCheckoutNew(new) => {
-                let start = self.commitish(at(0))?;
-                if blocked() {
-                    return Err("Cannot checkout when there are uncommitted changes".into());
+                let start = at(0);
+                if is_stash_ref(start) {
+                    self.git(&["stash", "branch", &new, start])?;
+                    return done(format!("Created {new} from {start}"));
                 }
+                let start = self.commitish(start)?;
                 self.create_checkout(&new, &start, &checkout_args)?;
+                self.adjust_upstream(&new, &start);
                 done(format!("Created and checked out {new}"))
             }
             Op::RemoteRef => {
-                let remote = name(at(0))?.to_owned();
-                if !self.remotes()?.contains(&remote) {
-                    return Err(format!("No remote {remote:?}"));
-                }
+                let remotes = self.remotes()?;
+                let remote = if at(0).is_empty() && remotes.len() == 1 {
+                    remotes[0].clone()
+                } else {
+                    let r = name(at(0))?.to_owned();
+                    if !remotes.contains(&r) {
+                        return Err(format!("No remote {r:?}"));
+                    }
+                    r
+                };
+                // Offer remote ref hints from `git ls-remote` (including PR/custom refs).
+                let refs: Vec<String> = self
+                    .read(&["ls-remote", "--", &remote])
+                    .ok()
+                    .map(|o| {
+                        String::from_utf8_lossy(&o)
+                            .lines()
+                            .filter_map(|l| l.split_once('\t').map(|(_, r)| r.trim()))
+                            .filter(|r| *r != "HEAD" && !r.ends_with("^{}"))
+                            .take(6)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let def = refs.first().cloned().unwrap_or_default();
+                let prompt = if refs.is_empty() {
+                    format!("Fetch and checkout ref from {remote}: ")
+                } else {
+                    format!(
+                        "Fetch and checkout ref from {remote} (default {def}; e.g. {}): ",
+                        refs.join(" ")
+                    )
+                };
                 Ok(Next::Ask(
                     super::Question::Branch(Op::RemoteRefFetch(remote)),
-                    vec!["Fetch and checkout ref: ".into()],
-                    vec![String::new()],
+                    vec![prompt],
+                    vec![def],
                 ))
             }
             Op::RemoteRefFetch(remote) => {
+                let remote = name(&remote)?.to_owned();
                 let r = name(at(0))?;
                 // The terminal fetches (credentials), then checks out FETCH_HEAD.
                 Ok(Next::Invoke(super::repo::GitInvocation {
                     expected_head: None,
                     repo: self.clone(),
-                    args: ["fetch", &remote, r].map(Into::into).to_vec(),
+                    args: ["fetch", "--", &remote, r].map(Into::into).to_vec(),
                     input: None,
                     draft: None,
                     draft_stamp: None,
@@ -486,8 +902,8 @@ impl Repo {
                     .primary_remote(&remotes)
                     .ok_or("Cannot determine primary remote")?;
                 let old = self.remote_default(&remote);
-                self.git(&["fetch", "--prune"])?;
-                self.git(&["remote", "set-head", "--auto", &remote])?;
+                self.read_network(&["fetch", "--prune", "--", &remote])?;
+                self.read_network(&["remote", "set-head", "--auto", "--", &remote])?;
                 let new = self
                     .remote_default(&remote)
                     .ok_or("Cannot determine new default branch")?;
@@ -512,13 +928,25 @@ impl Repo {
                         )],
                         vec![String::new()],
                     )),
-                    None => Ok(Next::Ask(
-                        super::Question::Branch(Op::UpdateDefaultOld(remote, new.clone())),
-                        vec![format!(
-                            "Name of old default branch to be renamed to `{new}' (default master): "
-                        )],
-                        vec!["master".into()],
-                    )),
+                    None => {
+                        let def_old = if new != "master" && self.local_branch("master") {
+                            "master".to_owned()
+                        } else {
+                            String::new()
+                        };
+                        let prompt = if def_old.is_empty() {
+                            format!("Name of old default branch to be renamed to `{new}': ")
+                        } else {
+                            format!(
+                                "Name of old default branch to be renamed to `{new}' (default {def_old}): "
+                            )
+                        };
+                        Ok(Next::Ask(
+                            super::Question::Branch(Op::UpdateDefaultOld(remote, new.clone())),
+                            vec![prompt],
+                            vec![def_old],
+                        ))
+                    }
                 }
             }
             Op::UpdateDefaultReplace(new) => {
@@ -556,22 +984,32 @@ impl Repo {
                     self.git(&argv)?;
                     return done(format!("Checked out {choice}"));
                 }
-                if self.ok(&[
-                    "show-ref",
-                    "--verify",
-                    "-q",
-                    &format!("refs/remotes/{choice}"),
-                ]) && let Some((remote, branch)) = self.remote_split(choice)
-                    && !self.local_branch(&branch)
+                if self.remote_branch(choice)
+                    && let Some((remote, branch)) = self.remote_split(choice)
                 {
+                    // If a local branch with the stripped name already exists, check it out
+                    // instead of creating a local branch literally named `<remote>/<branch>`.
+                    if self.local_branch(&branch) {
+                        let mut argv = vec!["checkout"];
+                        argv.extend(&checkout_args);
+                        argv.extend([branch.as_str(), "--"]);
+                        self.git(&argv)?;
+                        return done(format!("Checked out {branch}"));
+                    }
                     if blocked() {
                         return Err("Cannot checkout when there are uncommitted changes".into());
                     }
                     let (remote, branch) = (remote.as_str(), branch.as_str());
                     self.create_checkout(branch, choice, &checkout_args)?;
+                    self.adjust_upstream(branch, choice);
                     // magit-branch-checkout: a remote branch of the same name is the push target.
                     if self.config("remote.pushDefault").as_deref() != Some(remote) {
-                        self.git(&["config", &format!("branch.{branch}.pushRemote"), remote])?;
+                        self.git(&[
+                            "config",
+                            "--",
+                            &format!("branch.{branch}.pushRemote"),
+                            remote,
+                        ])?;
                     }
                     return done(format!("Created and checked out {branch}"));
                 }
@@ -589,25 +1027,27 @@ impl Repo {
                     return Err("Cannot checkout when there are uncommitted changes".into());
                 }
                 self.create_checkout(&new, &start, &checkout_args)?;
+                self.adjust_upstream(&new, &start);
+                if self.remote_branch(&start)
+                    && let Some((remote, short)) = self.remote_split(&start)
+                    && short == new
+                    && self.config("remote.pushDefault").as_deref() != Some(remote.as_str())
+                {
+                    self.git(&["config", "--", &format!("branch.{new}.pushRemote"), &remote])?;
+                }
                 done(format!("Created and checked out {new}"))
             }
             Op::Create | Op::CreateCheckout => {
                 let new = self.new_branch(at(0))?;
                 let start = at(1);
                 // magit-branch-and-checkout: a stash start point uses git stash branch.
-                if op == Op::CreateCheckout
-                    && start.starts_with("stash@{")
-                    && start.ends_with('}')
-                    && start[7..start.len() - 1]
-                        .bytes()
-                        .all(|b| b.is_ascii_digit())
-                {
+                if op == Op::CreateCheckout && is_stash_ref(start) {
                     self.git(&["stash", "branch", &new, start])?;
                     return done(format!("Created {new} from {start}"));
                 }
                 let start = self.commitish(start)?;
                 if op == Op::Create {
-                    self.git(&["branch", &new, &start])?;
+                    self.git(&["branch", "--", &new, &start])?;
                     self.adjust_upstream(&new, &start);
                     done(format!("Created {new}"))
                 } else {
@@ -616,116 +1056,134 @@ impl Repo {
                     done(format!("Created and checked out {new}"))
                 }
             }
-            Op::Spinoff | Op::Spinout => {
+            Op::Spinoff => {
                 let new = self.new_branch(at(0))?;
-                self.spinoff(&new, op == Op::Spinoff).and_then(done)
+                self.spinoff(&new, true, None).and_then(done)
+            }
+            Op::Spinout => {
+                let new = self.new_branch(at(0))?;
+                self.spinoff(&new, false, None).and_then(done)
+            }
+            Op::SpinoffFrom(from) => {
+                let new = self.new_branch(at(0))?;
+                self.spinoff(&new, true, Some(&from)).and_then(done)
+            }
+            Op::SpinoutFrom(from) => {
+                let new = self.new_branch(at(0))?;
+                self.spinoff(&new, false, Some(&from)).and_then(done)
             }
             Op::Rename => {
-                // Validate after stripping, so "heads/-M" cannot become an option.
+                // Single-step compat path (unit tests): both answers provided together.
                 let old = at(0);
                 let old = name(old.strip_prefix("heads/").unwrap_or(old))?.to_owned();
                 let new = name(at(1))?;
-                if old == new {
-                    return Err("Old and new branch names are the same".into());
+                self.do_rename(&old, new, false)
+            }
+            Op::RenameAsk { force } => {
+                let old = at(0);
+                let old = name(old.strip_prefix("heads/").unwrap_or(old))?.to_owned();
+                if !self.local_branch(&old) {
+                    return Err(format!("{old} is not a local branch"));
                 }
-                if self.local_branch(new) {
-                    return Err(format!("Branch `{new}' already exists"));
-                }
-                let push = self.config(&format!("branch.{old}.pushRemote"));
-                let remote = push.clone().or_else(|| self.config("remote.pushDefault"));
-                self.git(&["branch", "-m", &old, new])?;
-                if let Some(remote) = push {
-                    // Git moves branch.<old>.* to branch.<new>.*; keep the push target.
-                    self.git(&["config", &format!("branch.{new}.pushRemote"), &remote])?;
-                }
-                // magit-branch-rename-push-target t: offer to rename it remotely.
-                let rename_remote = matches!(
-                    super::options::value("magit-branch-rename-push-target"),
-                    None | Some(toml::Value::Boolean(true))
-                );
-                if rename_remote
-                    && let Some(remote) = remote
-                    && self.ok(&[
-                        "show-ref",
-                        "--verify",
-                        "-q",
-                        &format!("refs/remotes/{remote}/{old}"),
-                    ])
-                    && !self.ok(&[
-                        "show-ref",
-                        "--verify",
-                        "-q",
-                        &format!("refs/remotes/{remote}/{new}"),
-                    ])
-                {
-                    return Ok(Next::Ask(
-                        super::Question::Branch(Op::RenameRemote(
-                            remote.clone(),
-                            old.clone(),
-                            new.to_owned(),
-                        )),
-                        vec![format!(
-                            "Also rename \"{old}\" to \"{new}\" on \"{remote}\"? (y or n) "
-                        )],
-                        vec![String::new()],
-                    ));
-                }
-                done(format!("Renamed {old} to {new}"))
+                Ok(Next::Ask(
+                    super::Question::Branch(Op::RenameTo {
+                        old: old.clone(),
+                        force,
+                    }),
+                    vec![format!("Rename branch '{old}' to: ")],
+                    vec![String::new()],
+                ))
+            }
+            Op::RenameTo { old, force } => {
+                let new = name(at(0))?;
+                self.do_rename(&old, new, force)
             }
             Op::RenameRemote(remote, old, new) => {
                 if !matches!(at(0), "y" | "yes") {
                     return done(format!("Renamed {old} to {new}"));
                 }
+                let remote = name(&remote)?.to_owned();
                 Ok(Next::Git(vec![
                     "push".into(),
                     "-v".into(),
+                    "--".into(),
                     remote.clone(),
                     format!("refs/remotes/{remote}/{old}:refs/heads/{new}"),
                     format!(":refs/heads/{old}"),
                 ]))
             }
-            Op::Reset => {
+            Op::Reset | Op::ResetSetUpstream => {
+                let set_upstream = op == Op::ResetSetUpstream;
                 let branch = name(at(0))?.to_owned();
                 if !self.local_branch(&branch) {
                     return Err(format!("{branch} is not a local branch"));
                 }
                 let upstream = self.upstream_of(&branch).unwrap_or_default();
+                let prompt = if upstream.is_empty() {
+                    format!("Reset {branch} to: ")
+                } else {
+                    format!("Reset {branch} to (default {upstream}): ")
+                };
+                let next_op = if set_upstream {
+                    Op::ResetToUpstream(branch)
+                } else {
+                    Op::ResetTo(branch)
+                };
                 Ok(Next::Ask(
-                    super::Question::Branch(Op::ResetTo(branch.clone())),
-                    vec![format!("Reset {branch} to (default {upstream}): ")],
+                    super::Question::Branch(next_op),
+                    vec![prompt],
                     vec![upstream],
                 ))
             }
-            Op::ResetTo(branch) => {
-                let to = self.commitish(at(0))?;
-                if self.current_branch().ok().as_deref() == Some(branch.as_str()) && self.modified()
-                {
-                    return Ok(Next::Ask(
-                        super::Question::Branch(Op::ResetConfirmed(branch, to)),
-                        vec!["Uncommitted changes will be lost.  Proceed? (yes or no) ".into()],
-                        vec![String::new()],
-                    ));
-                }
-                self.reset_branch(&branch, &to).and_then(done)
-            }
+            Op::ResetTo(branch) => self.branch_reset_step(branch, at(0), false),
+            Op::ResetToUpstream(branch) => self.branch_reset_step(branch, at(0), true),
             Op::ResetConfirmed(branch, to) => {
                 if at(0) != "yes" {
                     return Err("Abort".into());
                 }
-                self.reset_branch(&branch, &to).and_then(done)
+                self.reset_branch(&branch, &to, false).and_then(done)
             }
-            Op::Delete => {
-                let branch = name(at(0))?.to_owned();
-                if !self.local_branch(&branch) {
-                    if self.ok(&[
-                        "show-ref",
-                        "--verify",
-                        "-q",
-                        &format!("refs/remotes/{branch}"),
-                    ]) && let Some((remote, _)) = self.remote_split(&branch)
-                    {
+            Op::ResetConfirmedUpstream(branch, to) => {
+                if at(0) != "yes" {
+                    return Err("Abort".into());
+                }
+                self.reset_branch(&branch, &to, true).and_then(done)
+            }
+            Op::Delete | Op::DeleteForce => {
+                let force = op == Op::DeleteForce;
+                let raw = name(at(0))?;
+                let (force_local, force_remote, branch) =
+                    if let Some(b) = raw.strip_prefix("heads/") {
+                        (true, false, name(b)?.to_owned())
+                    } else if let Some(b) = raw.strip_prefix("remotes/") {
+                        (false, true, name(b)?.to_owned())
+                    } else {
+                        (false, false, raw.to_owned())
+                    };
+                let has_local = !force_remote && self.local_branch(&branch);
+                let has_remote = !force_local && self.remote_branch(&branch);
+                if !force_local && !force_remote && has_local && has_remote {
+                    return Err(format!(
+                        "Ambiguous branch {branch:?}; prefix with heads/ or remotes/"
+                    ));
+                }
+                if !has_local {
+                    if has_remote && let Some((remote, _)) = self.remote_split(&branch) {
+                        if !force && !self.merged_ref(&format!("refs/remotes/{branch}"), None, None)
+                        {
+                            return Ok(Next::Ask(
+                                super::Question::Branch(Op::DeleteRemoteUnmerged(branch.clone())),
+                                vec![format!("Delete unmerged branch {branch}? (y or n) ")],
+                                vec![String::new()],
+                            ));
+                        }
+                        let next_op = if force {
+                            Op::DeleteRemoteForce(branch.clone())
+                        } else {
+                            Op::DeleteRemote(branch.clone())
+                        };
                         return Ok(Next::Ask(
-                            super::Question::Branch(Op::DeleteRemote(branch.clone())),
+                            super::Question::Branch(next_op),
                             vec![format!(
                                 "Deleting local refs/remotes/{branch}.  Also delete on {remote}? (y or n) "
                             )],
@@ -742,37 +1200,43 @@ impl Repo {
                         }
                         None => "[d]etach HEAD & delete, [a]bort ".into(),
                     };
+                    let next_op = if force {
+                        Op::DeleteCurrentForce(branch.clone())
+                    } else {
+                        Op::DeleteCurrent(branch.clone())
+                    };
                     return Ok(Next::Ask(
-                        super::Question::Branch(Op::DeleteCurrent(branch.clone())),
+                        super::Question::Branch(next_op),
                         vec![format!("Branch {branch} is checked out.  {choices}")],
                         vec![target.unwrap_or_default()],
                     ));
                 }
-                if !self.merged(&branch, None) {
+                if !force && !self.merged(&branch, None) {
                     return Ok(Next::Ask(
                         super::Question::Branch(Op::DeleteUnmerged(branch.clone())),
                         vec![format!("Delete unmerged branch {branch}? (y or n) ")],
                         vec![String::new()],
                     ));
                 }
-                self.git(&["branch", "-d", &branch])?;
-                self.unset_push_remote(&branch);
-                done(format!("Deleted {branch}"))
+                self.finish_local_delete(&branch, force)
             }
-            Op::DeleteRemote(branch) => {
-                let (remote, name) = self.remote_split(&branch).ok_or("not a remote branch")?;
-                if matches!(at(0), "y" | "yes") {
-                    return Ok(Next::Git(vec![
-                        "push".into(),
-                        "--delete".into(),
-                        remote,
-                        format!("refs/heads/{name}"),
-                    ]));
+            Op::DeleteRemoteUnmerged(branch) => {
+                if !matches!(at(0), "y" | "yes") {
+                    return Err("Abort".into());
                 }
-                self.git(&["update-ref", "-d", &format!("refs/remotes/{branch}")])?;
-                done(format!("Deleted refs/remotes/{branch}"))
+                let (remote, _) = self.remote_split(&branch).ok_or("not a remote branch")?;
+                // After confirming unmerged deletion, pass --no-verify like upstream force=t.
+                Ok(Next::Ask(
+                    super::Question::Branch(Op::DeleteRemoteForce(branch.clone())),
+                    vec![format!(
+                        "Deleting local refs/remotes/{branch}.  Also delete on {remote}? (y or n) "
+                    )],
+                    vec![String::new()],
+                ))
             }
-            // Upstream confirms an unmerged branch before leaving it.
+            Op::DeleteRemote(branch) => self.delete_remote_step(&branch, at(0), false),
+            Op::DeleteRemoteForce(branch) => self.delete_remote_step(&branch, at(0), true),
+            // Upstream confirms an unmerged branch before leaving it (unless force).
             Op::DeleteCurrent(branch) => {
                 let target = match at(0) {
                     "d" => None,
@@ -789,24 +1253,377 @@ impl Repo {
                     ));
                 }
                 self.leave_and_delete(&branch, target.as_deref())
-                    .and_then(done)
+            }
+            Op::DeleteCurrentForce(branch) => {
+                let target = match at(0) {
+                    "d" => None,
+                    "c" if defaults.first().is_some_and(|t| !t.is_empty()) => {
+                        defaults.first().cloned()
+                    }
+                    _ => return Err("Abort".into()),
+                };
+                self.leave_and_delete(&branch, target.as_deref())
             }
             Op::DeleteCurrentUnmerged(branch, target) => {
                 if !matches!(at(0), "y" | "yes") {
                     return Err("Abort".into());
                 }
                 self.leave_and_delete(&branch, target.as_deref())
-                    .and_then(done)
             }
             Op::DeleteUnmerged(branch) => {
                 if !matches!(at(0), "y" | "yes") {
                     return Err("Abort".into());
                 }
-                self.git(&["branch", "-D", &branch])?;
-                self.unset_push_remote(&branch);
-                done(format!("Deleted {branch}"))
+                self.finish_local_delete(&branch, true)
+            }
+            Op::DeletePrRemote(remote, refspec) => {
+                let remote = name(&remote)?.to_owned();
+                if matches!(at(0), "y" | "yes") {
+                    self.git(&["remote", "rm", "--", &remote])?;
+                    done(format!("Deleted remote {remote}"))
+                } else {
+                    let variable = format!("remote.{remote}.fetch");
+                    let pattern = format!("^{}$", regex::escape(&refspec));
+                    let _ = self.git(&["config", "--unset-all", "--", &variable, &pattern]);
+                    done(format!("Removed fetch refspec from {remote}"))
+                }
+            }
+            Op::DeleteMany(branches, force) => self.delete_many_step(branches, force, None),
+            Op::DeleteManyConfirm(branches, force, kind) => {
+                let yes = matches!(at(0), "y" | "yes");
+                if kind == DeleteManyKind::Remote {
+                    if yes {
+                        self.delete_many_step(branches, force, Some(DeleteManyKind::Remote))
+                    } else {
+                        // Upstream 'noabort: answering no deletes local tracking refs instead.
+                        self.delete_many_remote_local_only(&branches)
+                    }
+                } else {
+                    if !yes {
+                        return Err("Abort".into());
+                    }
+                    self.delete_many_step(branches, force, Some(kind))
+                }
             }
         }
+    }
+    fn do_rename(&self, old: &str, new: &str, force: bool) -> Result<Next, String> {
+        if old == new {
+            return Err("Old and new branch names are the same".into());
+        }
+        self.git(&["check-ref-format", "--branch", new])
+            .map_err(|_| format!("{new:?} is not a valid branch name"))?;
+        if !force && self.local_branch(new) {
+            return Err(format!("Branch `{new}' already exists"));
+        }
+        let push = self.config(&format!("branch.{old}.pushRemote"));
+        let remote = push.clone().or_else(|| self.config("remote.pushDefault"));
+        let flag = if force { "-M" } else { "-m" };
+        self.git(&["branch", flag, "--", old, new])?;
+        if let Some(remote) = push {
+            // Git moves branch.<old>.* to branch.<new>.*; keep the push target.
+            self.git(&["config", "--", &format!("branch.{new}.pushRemote"), &remote])?;
+        }
+        // magit-branch-rename-push-target t: offer to rename it remotely.
+        let rename_remote = matches!(
+            super::options::value("magit-branch-rename-push-target"),
+            None | Some(toml::Value::Boolean(true))
+        );
+        if rename_remote
+            && let Some(remote) = remote
+            && self.ok(&[
+                "show-ref",
+                "--verify",
+                "-q",
+                &format!("refs/remotes/{remote}/{old}"),
+            ])
+            && !self.ok(&[
+                "show-ref",
+                "--verify",
+                "-q",
+                &format!("refs/remotes/{remote}/{new}"),
+            ])
+        {
+            return Ok(Next::Ask(
+                super::Question::Branch(Op::RenameRemote(
+                    remote.clone(),
+                    old.to_owned(),
+                    new.to_owned(),
+                )),
+                vec![format!(
+                    "Also rename \"{old}\" to \"{new}\" on \"{remote}\"? (y or n) "
+                )],
+                vec![String::new()],
+            ));
+        }
+        Ok(Next::Done(Ok(format!("Renamed {old} to {new}"))))
+    }
+    fn branch_reset_step(
+        &self,
+        branch: String,
+        to_raw: &str,
+        set_upstream: bool,
+    ) -> Result<Next, String> {
+        let to = self.commitish(to_raw)?;
+        if self.current_branch().ok().as_deref() == Some(branch.as_str()) && self.modified() {
+            let confirm_op = if set_upstream {
+                Op::ResetConfirmedUpstream(branch, to)
+            } else {
+                Op::ResetConfirmed(branch, to)
+            };
+            return Ok(Next::Ask(
+                super::Question::Branch(confirm_op),
+                vec!["Uncommitted changes will be lost.  Proceed? (yes or no) ".into()],
+                vec![String::new()],
+            ));
+        }
+        self.reset_branch(&branch, &to, set_upstream)
+            .map(|m| Next::Done(Ok(m)))
+    }
+    fn finish_local_delete(&self, branch: &str, force: bool) -> Result<Next, String> {
+        let pr_remote = self.check_pr_remote(branch);
+        self.unset_push_remote(branch);
+        let flag = if force { "-D" } else { "-d" };
+        self.git(&["branch", flag, "--", branch])?;
+        if let Some((remote, refspec)) = pr_remote {
+            return Ok(Next::Ask(
+                super::Question::Branch(Op::DeletePrRemote(remote.clone(), refspec)),
+                vec![format!(
+                    "Also delete remote {remote} (no pull-request branch remains)? (y or n) "
+                )],
+                vec![String::new()],
+            ));
+        }
+        Ok(Next::Done(Ok(format!("Deleted {branch}"))))
+    }
+    fn delete_remote_step(&self, branch: &str, ans: &str, force: bool) -> Result<Next, String> {
+        let (remote, short) = self.remote_split(branch).ok_or("not a remote branch")?;
+        let remote = name(&remote)?.to_owned();
+        let full_local = format!("refs/remotes/{branch}");
+        if matches!(ans, "y" | "yes") {
+            let remote_ref = self.tracked_remote_ref(&remote, &short);
+            let mut argv: Vec<String> = vec!["push".into(), "--delete".into()];
+            if force {
+                argv.push("--no-verify".into());
+            }
+            argv.push("--".into());
+            argv.push(remote.clone());
+            argv.push(remote_ref.clone());
+            return Ok(Next::Invoke(super::repo::GitInvocation {
+                expected_head: None,
+                repo: self.clone(),
+                args: argv.into_iter().map(Into::into).collect(),
+                input: None,
+                draft: None,
+                draft_stamp: None,
+                editor: false,
+                env: vec![],
+                after: Some(super::repo::After::DeleteRemoteFallback(
+                    remote,
+                    vec![(full_local, remote_ref)],
+                )),
+            }));
+        }
+        let was = self.short_oid(&full_local);
+        self.git(&["update-ref", "-d", &full_local])?;
+        Ok(Next::Done(Ok(match was {
+            Some(oid) => format!("Deleted {full_local} (was {oid})"),
+            None => format!("Deleted {full_local}"),
+        })))
+    }
+    fn delete_many_remote_local_only(&self, branches: &[String]) -> Result<Next, String> {
+        let mut count = 0usize;
+        for b in branches {
+            let full = if b.starts_with("refs/remotes/") {
+                b.clone()
+            } else {
+                format!("refs/remotes/{b}")
+            };
+            if self.ok(&["show-ref", "--verify", "-q", &full]) {
+                self.git(&["update-ref", "-d", &full])?;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err("No matching remote-tracking branches to delete".into());
+        }
+        Ok(Next::Done(Ok(format!(
+            "Deleted {count} local remote-tracking refs"
+        ))))
+    }
+    fn delete_many_step(
+        &self,
+        branches: Vec<String>,
+        force: bool,
+        confirmed: Option<DeleteManyKind>,
+    ) -> Result<Next, String> {
+        if branches.is_empty() {
+            return Err("No branches selected".into());
+        }
+        let mut locals = vec![];
+        let mut remotes = vec![];
+        for b in &branches {
+            if let Some(l) = b.strip_prefix("refs/heads/") {
+                if self.local_branch(l) {
+                    locals.push(l.to_owned());
+                }
+            } else if let Some(r) = b.strip_prefix("refs/remotes/") {
+                if self.remote_branch(r) {
+                    remotes.push(r.to_owned());
+                }
+            } else if self.local_branch(b) {
+                locals.push(b.clone());
+            } else if self.remote_branch(b) {
+                remotes.push(b.clone());
+            }
+        }
+        if locals.is_empty() && remotes.is_empty() {
+            return Err("No matching branches to delete".into());
+        }
+        if !locals.is_empty() && !remotes.is_empty() {
+            return Err("Cannot delete local and remote branches together".into());
+        }
+        if !remotes.is_empty() {
+            let mut remote_name: Option<String> = None;
+            let mut specs = vec![];
+            let mut pairs = vec![];
+            for r in &remotes {
+                let Some((rem, short)) = self.remote_split(r) else {
+                    return Err(format!("Not a remote branch: {r}"));
+                };
+                let rem = name(&rem)?.to_owned();
+                if let Some(ref prev) = remote_name {
+                    if prev != &rem {
+                        return Err("Cannot delete branches from multiple remotes together".into());
+                    }
+                } else {
+                    remote_name = Some(rem.clone());
+                }
+                let remote_ref = self.tracked_remote_ref(&rem, &short);
+                specs.push(remote_ref.clone());
+                pairs.push((format!("refs/remotes/{r}"), remote_ref));
+            }
+            let rem = remote_name.unwrap();
+            let effective_force = force || confirmed == Some(DeleteManyKind::RemoteUnmerged);
+            if !effective_force && confirmed != Some(DeleteManyKind::Remote) {
+                let unmerged: Vec<&str> = remotes
+                    .iter()
+                    .filter(|r| !self.merged_ref(&format!("refs/remotes/{r}"), None, None))
+                    .map(String::as_str)
+                    .collect();
+                if !unmerged.is_empty() {
+                    return Ok(Next::Ask(
+                        super::Question::Branch(Op::DeleteManyConfirm(
+                            branches,
+                            true,
+                            DeleteManyKind::RemoteUnmerged,
+                        )),
+                        vec![format!(
+                            "Delete {} unmerged branches ({})? (y or n) ",
+                            unmerged.len(),
+                            unmerged.join(", ")
+                        )],
+                        vec![String::new()],
+                    ));
+                }
+            }
+            if confirmed != Some(DeleteManyKind::Remote) {
+                return Ok(Next::Ask(
+                    super::Question::Branch(Op::DeleteManyConfirm(
+                        branches,
+                        effective_force,
+                        DeleteManyKind::Remote,
+                    )),
+                    vec![format!(
+                        "Deleting {} local tracking refs.  Also delete on {rem}? (y or n) ",
+                        remotes.len()
+                    )],
+                    vec![String::new()],
+                ));
+            }
+            let mut argv: Vec<String> = vec!["push".into(), "--delete".into()];
+            if effective_force {
+                argv.push("--no-verify".into());
+            }
+            argv.push("--".into());
+            argv.push(rem.clone());
+            argv.extend(specs);
+            return Ok(Next::Invoke(super::repo::GitInvocation {
+                expected_head: None,
+                repo: self.clone(),
+                args: argv.into_iter().map(Into::into).collect(),
+                input: None,
+                draft: None,
+                draft_stamp: None,
+                editor: false,
+                env: vec![],
+                after: Some(super::repo::After::DeleteRemoteFallback(rem, pairs)),
+            }));
+        }
+        // Upstream magit-branch.el:725 excludes the current branch from multi-branch delete.
+        let current = self.current_branch().ok();
+        locals.retain(|b| Some(b.as_str()) != current.as_deref());
+        if locals.is_empty() {
+            return Err("Cannot delete the current branch in a multi-branch selection".into());
+        }
+        if confirmed.is_none() {
+            let unmerged: Vec<&str> = locals
+                .iter()
+                .filter(|b| !self.merged(b, None))
+                .map(String::as_str)
+                .collect();
+            if !force && !unmerged.is_empty() {
+                return Ok(Next::Ask(
+                    super::Question::Branch(Op::DeleteManyConfirm(
+                        branches,
+                        true,
+                        DeleteManyKind::LocalUnmerged,
+                    )),
+                    vec![format!(
+                        "Delete {} unmerged branches ({})? (y or n) ",
+                        unmerged.len(),
+                        unmerged.join(", ")
+                    )],
+                    vec![String::new()],
+                ));
+            }
+            if locals.len() > 1 {
+                return Ok(Next::Ask(
+                    super::Question::Branch(Op::DeleteManyConfirm(
+                        branches,
+                        force,
+                        DeleteManyKind::Local,
+                    )),
+                    vec![format!("Delete {} branches? (y or n) ", locals.len())],
+                    vec![String::new()],
+                ));
+            }
+        }
+        let flag = if force || confirmed == Some(DeleteManyKind::LocalUnmerged) {
+            "-D"
+        } else {
+            "-d"
+        };
+        let mut pr_prompt: Option<(String, String)> = None;
+        for b in &locals {
+            if pr_prompt.is_none() {
+                pr_prompt = self.check_pr_remote(b);
+            } else {
+                let _ = self.check_pr_remote(b);
+            }
+            self.unset_push_remote(b);
+            self.git(&["branch", flag, "--", b])?;
+        }
+        if let Some((remote, refspec)) = pr_prompt {
+            return Ok(Next::Ask(
+                super::Question::Branch(Op::DeletePrRemote(remote.clone(), refspec)),
+                vec![format!(
+                    "Also delete remote {remote} (no pull-request branch remains)? (y or n) "
+                )],
+                vec![String::new()],
+            ));
+        }
+        Ok(Next::Done(Ok(format!("Deleted {} branches", locals.len()))))
     }
     /// magit--get-default-branch: the branch refs/remotes/<remote>/HEAD names.
     fn remote_default(&self, remote: &str) -> Option<String> {
@@ -838,7 +1655,7 @@ impl Repo {
             .map(|(b, u)| (b.to_owned(), u.to_owned()))
             .collect();
         if branches.iter().any(|(b, _)| b == old) && !branches.iter().any(|(b, _)| b == new) {
-            self.git(&["branch", "-m", old, new])?;
+            self.git(&["branch", "-m", "--", old, new])?;
             for (b, _) in &mut branches {
                 if b == old {
                     *b = new.to_owned();
@@ -853,12 +1670,13 @@ impl Repo {
         let remote_old = format!("{remote}/{old}");
         for (branch, upstream) in &branches {
             if upstream == old {
-                self.git(&["branch", "--set-upstream-to", &target, branch])?;
+                self.git(&["branch", "--set-upstream-to", &target, "--", branch])?;
             } else if *upstream == remote_old {
                 self.git(&[
                     "branch",
                     "--set-upstream-to",
                     &format!("{remote}/{new}"),
+                    "--",
                     branch,
                 ])?;
             }
@@ -872,18 +1690,21 @@ impl Repo {
         self.git(&argv)
     }
     fn unset_push_remote(&self, branch: &str) {
-        let _ = self.git(&["config", "--unset", &format!("branch.{branch}.pushRemote")]);
+        let _ = self.git(&[
+            "config",
+            "--unset",
+            "--",
+            &format!("branch.{branch}.pushRemote"),
+        ]);
     }
-    fn leave_and_delete(&self, branch: &str, target: Option<&str>) -> Result<String, String> {
+    fn leave_and_delete(&self, branch: &str, target: Option<&str>) -> Result<Next, String> {
         match target {
             Some(t) => self.git(&["checkout", t, "--"])?,
             None => self.git(&["checkout", "--detach"])?,
         }
-        self.git(&["branch", "-D", branch])?;
-        self.unset_push_remote(branch);
-        Ok(format!("Deleted {branch}"))
+        self.finish_local_delete(branch, true)
     }
-    fn reset_branch(&self, branch: &str, to: &str) -> Result<String, String> {
+    fn reset_branch(&self, branch: &str, to: &str, set_upstream: bool) -> Result<String, String> {
         if self.current_branch().ok().as_deref() == Some(branch) {
             self.untracked_clobbered(to)?;
             self.git(&["reset", "--hard", to, "--"])?;
@@ -896,38 +1717,97 @@ impl Repo {
                 to,
             ])?;
         }
+        if set_upstream && self.branch_exists(to) {
+            let _ = self.git(&["branch", &format!("--set-upstream-to={to}"), "--", branch]);
+            self.adjust_upstream(branch, to);
+        }
         Ok(format!("Reset {branch} to {}", label(Path::new(to))))
     }
-    /// magit--branch-spinoff.
-    fn spinoff(&self, new: &str, checkout: bool) -> Result<String, String> {
-        let checkout = checkout || self.modified();
+    /// magit--branch-spinoff: create `new` from current branch, optionally resetting
+    /// the current branch back to `from^` (Visual region) or merge-base with upstream.
+    fn spinoff(
+        &self,
+        new: &str,
+        want_checkout: bool,
+        from: Option<&str>,
+    ) -> Result<String, String> {
+        let dirty_forced = !want_checkout && self.modified();
+        let checkout = want_checkout || dirty_forced;
         let Ok(current) = self.current_branch() else {
             if checkout {
                 self.git(&["checkout", "-b", new])?;
             } else {
-                self.git(&["branch", new])?;
+                self.git(&["branch", "--", new])?;
             }
             return Ok(format!("Created {new}"));
         };
         let tracked = self.upstream_of(&current);
+        let reset_target: Option<String> = if let Some(from_rev) = from {
+            let from_oid = self
+                .read(&[
+                    "rev-parse",
+                    "--verify",
+                    "-q",
+                    "--end-of-options",
+                    &format!("{from_rev}^{{commit}}"),
+                ])
+                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .map_err(|_| format!("Invalid FROM commit: {from_rev}"))?;
+            if !self.ok(&[
+                "merge-base",
+                "--is-ancestor",
+                &from_oid,
+                &format!("refs/heads/{current}"),
+            ]) {
+                return Err(format!("{from_rev} is not an ancestor of {current}"));
+            }
+            // Upstream magit-branch.el:575-578: refuse to spin off commits already in upstream.
+            if let Some(ref t) = tracked
+                && self.ok(&["merge-base", "--is-ancestor", &from_oid, t])
+            {
+                return Err(format!(
+                    "Cannot spin off {new}.  {from_rev} is ancestor of upstream {t}"
+                ));
+            }
+            // Upstream magit-branch.el:585: only reset current branch when it has an upstream.
+            if tracked.is_some() {
+                self.read(&[
+                    "rev-parse",
+                    "--verify",
+                    "-q",
+                    "--end-of-options",
+                    &format!("{from_oid}^"),
+                ])
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .filter(|s| !s.is_empty())
+            } else {
+                None
+            }
+        } else if let Some(t) = &tracked {
+            // Unrelated history (merge-base fails) skips reset cleanly like upstream `when-let`.
+            self.read(&["merge-base", &format!("refs/heads/{current}"), t])
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
         // Refuse before changing anything if the hard reset would clobber files.
-        if !checkout && let Some(t) = &tracked {
-            let base = self
-                .read(&["merge-base", &current, t])
-                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())?;
-            self.untracked_clobbered(&base)?;
+        if !checkout && let Some(base) = &reset_target {
+            self.untracked_clobbered(base)?;
         }
+        let indirect = self.indirect_upstream(&current);
         if checkout {
             self.git(&["checkout", "-b", new, &current, "--"])?;
         } else {
-            self.git(&["branch", new, &current])?;
+            self.git(&["branch", "--", new, &current])?;
         }
-        // ponytail: magit-branch-prefer-remote-upstream is nil by default, so the
-        // indirect upstream is unset and tracking follows branch.autoSetupMerge.
-        if let Some(tracked) = tracked {
-            let base = self
-                .read(&["merge-base", &current, &tracked])
-                .map(|o| String::from_utf8_lossy(&o).trim().to_owned())?;
+        // Upstream magit-branch.el:583-584: unconditionally set indirect upstream when matched.
+        if let Some(u) = indirect {
+            let _ = self.git(&["branch", &format!("--set-upstream-to={u}"), "--", new]);
+        }
+        if let Some(base) = reset_target {
             let tip = self
                 .read(&["rev-parse", &format!("refs/heads/{current}")])
                 .map(|o| String::from_utf8_lossy(&o).trim().to_owned())?;
@@ -941,24 +1821,25 @@ impl Repo {
                         &base,
                     ])?;
                 } else {
-                    self.untracked_clobbered(&base)?;
                     self.git(&["reset", "--hard", &base, "--"])?;
                 }
             }
         }
-        Ok(format!("Spun off {new} from {current}"))
+        let verb = if want_checkout {
+            "Spun off"
+        } else {
+            "Spun out"
+        };
+        if dirty_forced {
+            Ok(format!(
+                "Staying on HEAD due to uncommitted changes; {verb} {new} from {current}"
+            ))
+        } else {
+            Ok(format!("{verb} {new} from {current}"))
+        }
     }
 }
 
-/// magit-branch-name-suggestions, shown with the name prompt.
-fn suggestions() -> String {
-    let s = super::options::strings("magit-branch-name-suggestions", &[]);
-    if s.is_empty() {
-        String::new()
-    } else {
-        format!(" (suggestions: {})", s.join(" "))
-    }
-}
 /// magit-branch-read-upstream-first (t by default).
 pub fn upstream_first() -> bool {
     !matches!(

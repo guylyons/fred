@@ -30,6 +30,8 @@ pub struct Line {
     pub commit: Option<String>,
     /// The commit has refs (shown as labels).
     pub refs: bool,
+    /// Raw ref names from `%D` (e.g. `HEAD -> main`, `origin/main`, `tag: v1`).
+    pub ref_names: Vec<String>,
 }
 
 fn rev(v: &str) -> Result<&str, String> {
@@ -41,6 +43,16 @@ fn rev(v: &str) -> Result<&str, String> {
 
 /// The arguments git log receives: Fred draws the graph colors and refs itself.
 pub fn git_args(args: &[String]) -> Result<Vec<String>, String> {
+    git_args_for(args, true, false)
+}
+
+/// Variant of `git_args` aware of whether a single file is being logged (for
+/// `--follow`) and whether Git supports `--graph-lane-limit=` (Git >= 2.55).
+pub fn git_args_for(
+    args: &[String],
+    has_single_file: bool,
+    allow_graph_lane_limit: bool,
+) -> Result<Vec<String>, String> {
     let mut out = vec![];
     // magit-log-refresh-buffer drops --graph when --reverse is used.
     // magit-log-remove-graph-args: these drop --graph too.
@@ -51,24 +63,56 @@ pub fn git_args(args: &[String]) -> Result<Vec<String>, String> {
         )
         .iter()
         .any(|g| {
-            args.iter()
-                .any(|a| a == g || (g.len() == 2 && a.starts_with(g.as_str())))
+            if g == "--follow" && !has_single_file {
+                return false;
+            }
+            args.iter().any(|a| {
+                let g = g.trim_end_matches('=');
+                a == g
+                    || (g.len() == 2 && a.starts_with(g))
+                    || a.strip_prefix(g).is_some_and(|r| r.starts_with('='))
+            })
         });
-    let reverse = drop_graph;
-    // magit-log-show-signatures-limit: no signatures above this many commits.
-    let sig_limit = super::options::int("magit-log-show-signatures-limit", 256);
-    let too_many = limit(args).is_none_or(|n| n as i64 > sig_limit);
+    // magit-log-show-signatures-limit: integer limit, or false/nil for unlimited.
+    let sig_limit: Option<i64> = match super::options::value("magit-log-show-signatures-limit") {
+        Some(toml::Value::Boolean(false)) => None,
+        Some(toml::Value::Integer(n)) => Some(n),
+        _ => Some(256),
+    };
+    let too_many = sig_limit.is_some_and(|max| limit(args).is_none_or(|n| n as i64 > max));
     for a in args {
+        if a.chars().any(char::is_control) {
+            return Err(format!("invalid log argument {a:?}"));
+        }
         if let Some(n) = a.strip_prefix("-n") {
-            n.parse::<usize>()
+            let parsed = n
+                .parse::<isize>()
                 .map_err(|_| format!("invalid commit limit {n:?}"))?;
+            // magit-log-set-commit-limit: <= 0 means unlimited (omit -n).
+            if parsed <= 0 {
+                continue;
+            }
+        }
+        if let Some(v) = a.strip_prefix("--graph-lane-limit=") {
+            if !v.trim().parse::<usize>().is_ok_and(|n| n >= 1) {
+                return Err(format!("invalid graph lane limit {v:?}"));
+            }
+            if !allow_graph_lane_limit {
+                continue;
+            }
+        }
+        if let Some(order) = a.strip_prefix("++order=") {
+            if matches!(order, "topo" | "author-date" | "date") {
+                out.push(format!("--{order}-order"));
+            }
+            continue;
         }
         if !a.starts_with("-- ")
             && !matches!(
                 a.as_str(),
                 "--color" | "--decorate" | "++header" | "--follow"
             )
-            && !(reverse && a == "--graph")
+            && !(drop_graph && a == "--graph")
             && !(too_many && a == "--show-signature")
         {
             out.push(a.clone());
@@ -77,10 +121,12 @@ pub fn git_args(args: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// magit-log-get-commit-limit.
+/// magit-log-get-commit-limit (0 or less means unlimited -> None).
 pub fn limit(args: &[String]) -> Option<usize> {
     args.iter()
-        .find_map(|a| a.strip_prefix("-n").and_then(|n| n.parse().ok()))
+        .find_map(|a| a.strip_prefix("-n").and_then(|n| n.parse::<isize>().ok()))
+        .filter(|n| *n > 0)
+        .map(|n| n as usize)
 }
 
 /// Replace (or with None, drop) the commit limit.
@@ -183,12 +229,16 @@ impl Repo {
                 (vec![format!("Shortlog since (default {d}): ")], vec![d])
             }
             Op::Cherry => {
-                let head = self.current_branch().unwrap_or_default();
+                let head = self.current_branch().unwrap_or_else(|_| "HEAD".into());
                 let upstream = self.upstream_of(&head).unwrap_or_default();
                 (
                     vec![
                         format!("Cherry head (default {head}): "),
-                        format!("Cherry upstream (default {upstream}): "),
+                        if upstream.is_empty() {
+                            "Cherry upstream: ".into()
+                        } else {
+                            format!("Cherry upstream (default {upstream}): ")
+                        },
                     ],
                     vec![head, upstream],
                 )
@@ -247,10 +297,13 @@ impl Repo {
             }
             Op::Merged => return self.log_merged(rev(at(0))?, rev(at(1))?, args),
             Op::ShortlogSince => {
-                return Ok(Next::View(Kind::Shortlog(
-                    format!("{}..", rev(at(0))?),
-                    args.to_vec(),
-                )));
+                let r = rev(at(0))?;
+                let range = if r.contains("..") {
+                    r.to_owned()
+                } else {
+                    format!("{r}..")
+                };
+                return Ok(Next::View(Kind::Shortlog(range, args.to_vec())));
             }
             Op::Cherry => {
                 let (head, upstream) = (rev(at(0))?, rev(at(1))?);
@@ -299,12 +352,6 @@ impl Repo {
             // Commit is directly on this branch: show surrounding history.
             // magit-log-merged-commit-count.
             let half = super::options::int("magit-log-merged-commit-count", 20).max(2) as usize / 2;
-            let from = id(&format!("{c}~{half}")).unwrap_or_else(|_| {
-                lines(&["rev-list", "--max-parents=0", &c])
-                    .ok()
-                    .and_then(|v| v.into_iter().next())
-                    .unwrap_or(c.clone())
-            });
             let ahead = lines(&["rev-list", "--first-parent", &format!("{c}..{b}")])?.len();
             let to = if ahead <= half {
                 b.clone()
@@ -315,7 +362,13 @@ impl Repo {
             if !args.iter().any(|a| a == "--first-parent") {
                 args.insert(0, "--first-parent".into());
             }
-            return Ok(Next::View(Kind::Log(vec![format!("{from}..{to}")], args)));
+            // If `c~half` does not exist (root or near-root commit), omit the lower bound
+            // so the root commit itself is included in the window.
+            let range = match id(&format!("{c}~{half}")) {
+                Ok(from) => format!("{from}..{to}"),
+                Err(_) => to,
+            };
+            return Ok(Next::View(Kind::Log(vec![range], args)));
         }
         let ancestry = lines(&["rev-list", "--ancestry-path", &format!("{c}..{b}")])?;
         let m = ancestry
@@ -334,7 +387,7 @@ impl Repo {
         head: &str,
         upstream: &str,
     ) -> Result<Vec<(char, String, String)>, String> {
-        let out = self.read(&["cherry", "-v", upstream, head])?;
+        let out = self.read(&["cherry", "-v", "--end-of-options", upstream, head])?;
         let mut v: Vec<_> = String::from_utf8_lossy(&out)
             .lines()
             .filter_map(|l| {
@@ -352,10 +405,35 @@ impl Repo {
     }
     /// magit-git-shortlog.
     pub fn shortlog(&self, rev: &str, args: &[String]) -> Result<Vec<u8>, String> {
+        for a in args {
+            if a.chars().any(char::is_control) {
+                return Err(format!("invalid shortlog argument {a:?}"));
+            }
+        }
         let mut argv = vec!["shortlog"];
         argv.extend(args.iter().map(String::as_str));
-        argv.extend([rev, "--"]);
+        argv.extend(["--end-of-options", rev, "--"]);
         self.read(&argv)
+    }
+    fn git_version_at_least(&self, want_maj: u32, want_min: u32) -> bool {
+        let Ok(out) = self.read(&["--version"]) else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&out);
+        let ver = text
+            .split_whitespace()
+            .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            .unwrap_or("");
+        let mut parts = ver.split('.');
+        let maj = parts
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(0);
+        let min = parts
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or(0);
+        (maj, min) >= (want_maj, want_min)
     }
     /// magit-log-refresh-buffer: git log with the buffer's revisions and arguments.
     pub fn log_lines(
@@ -385,24 +463,47 @@ impl Repo {
             .replace('\n', "%n    ");
             argv[2] = format!("--format=%x1e%H%x1f%h%x1f%D%x1f%s%n    {headers}").into();
         }
-        argv.extend(git_args(args)?.into_iter().map(Into::into));
-        // --follow needs exactly one file (magit-log-buffer-file's).
-        if files.len() == 1 && args.iter().any(|a| a == "--follow") {
+        let extra_files: Vec<String> = args
+            .iter()
+            .filter_map(|a| a.strip_prefix("-- "))
+            .flat_map(|rest| super::status::split_filter_paths(&self.root, rest))
+            .collect();
+        let has_l = args.iter().any(|a| a.starts_with("-L"));
+        let total_files = files.len() + extra_files.len();
+        let allow_lane_limit = args.iter().any(|a| a.starts_with("--graph-lane-limit="))
+            && self.git_version_at_least(2, 55);
+        let effective_git_args = git_args_for(args, total_files == 1, allow_lane_limit)?;
+        argv.extend(effective_git_args.iter().map(Into::into));
+        // --follow needs exactly one file (magit-log-buffer-file's) and no -L.
+        if !has_l && total_files == 1 && args.iter().any(|a| a == "--follow") {
             argv.push("--follow".into());
         }
+        let all_pure_revs = !revs.is_empty() && revs.iter().all(|r| !r.starts_with('-'));
+        if all_pure_revs {
+            argv.push("--end-of-options".into());
+        }
         argv.extend(revs.iter().map(Into::into));
-        argv.push("--".into());
-        argv.extend(files.iter().map(Into::into));
-        // "-- path" arguments (magit-dired-log's files) limit the log.
-        for f in args.iter().filter_map(|a| a.strip_prefix("-- ")) {
-            argv.push(format!(":(literal){f}").into());
+        // Git forbids mixing `-L` with pathspecs; only emit `-- <files>` when `-L` is absent.
+        if !has_l {
+            argv.push("--".into());
+            for f in files {
+                argv.push(super::repo::literal_pathspec(f));
+            }
+            for f in extra_files {
+                argv.push(format!(":(literal){f}").into());
+            }
         }
         let out = self.run(&argv, None)?;
         let limit = out.len().min(4 * 1024 * 1024);
         let text = String::from_utf8_lossy(&out[..limit]);
-        // magit-log-wash-rev: without --stat the hash leads and the graph
-        // follows, so graph-only lines are indented by the hash's width.
-        let align = !args.iter().any(|a| a == "--stat");
+        // magit-log-wash-rev: without --stat/--patch/--show-signature/++header/-L the hash
+        // leads and the graph follows, so graph-only lines are indented by the hash's width.
+        // Check effective_git_args for --show-signature so suppressed signatures keep alignment.
+        let align = !args.iter().any(|a| a == "++header")
+            && !effective_git_args.iter().any(|a| {
+                matches!(a.as_str(), "--stat" | "--patch" | "--show-signature")
+                    || a.starts_with("-L")
+            });
         let after = super::options::flag("magit-log-show-refname-after-summary", false);
         let mut width = 7;
         let mut count = 0;
@@ -422,8 +523,15 @@ impl Repo {
                         let get = |i: usize| f.get(i).copied().unwrap_or("");
                         let (id, hash) = (get(0), get(1));
                         width = hash.len();
+                        let raw_d = get(2);
+                        let ref_names: Vec<String> = raw_d
+                            .split(", ")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect();
                         let refs = if decorate {
-                            super::repo::ref_labels(get(2))
+                            super::repo::ref_labels(raw_d)
                         } else {
                             String::new()
                         };
@@ -446,6 +554,7 @@ impl Repo {
                             text: label(std::path::Path::new(&text)),
                             commit: Some(id.to_owned()).filter(|i| !i.is_empty()),
                             refs: !refs.is_empty(),
+                            ref_names,
                         }
                     }
                     None => {
@@ -458,6 +567,7 @@ impl Repo {
                             })),
                             commit: None,
                             refs: false,
+                            ref_names: vec![],
                         }
                     }
                 }
@@ -469,6 +579,7 @@ impl Repo {
                 text: "Type + to show more history".into(),
                 commit: None,
                 refs: false,
+                ref_names: vec![],
             });
         }
         Ok(lines)

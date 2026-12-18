@@ -44,7 +44,9 @@ pub fn initial_count() -> Count {
 }
 
 /// magit-refs-filter-alist: [[REGEXP, SHOW], ...]; the first match decides.
-fn shown(name: &str) -> bool {
+/// Matches against the full refname (`refs/heads/...`, `refs/remotes/...`, `refs/tags/...`)
+/// as in upstream `magit-refs.el`, and also matches short names for backwards compatibility.
+fn shown(full: &str, short: &str) -> bool {
     let Some(toml::Value::Array(a)) = super::options::value("magit-refs-filter-alist") else {
         return true;
     };
@@ -55,23 +57,32 @@ fn shown(name: &str) -> bool {
         ) else {
             continue;
         };
-        if regex::Regex::new(re).is_ok_and(|re| re.is_match(name)) {
+        if regex::Regex::new(re).is_ok_and(|re| re.is_match(full) || re.is_match(short)) {
             return show.unwrap_or(true);
         }
     }
     true
 }
 
-/// The arguments for-each-ref accepts from the menu (git tag takes the same).
-fn ref_args(args: &[String]) -> Vec<String> {
-    args.iter()
-        .filter(|a| {
-            ["--contains=", "--merged", "--no-merged", "--sort="]
-                .iter()
-                .any(|p| a.starts_with(p))
-        })
-        .cloned()
-        .collect()
+/// The arguments for-each-ref accepts from the menu (strict switch/option matching
+/// with control-char validation).
+fn ref_args(args: &[String]) -> Result<Vec<String>, String> {
+    let mut out = vec![];
+    for a in args {
+        let valid = a == "--merged"
+            || a == "--no-merged"
+            || a.starts_with("--merged=")
+            || a.starts_with("--no-merged=")
+            || a.starts_with("--contains=")
+            || a.starts_with("--sort=");
+        if valid {
+            if a.chars().any(char::is_control) {
+                return Err(format!("invalid refs argument {a:?}"));
+            }
+            out.push(a.clone());
+        }
+    }
+    Ok(out)
 }
 
 fn pad(s: &str, width: usize) -> String {
@@ -105,7 +116,9 @@ impl Repo {
                 "rev-list",
                 "--count",
                 "--left-right",
+                "--end-of-options",
                 &format!("{focus}...{r}"),
+                "--",
             ])
             .ok()?;
         let s = String::from_utf8_lossy(&out);
@@ -124,6 +137,7 @@ impl Repo {
             if focus == "HEAD" { "@" } else { "*" }.to_owned()
         } else if count {
             match self.diff_count(focus, r) {
+                Some((behind, ahead)) if behind > 0 && ahead > 0 => format!("{behind}<{ahead}"),
                 Some((_, ahead)) if ahead > 0 => format!("<{ahead}"),
                 Some((behind, _)) if behind > 0 => format!("{behind}>"),
                 Some(_) => "=".into(),
@@ -142,12 +156,13 @@ impl Repo {
         args: &[String],
         count: Count,
     ) -> Result<Vec<RefRow>, String> {
-        let args = ref_args(args);
+        let args = ref_args(args)?;
+        let show_child_count = super::options::flag("magit-section-show-child-count", true);
         let mut rows: Vec<RefRow> = vec![];
-        let lines = |extra: &[&str]| -> Result<Vec<Vec<String>>, String> {
-            let mut argv: Vec<&str> = vec!["for-each-ref"];
-            argv.extend(extra.iter().copied());
+        let lines = |format: &str, prefix: &str| -> Result<Vec<Vec<String>>, String> {
+            let mut argv: Vec<&str> = vec!["for-each-ref", format];
             argv.extend(args.iter().map(String::as_str));
+            argv.extend(["--", prefix]);
             Ok(String::from_utf8_lossy(&self.read(&argv)?)
                 .lines()
                 .map(|l| l.split('\0').map(str::to_owned).collect())
@@ -165,11 +180,11 @@ impl Repo {
             }
             rows.push((String::new(), None, None));
         }
-        // magit-insert-local-branches.
-        let local = lines(&[
-            "--format=%(HEAD)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(upstream:track)%00%(subject)",
+        // magit-insert-local-branches (including push-target and [gone] upstream status).
+        let local = lines(
+            "--format=%(HEAD)%00%(refname:short)%00%(refname)%00%(objectname)%00%(upstream:short)%00%(upstream:track)%00%(push:short)%00%(push:track)%00%(subject)",
             "refs/heads",
-        ])?;
+        )?;
         let pad_counts = super::options::flag("magit-refs-pad-commit-counts", false);
         // magit-refs--format-local-branch's counts: "N>" after the name and
         // "<N" before the upstream (padded with a space on the outer side).
@@ -180,6 +195,7 @@ impl Repo {
                     .split(['[', ']', ','])
                     .find_map(|p| p.trim().strip_prefix(key).map(|n| n.trim().to_owned()))
             };
+            let gone = track.split(['[', ']', ',']).any(|p| p.trim() == "gone");
             (
                 num("ahead")
                     .map(|n| format!("{lp}{n}>"))
@@ -187,6 +203,7 @@ impl Repo {
                 num("behind")
                     .map(|n| format!("<{n}{rp}"))
                     .unwrap_or_default(),
+                gone,
             )
         };
         // magit-refs-primary-column-width (MIN . MAX): the widest local
@@ -194,7 +211,7 @@ impl Repo {
         let width = local
             .iter()
             .map(|f| {
-                let (a, b) = counts(f.get(4).map_or("", String::as_str));
+                let (a, b, _) = counts(f.get(5).map_or("", String::as_str));
                 f.get(1).map_or(0, |n| n.chars().count()) + a.len() + b.len() + 1
             })
             .max()
@@ -221,33 +238,56 @@ impl Repo {
                 Some("HEAD".into()),
             ));
         }
-        for f in local.iter().filter(|f| f.get(1).is_some_and(|b| shown(b))) {
+        for f in local.iter().filter(|f| {
+            f.get(1)
+                .is_some_and(|b| shown(f.get(2).map_or("", String::as_str), b))
+        }) {
             let get = |i: usize| f.get(i).map(String::as_str).unwrap_or("");
-            let (head, branch, id, upstream, track) =
-                (get(0) == "*", get(1), get(2), get(3), get(4));
-            let (ahead, behind) = counts(track);
+            let full_ref = get(2);
+            let branch = full_ref
+                .strip_prefix("refs/heads/")
+                .unwrap_or_else(|| get(1));
+            let (head, id, upstream, track, push_ref, push_track) =
+                (get(0) == "*", get(3), get(4), get(5), get(6), get(7));
+            let (ahead, behind, gone) = counts(track);
             // magit-refs-show-branch-descriptions.
             let subject = descriptions
                 .then(|| self.config(&format!("branch.{branch}.description")))
                 .flatten()
                 .and_then(|d| d.lines().next().map(str::to_owned))
-                .unwrap_or_else(|| get(5).to_owned());
-            let upstream = match upstream {
-                "" => String::new(),
-                u => format!("{u} "),
+                .unwrap_or_else(|| get(8).to_owned());
+            let upstream_str = match (upstream, gone) {
+                ("", _) => String::new(),
+                (u, true) => format!("{u} (gone) "),
+                (u, false) => format!("{u} "),
+            };
+            let push_str = if !push_ref.is_empty() && push_ref != upstream {
+                let (pa, pb, _) = counts(push_track);
+                if !pa.is_empty() || !pb.is_empty() {
+                    format!("{pa}{pb}{push_ref} ")
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
             };
             let used = branch.chars().count() + ahead.len() + behind.len();
             rows.push((
                 format!(
-                    "{}{branch}{ahead}{}{behind}{upstream}{subject}",
+                    "{}{branch}{ahead}{}{behind}{upstream_str}{push_str}{subject}",
                     self.focus_column(focus, branch, head, count != Count::Nothing),
                     " ".repeat(width.saturating_sub(used).max(1)),
                 ),
                 Some(id.to_owned()),
-                Some(format!("refs/heads/{branch}")),
+                Some(full_ref.to_owned()),
             ));
         }
-        rows[branches_at].0 = format!("Branches ({})", rows.len() - branches_at - 1);
+        let n_branches = rows.len() - branches_at - 1;
+        rows[branches_at].0 = if show_child_count {
+            format!("Branches ({n_branches})")
+        } else {
+            "Branches".into()
+        };
         rows.push((String::new(), None, None));
         // magit-insert-remote-branches.
         for remote in self.remotes()? {
@@ -259,16 +299,21 @@ impl Repo {
                 .collect::<Vec<_>>()
                 .join(", ");
             let heading_at = rows.len();
-            rows.push((format!("Remote {remote} ({urls})"), None, None));
-            let refs = lines(&[
+            rows.push((
+                format!("Remote {remote} ({urls})"),
+                None,
+                Some(format!("remote:{remote}")),
+            ));
+            let refs = lines(
                 "--format=%(symref:short)%00%(refname:short)%00%(refname)%00%(objectname)%00%(subject)",
                 &format!("refs/remotes/{remote}"),
-            ])?;
+            )?;
             let head_ref = format!("refs/remotes/{remote}/HEAD");
-            for f in refs
-                .iter()
-                .filter(|f| f.get(2) != Some(&head_ref) && f.get(1).is_some_and(|n| shown(n)))
-            {
+            for f in refs.iter().filter(|f| {
+                f.get(2) != Some(&head_ref)
+                    && f.get(1)
+                        .is_some_and(|n| shown(f.get(2).map_or("", String::as_str), n))
+            }) {
                 let get = |i: usize| f.get(i).map(String::as_str).unwrap_or("");
                 // magit-refs-show-remote-prefix.
                 let short = if super::options::flag("magit-refs-show-remote-prefix", false) {
@@ -288,50 +333,59 @@ impl Repo {
                 ));
             }
             let n = rows.len() - heading_at - 1;
-            rows[heading_at].0.push_str(&format!(" ({n})"));
-            rows.push((String::new(), None, None));
+            if n == 0 && !args.is_empty() {
+                rows.truncate(heading_at);
+            } else {
+                if show_child_count {
+                    rows[heading_at].0.push_str(&format!(" ({n})"));
+                }
+                rows.push((String::new(), None, None));
+            }
         }
-        // magit-insert-tags: git tag --list -n.
-        let mut argv: Vec<&str> = vec!["tag", "--list", "-n"];
-        argv.extend(args.iter().map(String::as_str));
-        let tags = String::from_utf8_lossy(&self.read(&argv)?).into_owned();
-        let tags: Vec<&str> = tags
-            .lines()
-            .filter(|l| !l.starts_with([' ', '\t']))
-            .filter(|l| shown(l.split([' ', '\t']).next().unwrap_or("")))
+        // magit-insert-tags: NUL-delimited for-each-ref (safe against whitespace/control chars
+        // and non-commit tag objects).
+        let tag_rows = lines(
+            "--format=%(refname:short)%00%(refname)%00%(*objectname)%00%(objectname)%00%(*objecttype)%00%(objecttype)%00%(contents:subject)",
+            "refs/tags",
+        )?;
+        let tags: Vec<&Vec<String>> = tag_rows
+            .iter()
+            .filter(|f| {
+                f.first()
+                    .is_some_and(|t| shown(f.get(1).map_or("", String::as_str), t))
+            })
             .collect();
         if !tags.is_empty() {
-            rows.push((format!("Tags ({})", tags.len()), None, None));
-            // One for-each-ref for every tag's commit (peeled when annotated).
-            let ids: std::collections::HashMap<String, String> =
-                String::from_utf8_lossy(&self.read(&[
-                    "for-each-ref",
-                    "--format=%(refname:short)%00%(*objectname)%00%(objectname)",
-                    "refs/tags",
-                ])?)
-                .lines()
-                .filter_map(|l| {
-                    let mut f = l.split('\0');
-                    let (name, peeled, id) = (f.next()?, f.next()?, f.next()?);
-                    Some((
-                        name.to_owned(),
-                        if peeled.is_empty() { id } else { peeled }.to_owned(),
-                    ))
-                })
-                .collect();
-            for line in tags {
-                let (tag, msg) = line
-                    .split_once([' ', '\t'])
-                    .map_or((line, ""), |(t, m)| (t, m.trim()));
-                let id = ids.get(tag).cloned();
+            let heading = if show_child_count {
+                format!("Tags ({})", tags.len())
+            } else {
+                "Tags".into()
+            };
+            rows.push((heading, None, None));
+            for f in tags {
+                let get = |i: usize| f.get(i).map(String::as_str).unwrap_or("");
+                let (tag, full, peeled, raw_id, peeled_type, raw_type, msg) =
+                    (get(0), get(1), get(2), get(3), get(4), get(5), get(6));
+                let is_commit = if !peeled.is_empty() {
+                    peeled_type == "commit"
+                } else {
+                    raw_type == "commit"
+                };
+                let id = is_commit.then(|| {
+                    if peeled.is_empty() {
+                        raw_id.to_owned()
+                    } else {
+                        peeled.to_owned()
+                    }
+                });
                 rows.push((
                     format!(
                         "{}{}{msg}",
-                        self.focus_column(focus, tag, false, count == Count::All),
+                        self.focus_column(focus, tag, false, count == Count::All && is_commit),
                         pad(tag, width)
                     ),
                     id,
-                    Some(format!("refs/tags/{tag}")),
+                    Some(full.to_owned()),
                 ));
             }
         }

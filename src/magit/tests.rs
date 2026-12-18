@@ -930,6 +930,11 @@ fn run_net(r: &Repo, op: super::network::Op, answers: &[&str], args: &[&str]) ->
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let inv = r.network(op, &answers, &args).unwrap();
     r.run(&inv.args, None).unwrap();
+    if let Some(super::repo::After::Git(after)) = inv.after {
+        let after_os: Vec<std::ffi::OsString> =
+            after.into_iter().map(std::ffi::OsString::from).collect();
+        r.run(&after_os, None).unwrap();
+    }
     inv.args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -1574,9 +1579,12 @@ fn branch_suffixes_follow_magit_branch() {
     git(d.path(), &["checkout", "-q", "main"]);
     match r.branch_step(Op::Delete, &s(&["origin/feature"]), &[]) {
         Next::Ask(Q::Branch(op @ Op::DeleteRemote(_)), _, _) => {
-            assert!(
-                matches!(r.branch_step(op.clone(), &s(&["y"]), &[]), Next::Git(a) if a == ["push", "--delete", "origin", "refs/heads/feature"])
-            );
+            assert!(matches!(
+                r.branch_step(op.clone(), &s(&["y"]), &[]),
+                Next::Invoke(ref inv)
+                    if inv.args == ["push", "--delete", "--", "origin", "refs/heads/feature"]
+                    && matches!(inv.after, Some(super::repo::After::DeleteRemoteFallback(..)))
+            ));
             done(r.branch_step(op, &s(&["n"]), &[])).unwrap();
             assert!(!r.branch_choices().contains(&"origin/feature".to_string()));
         }
@@ -1603,10 +1611,11 @@ fn tag_suffixes_create_release_delete_and_prune() {
     let (d, r, bare) = with_remote();
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let run = |n: Next| match n {
-        Next::Git(args) => {
+        Next::Git(args) | Next::GitEditor(args) => {
             let args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
             r.run(&args, None).map(|_| ())
         }
+        Next::Invoke(inv) => r.run(&inv.args, inv.input.as_deref()).map(|_| ()),
         Next::Done(res) => res.map(|_| ()),
         Next::Ask(q, p, _) => Err(format!("asked {q:?} {p:?}")),
         other => Err(format!("{other:?}")),
@@ -1617,15 +1626,18 @@ fn tag_suffixes_create_release_delete_and_prune() {
     .unwrap();
     assert!(r.tag_step(Op::Create, &s(&["-x", "HEAD"]), &[]).is_err());
     assert!(r.tag_step(Op::Create, &s(&["ok", "--all"]), &[]).is_err());
+    // Annotate/edit passes flags directly to `Next::GitEditor` (Fred opens TAG_EDITMSG).
     let annotate = s(&["--annotate", "--edit"]);
-    assert!(
-        r.tag_step(Op::Create, &s(&["v0", "HEAD", ""]), &annotate)
-            .is_err()
-    );
-    run(r
-        .tag_step(Op::Create, &s(&["v0.9", "HEAD", "Nine"]), &annotate)
-        .unwrap())
-    .unwrap();
+    match r
+        .tag_step(Op::Create, &s(&["v0.9", "HEAD"]), &annotate)
+        .unwrap()
+    {
+        Next::GitEditor(argv) => {
+            assert_eq!(argv, ["tag", "--annotate", "--edit", "--", "v0.9", "HEAD"]);
+        }
+        other => panic!("expected GitEditor, got {other:?}"),
+    }
+    git(d.path(), &["tag", "-a", "-m", "Nine", "v0.9", "HEAD"]);
     assert_eq!(git(d.path(), &["cat-file", "-t", "v0.9"]), b"tag\n");
     // Releases: highest version first; a "Release version" commit names the tag.
     assert_eq!(r.releases()[0].1, "v1.0.0");
@@ -1645,7 +1657,7 @@ fn tag_suffixes_create_release_delete_and_prune() {
     assert_eq!(defaults, ["v1.1.0"]);
     run(r.tag_step(Op::Release, &defaults, &[]).unwrap()).unwrap();
     assert_eq!(r.releases()[0].1, "v1.1.0");
-    // Annotated release messages derive from the previous one.
+    // Annotated release messages derive from the previous one and invoke editor + ShowRefs.
     git(d.path(), &["tag", "-d", "v1.1.0"]);
     git(d.path(), &["tag", "-d", "v1.0.0"]);
     git(
@@ -1656,20 +1668,31 @@ fn tag_suffixes_create_release_delete_and_prune() {
         .tag_step(Op::Release, &s(&["v1.1.0"]), &s(&["--annotate"]))
         .unwrap()
     {
-        Next::Ask(Q::Tag(Op::ReleaseMessage(t)), _, defaults) => {
+        Next::Invoke(inv) => {
+            assert!(inv.editor);
             assert_eq!(
-                (t.as_str(), defaults[0].as_str()),
-                ("v1.1.0", "Project 1.1.0")
-            )
+                inv.args,
+                ["tag", "--annotate", "-m", "Project 1.1.0", "--", "v1.1.0"]
+                    .map(std::ffi::OsString::from)
+            );
+            assert!(matches!(inv.after, Some(super::repo::After::ShowRefs(ref h)) if h == "HEAD"));
         }
-        _ => panic!("expected a message question"),
+        other => panic!("expected Next::Invoke with derived -m, got {other:?}"),
     }
-    // -e alone still asks for a message on a later release.
-    assert!(matches!(
-        r.tag_step(Op::Release, &s(&["v1.2.0"]), &s(&["--edit"]))
-            .unwrap(),
-        Next::Ask(Q::Tag(Op::ReleaseMessage(_)), ..)
-    ));
+    // -e alone on a later release passes `--edit` without `-m`.
+    match r
+        .tag_step(Op::Release, &s(&["v1.2.0"]), &s(&["--edit"]))
+        .unwrap()
+    {
+        Next::Invoke(inv) => {
+            assert!(inv.editor);
+            assert_eq!(
+                inv.args,
+                ["tag", "--edit", "--", "v1.2.0"].map(std::ffi::OsString::from)
+            );
+        }
+        other => panic!("expected Next::Invoke with --edit, got {other:?}"),
+    }
     // Option-like remote names are never offered.
     git(
         d.path(),
@@ -1697,7 +1720,7 @@ fn tag_suffixes_create_release_delete_and_prune() {
     git(other.path(), &["push", "-q", "origin", "remote-only"]);
     git(d.path(), &["tag", "local-only"]);
     let next = r.tag_step(Op::Prune, &s(&["origin"]), &[]).unwrap();
-    let Next::Ask(Q::Tag(op @ Op::PruneLocal(..)), prompts, _) = next else {
+    let Next::Ask(Q::Tag(op @ Op::PruneLocal(..), _), prompts, _) = next else {
         panic!("expected local prune question");
     };
     assert_eq!(prompts, ["Delete local-only locally? (y or n) "]);
@@ -1707,7 +1730,7 @@ fn tag_suffixes_create_release_delete_and_prune() {
             .windows(10)
             .any(|w| w == b"local-only")
     );
-    let Next::Ask(Q::Tag(op @ Op::PruneRemote(..)), _, _) = next else {
+    let Next::Ask(Q::Tag(op @ Op::PruneRemote(..), _), _, _) = next else {
         panic!("expected remote prune question");
     };
     run(r.tag_step(op, &s(&["y"]), &[]).unwrap()).unwrap();
@@ -1930,7 +1953,7 @@ fn remote_suffixes_add_rename_remove_and_prune_refspecs() {
         other => panic!("{other:?}"),
     };
     match r.remote_step(op, &s(&["y"]), &s(&["-f"])).unwrap() {
-        Next::Git(argv) => assert_eq!(argv, ["fetch", "fork"]),
+        Next::Git(argv) => assert_eq!(argv, s(&["fetch", "--", "fork"])),
         other => panic!("{other:?}"),
     }
     assert_eq!(git(d.path(), &["config", "remote.pushDefault"]), b"fork\n");
@@ -2581,10 +2604,7 @@ fn notes_suffixes_configure_edit_remove_merge_and_prune() {
         .notes_step(Op::Merge, &s(&["other"]), &s(&["--strategy=union"]))
         .unwrap()
     {
-        Next::GitEditor(argv) => assert_eq!(
-            argv,
-            ["notes", "merge", "--strategy=union", "refs/notes/other"]
-        ),
+        Next::GitEditor(argv) => assert_eq!(argv, ["notes", "merge", "--strategy=union", "other"]),
         other => panic!("{other:?}"),
     }
     match r.notes_step(Op::Prune, &[], &s(&["--dry-run"])).unwrap() {
@@ -3506,16 +3526,24 @@ fn configure_variables_orphan_shelve_and_unshallow() {
         r.read(&["show-ref", "--verify", "-q", "refs/shelved/2020-01-01-old"])
             .is_err()
     );
-    let Next::Git(argv) = r
-        .configure_step(Op::PushNotesRef, &s(&["commits", "origin"]))
-        .unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(argv, s(&["push", "origin", "refs/notes/commits"]));
+    let inv = r
+        .network(
+            super::network::Op::PushNotesRef,
+            &s(&["commits", "origin"]),
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        inv.args,
+        ["push", "-v", "origin", "refs/notes/commits"].map(std::ffi::OsString::from)
+    );
     assert!(
-        r.configure_step(Op::PushNotesRef, &s(&["commits", "nope"]))
-            .is_err()
+        r.network(
+            super::network::Op::PushNotesRef,
+            &s(&["commits", "nope"]),
+            &[],
+        )
+        .is_err()
     );
     // Orphan branch from HEAD keeps the tree, without history.
     r.configure_step(Op::Orphan, &s(&["fresh", "HEAD"]))
@@ -3540,7 +3568,7 @@ fn configure_variables_orphan_shelve_and_unshallow() {
     let Next::Git(argv) = r.configure_step(op, &s(&["yes"])).unwrap() else {
         panic!()
     };
-    assert_eq!(argv, s(&["fetch", "--unshallow", "origin"]));
+    assert_eq!(argv, s(&["fetch", "--unshallow", "--", "origin"]));
     assert_eq!(
         cfg("remote.origin.fetch").as_deref(),
         Some("+refs/heads/*:refs/remotes/origin/*")
@@ -3889,12 +3917,9 @@ fn branch_or_checkout_remote_ref_and_default_branch() {
     else {
         panic!()
     };
-    // Uncommitted changes block it, unless --merge carries them over.
+    // Upstream magit-branch-or-checkout delegates to magit-branch-and-checkout
+    // (dirty non-conflicting working tree is allowed, and --merge is forwarded).
     fs::write(d.path().join("f"), "dirty\n").unwrap();
-    assert!(matches!(
-        r.branch_step(Op::OrCheckoutNew(new.clone()), &s(&["main"]), &[]),
-        Next::Done(Err(_))
-    ));
     let n = r.branch_step_args(Op::OrCheckoutNew(new), &s(&["main"]), &[], &s(&["--merge"]));
     assert!(matches!(n, Next::Done(Ok(_))), "{n:?}");
     assert_eq!(r.current_branch().unwrap(), "fresh");
@@ -3906,7 +3931,7 @@ fn branch_or_checkout_remote_ref_and_default_branch() {
     let Next::Invoke(inv) = r.branch_step(op, &s(&["main"]), &[]) else {
         panic!()
     };
-    assert_eq!(inv.args, ["fetch", "origin", "main"]);
+    assert_eq!(inv.args, ["fetch", "--", "origin", "main"]);
     assert!(matches!(&inv.after, Some(After::Git(a)) if a == &s(&["checkout", "FETCH_HEAD"])));
     assert!(matches!(
         r.branch_step(Op::RemoteRef, &s(&["nope"]), &[]),
@@ -4498,6 +4523,7 @@ fn rename_offers_to_rename_the_push_target() {
         s(&[
             "push",
             "-v",
+            "--",
             "origin",
             "refs/remotes/origin/old:refs/heads/new",
             ":refs/heads/old"
@@ -4686,13 +4712,27 @@ fn branches_at_point_and_hash_words() {
     let mut v = View::status(r.clone(), Default::default());
     v.kind = Kind::Log(vec!["HEAD".into()], vec![]);
     v.rows = vec![Row {
-        text: "* abcdef12 (HEAD -> main, origin/main, tag: v1) subject".into(),
+        text: "abcdef1 * main origin/main v1 subject".into(),
         action: Some(RowAction::Commit("abcdef12".into())),
     }];
+    v.log_refs.insert(
+        0,
+        vec![
+            "HEAD -> main".into(),
+            "origin/main".into(),
+            "tag: v1".into(),
+        ],
+    );
     assert_eq!(
         v.branches_at(0),
         (Some("main".into()), Some("origin/main".into()))
     );
+    // Parenthesized text inside a commit subject must NOT be mistaken for a branch!
+    v.rows.push(Row {
+        text: "1234567 * fix parser (not-a-branch)".into(),
+        action: Some(RowAction::Commit("12345678".into())),
+    });
+    assert_eq!(v.branches_at(1), (None, None));
     // magit-prefer-remote-upstream nil: the local branch.
     assert_eq!(v.start_point_at(0).as_deref(), Some("main"));
     let mut refs = View::status(r, Default::default());
@@ -4769,6 +4809,16 @@ const UI_NOTES: &[(&str, &str, &str)] = &[
     ),
     ("magit-patch-create", "C-ml", "terminals send C-m as Enter"),
     ("magit-patch-create", "C-mr", "terminals send C-m as Enter"),
+    (
+        "magit-pull",
+        "F",
+        "shown when magit-pull-or-fetch is true (as upstream)",
+    ),
+    (
+        "magit-pull",
+        "f",
+        "shown when magit-pull-or-fetch is true (as upstream)",
+    ),
     (
         "magit-pull",
         "m",
@@ -4856,6 +4906,8 @@ fn ui_map() -> Vec<UiRow> {
     let menu_of = |prefix: &str| match prefix {
         // magit-clone runs the regular clone unless always-transient.
         "magit-clone" => Some('k'),
+        // magit-fetch-modules runs directly unless given a prefix argument (C-u opens 'Z').
+        "magit-fetch-modules" => Some('Z'),
         p => match super::commands::by_name(p) {
             Some(Action::Menu(c)) => Some(c),
             _ => None,
@@ -5426,16 +5478,6 @@ fn key_map() -> Vec<KeyRow> {
 /// Why a (key, command) that does not match stays that way; "gap:" marks
 /// missing behavior still to port.
 const KEY_NOTES: &[(&str, &str, &str)] = &[
-    (
-        "+",
-        "magit-log-double-commit-limit",
-        "gap: the limit changes in log buffers only",
-    ),
-    (
-        "=",
-        "magit-log-toggle-commit-limit",
-        "gap: the limit changes in log buffers only",
-    ),
     (
         "C-c M-g",
         "magit-file-dispatch",

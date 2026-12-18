@@ -619,28 +619,52 @@ impl Repo {
         if allowed.is_empty() {
             return vec![];
         }
-        self.read(&[
-            "branch",
-            "-a",
-            "--format=%(refname:short) %(objectname)",
-            "--contains",
-            &id,
-        ])
-        .map(|o| {
-            let matching: Vec<(String, String)> = String::from_utf8_lossy(&o)
-                .lines()
-                .filter_map(|l| l.split_once(' '))
-                .filter(|(name, _)| !name.ends_with("/HEAD"))
-                .filter(|(name, _)| allowed.iter().any(|a| a == name))
-                .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
-                .collect();
-            if delay_edit_confirm && matching.iter().all(|(_, oid)| oid == &id) {
-                vec![]
-            } else {
-                matching.into_iter().map(|(name, _)| name).collect()
+        // magit-list-publishing-branches: check each configured ref via merge-base --is-ancestor
+        // so full refs (refs/remotes/origin/main) and disambiguated names work accurately.
+        let mut matching: Vec<(String, String)> = vec![];
+        for entry in allowed {
+            if entry.is_empty() || entry.starts_with('-') || entry.ends_with("/HEAD") {
+                continue;
             }
-        })
-        .unwrap_or_default()
+            let Ok(out) = self.read(&[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "--end-of-options",
+                &format!("{entry}^{{commit}}"),
+            ]) else {
+                continue;
+            };
+            let oid = String::from_utf8_lossy(&out).trim().to_owned();
+            if oid.is_empty() {
+                continue;
+            }
+            if self
+                .read(&["merge-base", "--is-ancestor", &id, &oid])
+                .is_ok()
+            {
+                matching.push((entry, oid));
+            }
+        }
+        if delay_edit_confirm && matching.iter().all(|(_, oid)| oid == &id) {
+            vec![]
+        } else {
+            matching.into_iter().map(|(name, _)| name).collect()
+        }
+    }
+    /// `magit-edit-line-commit` / `magit-diff-edit-hunk-commit` published check (`edit-published`).
+    pub(crate) fn edit_published_confirm(&self, commit: &str) -> Option<String> {
+        if !super::options::confirm("edit-published") {
+            return None;
+        }
+        let published = self.published_branches(commit, false);
+        if published.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "This commit has already been published to {}.  Do you really want to modify it? (y or n) ",
+            published.join(", ")
+        ))
     }
     /// `magit-commit-amend-assert`: confirmation prompt if `commit` (default HEAD)
     /// is published and `amend-published` is not in `magit-no-confirm`.

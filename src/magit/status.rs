@@ -71,9 +71,13 @@ pub fn sections_hook() -> Vec<String> {
     super::options::strings("magit-status-sections-hook", DEFAULT_SECTIONS_HOOK)
 }
 
-/// magit-log-section-commit-count.
+/// magit-log-section-commit-count (false/nil -> 0).
 fn recent() -> usize {
-    super::options::int("magit-log-section-commit-count", 10).max(0) as usize
+    match super::options::value("magit-log-section-commit-count") {
+        Some(toml::Value::Boolean(false)) => 0,
+        Some(toml::Value::Integer(n)) => n.max(0) as usize,
+        _ => 10,
+    }
 }
 /// magit-status buffer log arguments default to -n256.
 pub const LIMIT: usize = 256;
@@ -565,6 +569,7 @@ impl Repo {
         ];
         let mut has_n = false;
         let mut files: Vec<String> = vec![];
+        let decorate = log_args.is_empty() || log_args.iter().any(|a| a == "--decorate");
         for arg in log_args {
             if let Some(rest) = arg.strip_prefix("-- ") {
                 files.extend(split_filter_paths(&self.root, rest));
@@ -572,8 +577,14 @@ impl Repo {
             }
             if arg.starts_with("-n") || arg.starts_with("--max-count=") {
                 if !force_limit {
+                    let n = arg
+                        .strip_prefix("-n")
+                        .or_else(|| arg.strip_prefix("--max-count="))
+                        .and_then(|v| v.parse::<isize>().ok());
                     has_n = true;
-                    owned.push(arg.clone());
+                    if !n.is_some_and(|v| v <= 0) {
+                        owned.push(arg.clone());
+                    }
                 }
                 continue;
             }
@@ -623,7 +634,11 @@ impl Repo {
                 subject: String::from_utf8_lossy(c[1]).into(),
                 author: String::from_utf8_lossy(c[2]).into(),
                 date: String::from_utf8_lossy(c[3]).into(),
-                refs: super::repo::ref_labels(&String::from_utf8_lossy(c[4])),
+                refs: if decorate {
+                    super::repo::ref_labels(&String::from_utf8_lossy(c[4]))
+                } else {
+                    String::new()
+                },
             })
             .filter(|c| !c.id.is_empty())
             .collect()

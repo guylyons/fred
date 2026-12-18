@@ -1234,30 +1234,76 @@ pub fn magit_menu(ed: &mut Editor, menu: char) {
     picker.rows = crate::magit::shown_entries(ed, menu)
         .into_iter()
         .enumerate()
-        .map(|(index, (key, group, label, action))| Row {
-            text: format!(
-                "{group}: {key}  {label}{}",
-                match action {
-                    crate::magit::Action::CycleOption(prefix) => {
-                        crate::magit::current_choice(ed, crate::magit::arg_menu(menu), prefix)
-                            .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]"))
-                    }
-                    crate::magit::Action::ReadOption(prefix) => ed
-                        .magit_values
-                        .get(&(crate::magit::arg_menu(menu), prefix))
-                        .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]")),
-                    crate::magit::Action::ToggleOption(option)
-                        if ed.magit_options.contains(&option) =>
-                        " [on]".into(),
-                    crate::magit::Action::ToggleOption(_) => " [off]".into(),
-                    _ => String::new(),
+        .map(|(index, (key, group, label, action))| {
+            let display_group = if menu == 'N'
+                && key == "c"
+                && ed.magit_net_desc.get(&('N', "c")).map(String::as_str) == Some("Commit merge")
+            {
+                "Actions (merging)"
+            } else if menu == 'P'
+                && group == "Arguments"
+                && crate::magit::options::flag("magit-pull-or-fetch", false)
+            {
+                "Pull arguments"
+            } else if matches!(group, "Pull into current from" | "Push current to")
+                && let Some(g) = ed.magit_net_desc.get(&(menu, "_grp"))
+            {
+                g.as_str()
+            } else if group == "Pull into @{upstream} from"
+                && let Some(g) = ed.magit_net_desc.get(&(menu, "_U_grp"))
+            {
+                g.as_str()
+            } else {
+                group
+            };
+            let display_label = if let Some(d) = ed.magit_net_desc.get(&(menu, key)) {
+                d.clone()
+            } else if label.contains("<branch>")
+                && let Some(ref b) = ed.magit_branch_scope
+            {
+                label.replace("<branch>", b)
+            } else if label.contains("<remote>")
+                && let Some(ref r) = ed.magit_remote_scope
+            {
+                label.replace("<remote>", r)
+            } else {
+                label.to_owned()
+            };
+            let suffix = match action {
+                crate::magit::Action::CycleOption(prefix) => {
+                    crate::magit::current_choice(ed, crate::magit::arg_menu(menu), prefix)
+                        .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]"))
                 }
-            ),
-            hl: vec![],
-            path: PathBuf::new(),
-            line: index,
-            col: 0,
-            code: None,
+                crate::magit::Action::ReadOption(prefix) => ed
+                    .magit_values
+                    .get(&(crate::magit::arg_menu(menu), prefix))
+                    .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]")),
+                crate::magit::Action::ToggleOption(option)
+                    if ed.magit_options.contains(&option) =>
+                {
+                    " [on]".into()
+                }
+                crate::magit::Action::ToggleOption(_) => " [off]".into(),
+                crate::magit::Action::Configure(_)
+                | crate::magit::Action::Notes(
+                    crate::magit::notes::Op::NotesRef(_)
+                    | crate::magit::notes::Op::DisplayRef(_)
+                    | crate::magit::notes::Op::NotesRefOrCommit,
+                ) => ed
+                    .magit_config_labels
+                    .get(&(menu, key))
+                    .map(|v| format!(" {v}"))
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            Row {
+                text: format!("{display_group}: {key}  {display_label}{suffix}"),
+                hl: vec![],
+                path: PathBuf::new(),
+                line: index,
+                col: 0,
+                code: None,
+            }
         })
         .collect();
     picker.status = "suffix key / arrows + Enter; Esc or Ctrl-G cancels".into();

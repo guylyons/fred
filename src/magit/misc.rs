@@ -1,5 +1,6 @@
 //! magit-git-command (magit.el), magit-reset-quickly, magit-remote-set-head
 //! and -unset-head.
+use super::Question;
 use super::branch::Next;
 use super::repo::Repo;
 
@@ -17,6 +18,8 @@ pub enum Op {
     /// magit-find-git-config-file.
     GitConfigFile,
     RemoteSetHead,
+    RemoteSetHeadAsk,
+    RemoteSetHeadBranch(String),
     RemoteUnsetHead,
     /// magit-stage-files (ignored files too when true) / magit-unstage-files.
     StageFiles(bool),
@@ -197,18 +200,24 @@ impl Repo {
                 };
                 (vec![format!("{verb}{suffix}: ")], vec![d])
             }
-            Op::RemoteSetHead | Op::RemoteUnsetHead => {
-                let d = self.current_remote().ok().flatten().unwrap_or_default();
-                let verb = if *op == Op::RemoteSetHead {
-                    "Set"
-                } else {
+            Op::RemoteSetHead | Op::RemoteUnsetHead | Op::RemoteSetHeadAsk => {
+                let d = at_point
+                    .filter(|r| !r.is_empty())
+                    .or_else(|| self.current_remote().ok().flatten())
+                    .unwrap_or_default();
+                let verb = if *op == Op::RemoteUnsetHead {
                     "Unset"
+                } else {
+                    "Set"
                 };
-                (
-                    vec![format!("{verb} HEAD for remote (default {d}): ")],
-                    vec![d],
-                )
+                let prompt = if d.is_empty() {
+                    format!("{verb} HEAD for remote: ")
+                } else {
+                    format!("{verb} HEAD for remote (default {d}): ")
+                };
+                (vec![prompt], vec![d])
             }
+            Op::RemoteSetHeadBranch(_) => (vec![], vec![]),
         }
     }
     pub fn misc_step(&self, op: Op, a: &[String]) -> Result<Next, String> {
@@ -390,8 +399,67 @@ impl Repo {
                 Ok(Next::Git(vec![
                     "remote".into(),
                     "set-head".into(),
-                    r.into(),
                     how.into(),
+                    "--".into(),
+                    r.into(),
+                ]))
+            }
+            Op::RemoteSetHeadAsk => {
+                let r = at(0).to_owned();
+                if !self.remotes()?.iter().any(|x| x == &r) {
+                    return Err(format!("No remote {r:?}"));
+                }
+                let prefix = format!("refs/remotes/{r}/");
+                let branches: Vec<String> = self
+                    .read(&[
+                        "for-each-ref",
+                        "--format=%(refname)%09%(symref)",
+                        "--",
+                        &prefix,
+                    ])
+                    .ok()
+                    .map(|o| {
+                        String::from_utf8_lossy(&o)
+                            .lines()
+                            .filter_map(|l| {
+                                let (name, sym) = l.split_once('\t').unwrap_or((l, ""));
+                                if !sym.is_empty() {
+                                    return None;
+                                }
+                                name.strip_prefix(&prefix)
+                                    .filter(|b| !b.is_empty())
+                                    .map(str::to_owned)
+                            })
+                            .take(6)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let def = branches.first().cloned().unwrap_or_default();
+                let prompt = if branches.is_empty() {
+                    format!("Set {r}/HEAD to branch: ")
+                } else {
+                    format!(
+                        "Set {r}/HEAD to branch (default {def}; e.g. {}): ",
+                        branches.join(" ")
+                    )
+                };
+                Ok(Next::Ask(
+                    Question::Misc(Op::RemoteSetHeadBranch(r)),
+                    vec![prompt],
+                    vec![def],
+                ))
+            }
+            Op::RemoteSetHeadBranch(r) => {
+                let b = at(0);
+                if b.is_empty() || b.starts_with('-') || b.chars().any(char::is_control) {
+                    return Err(format!("invalid branch name {b:?}"));
+                }
+                Ok(Next::Git(vec![
+                    "remote".into(),
+                    "set-head".into(),
+                    "--".into(),
+                    r,
+                    b.into(),
                 ]))
             }
         }
