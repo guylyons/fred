@@ -144,39 +144,39 @@ magit-blame.el,,command,transient:magit-blame:--root,partial,-r,runtime
 magit-blame.el,,command,transient:magit-blame:-w,partial,"-w, on by default",runtime
 magit-blame.el,,option,magit-blame-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
 magit-blame.el,,option,magit-blame-read-only-mode-hook,n/a,Emacs mode/setup hook of Lisp functions; Fred has no Lisp and no Emacs buffer lifecycle,runtime
-magit-branch.el,38,option,magit-branch-read-upstream-first,partial,"t (default) asks the start point, then the name; fallback; false name first",explicit
-magit-branch.el,53,option,magit-branch-name-suggestions,partial,listed in the name prompt (no completion),explicit
-magit-branch.el,60,option,magit-branch-prefer-remote-upstream,partial,names or regexps: a new branch from such a local branch tracks its remote upstream,explicit
-magit-branch.el,107,option,magit-branch-adjust-remote-upstream-alist,partial,"[[UPSTREAM, REGEXP or [NAMES]]] after creating from a remote branch",explicit
-magit-branch.el,169,option,magit-branch-rename-push-target,partial,t offers to rename the push branch remotely; local-only/forge-only/nil keep only pushRemote,explicit
-magit-branch.el,197,option,magit-branch-direct-configure,partial,branch menu shows d u r p R P directly (C still opens the full set),explicit
-magit-branch.el,206,option,magit-published-branches,partial,"only these remote branches count as published (default origin/master, as upstream)",explicit
-magit-branch.el,215,command,magit-branch,partial,"Space m b menu with upstream keys b/l/c/s/n/S/m/x/k; direct configure group, C configure, hidden o/r/w/W/h/H and -m/-r missing",explicit
-magit-branch.el,265,command,magit-checkout,partial,"Space m b b picker of local and remote branches; Enter checks out, a typed revision detaches; -m/-r arguments missing",explicit
-magit-branch.el,285,command,magit-branch-create,partial,"Space m b n; name validated (check-ref-format, not taken) then start point; upstream adjustment alist missing",explicit
-magit-branch.el,298,command,magit-branch-and-checkout,partial,Space m b c; stash@{N} start uses git stash branch,explicit
-magit-branch.el,314,command,magit-branch-or-checkout,partial,:Magit name; checkout a revision or create one from a start point,explicit
-magit-branch.el,340,command,magit-branch-checkout,partial,"Space m b l; local, remote-tracking (creates branch, sets pushRemote unless pushDefault), or new name with start point; refuses with uncommitted changes",explicit
-magit-branch.el,428,command,magit-branch-orphan,partial,Space m b o,explicit
-magit-branch.el,434,command,magit-checkout-remote-ref,partial,:Magit name (level 0 upstream); terminal fetch then checkout FETCH_HEAD,explicit
-magit-branch.el,517,command,magit-branch-spinout,partial,"Space m b S; stays on branch unless dirty, hard-resets it to merge-base; region FROM missing",explicit
-magit-branch.el,527,command,magit-branch-spinoff,partial,"Space m b s; new branch tracks old, old moves back to merge-base; region FROM missing",explicit
-magit-branch.el,602,command,magit-branch-reset,partial,"Space m b x; non-current via update-ref, current via reset --hard after yes when dirty; prefix set-upstream missing",explicit
-magit-branch.el,643,command,magit-branch-delete,partial,"Space m b k; merged/unmerged confirm, current branch detach/checkout-target choice, remote-tracking delete on remote or locally; multi-branch region, PR remote cleanup missing",explicit
-magit-branch.el,818,command,magit-branch-rename,partial,Space m b m and R on a branch in refs; keeps pushRemote; remote push-target rename and force missing,explicit
-magit-branch.el,864,command,magit-branch-shelve,partial,"b h (refs/shelved/DATE-NAME, reflog moved)",explicit
-magit-branch.el,879,command,magit-branch-unshelve,partial,b H (date prefix dropped),explicit
-magit-branch.el,906,command,magit-branch-configure,partial,b C: current branch; choices cycle on the key (no live values in the menu),explicit
-magit-branch.el,939,command,magit-branch.<branch>.description,partial,C d: git branch --edit-description in Fred,explicit
-magit-branch.el,,command,magit-branch.<branch>.merge/remote,partial,C u: upstream (empty unsets),runtime
-magit-branch.el,,command,magit-branch.<branch>.pushRemote,partial,C p cycles remotes,runtime
-magit-branch.el,,command,magit-branch.<branch>.rebase,partial,C r cycles,runtime
-magit-branch.el,,command,magit-branch.autoSetupMerge,partial,C a m,runtime
-magit-branch.el,,command,magit-branch.autoSetupRebase,partial,C a r,runtime
-magit-branch.el,,command,magit-pull.rebase,partial,C R cycles,runtime
-magit-branch.el,,command,magit-remote.pushDefault,partial,C P cycles remotes,runtime
-magit-branch.el,,command,transient:magit-branch:--merge,partial,branch -m; checkout/create-checkout pass it and it lifts the uncommitted-changes check,runtime
-magit-branch.el,,command,transient:magit-branch:--recurse-submodules,partial,branch -r; passed to checkout,runtime
+magit-branch.el,38,option,magit-branch-read-upstream-first,done,"t (default) asks the start point, then the name; fallback; false name first",explicit
+magit-branch.el,53,option,magit-branch-name-suggestions,done,listed in the name prompt (no completion),explicit
+magit-branch.el,60,option,magit-branch-prefer-remote-upstream,done,names or regexps: a new branch from such a local branch tracks its remote upstream,explicit
+magit-branch.el,107,option,magit-branch-adjust-remote-upstream-alist,done,"[[UPSTREAM, REGEXP or [NAMES]]] after creating from a remote branch",explicit
+magit-branch.el,169,option,magit-branch-rename-push-target,done,t offers to rename the push branch remotely; local-only/forge-only/nil keep only pushRemote,explicit
+magit-branch.el,197,option,magit-branch-direct-configure,done,branch menu shows d u r p R P directly (C still opens the full set),explicit
+magit-branch.el,206,option,magit-published-branches,done,"only these remote branches count as published (default origin/master, as upstream)",explicit
+magit-branch.el,215,command,magit-branch,done,"Space m b menu with upstream keys b/l/c/s/n/S/m/X/x/o/w/W/h/H/C, direct configure d/u/r/p/R/P/B (hiding d/u/r/p on detached HEAD), -m/-r switches, C-u prefix & Visual region",explicit
+magit-branch.el,265,command,magit-checkout,done,"Space m b b picker excluding current branch, including refs/tags, contextual default, passing -m/-r arguments",explicit
+magit-branch.el,285,command,magit-branch-create,done,"Space m b n; magit-branch-read-upstream-first (t/fallback/false), filtered suggestions, contextual branch/stash/commit default, prefer-remote-upstream & adjust-remote-upstream-alist",explicit
+magit-branch.el,298,command,magit-branch-and-checkout,done,Space m b c; stash@{N} start uses git stash branch,explicit
+magit-branch.el,314,command,magit-branch-or-checkout,done,:Magit name; checkout a revision or create one from a start point,explicit
+magit-branch.el,340,command,magit-branch-checkout,done,"Space m b l; local, remote-tracking (creates branch, sets pushRemote unless pushDefault), or new name with start point; refuses with uncommitted changes",explicit
+magit-branch.el,428,command,magit-branch-orphan,done,Space m b o,explicit
+magit-branch.el,434,command,magit-checkout-remote-ref,done,:Magit name (level 0 upstream); terminal fetch then checkout FETCH_HEAD,explicit
+magit-branch.el,517,command,magit-branch-spinout,done,"Space m b S; stays on branch unless dirty (notifies), honors prefer-remote-upstream & Visual-region FROM with upstream-ancestor guard",explicit
+magit-branch.el,527,command,magit-branch-spinoff,done,"Space m b s; checks out new branch, resets old branch to merge-base or FROM^ (Visual region) with upstream-ancestor guard",explicit
+magit-branch.el,602,command,magit-branch-reset,done,"Space m b X; contextual default, (yes or no) dirty-worktree confirm, C-u set-upstream with adjust-upstream",explicit
+magit-branch.el,643,command,magit-branch-delete,done,"Space m b x / x in Refs; contextual default, C-u force (-D/--no-verify), remote unmerged check, custom fetch-refspec resolution & sentinel fallback, PR-remote cleanup, Visual multi-branch delete",explicit
+magit-branch.el,818,command,magit-branch-rename,done,"Space m b m / R in Refs; contextual default, two-step validation, C-u force (-M), pushRemote & magit-branch-rename-push-target remote rename",explicit
+magit-branch.el,864,command,magit-branch-shelve,done,"b h (refs/shelved/DATE-NAME, reflog moved)",explicit
+magit-branch.el,879,command,magit-branch-unshelve,done,b H (date prefix dropped),explicit
+magit-branch.el,906,command,magit-branch-configure,done,"b C / :Magit: prompts branch scope when from direct-configure b, detached HEAD, or C-u; :transient t live values/fallbacks, --local/--worktree config, C-u direct read",explicit
+magit-branch.el,939,command,magit-branch.<branch>.description,done,C d: git branch --edit-description in Fred,explicit
+magit-branch.el,,command,magit-branch.<branch>.merge/remote,done,"C u / b u: toggles unset immediately when set, else prompts with contextual default",runtime
+magit-branch.el,,command,magit-branch.<branch>.pushRemote,done,C p cycles remotes,runtime
+magit-branch.el,,command,magit-branch.<branch>.rebase,done,C r cycles,runtime
+magit-branch.el,,command,magit-branch.autoSetupMerge,done,C a m,runtime
+magit-branch.el,,command,magit-branch.autoSetupRebase,done,C a r,runtime
+magit-branch.el,,command,magit-pull.rebase,done,C R cycles,runtime
+magit-branch.el,,command,magit-remote.pushDefault,done,C P cycles remotes,runtime
+magit-branch.el,,command,transient:magit-branch:--merge,done,branch -m; checkout/create-checkout pass it and it lifts the uncommitted-changes check,runtime
+magit-branch.el,,command,transient:magit-branch:--recurse-submodules,done,branch -r; passed to checkout,runtime
 magit-bundle.el,37,command,magit-bundle,partial,Space m & (no upstream dispatch key): c v l,explicit
 magit-bundle.el,46,command,magit-bundle-create,partial,"& c menu j: file (default TOP.bundle), refnames; arguments; --branches= etc. need a typed value",explicit
 magit-bundle.el,77,command,magit-bundle-create-tracked,partial,"j t: tag, branch, refs, file; upstream tag message format",explicit

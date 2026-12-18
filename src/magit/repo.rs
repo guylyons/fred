@@ -698,6 +698,10 @@ pub enum After {
     Git(Vec<String>),
     /// Temporary file to remove once the terminal Git command finishes (pass or fail).
     RemoveFile(PathBuf),
+    /// magit-delete-remote-branch-sentinel: if `git push --delete` fails because
+    /// remote branch(es) no longer exist on the remote, prune local tracking refs.
+    /// Stores `(remote, Vec<(local_tracking_ref, remote_ref)>)`.
+    DeleteRemoteFallback(String, Vec<(String, String)>),
 }
 impl Repo {
     pub fn file_history(&self, file: &Path, follow: bool) -> Result<Vec<Commit>, String> {

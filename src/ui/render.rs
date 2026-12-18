@@ -1990,9 +1990,16 @@ pub fn transient_layout(
     // Each entry as styled cells, grouped in order of first appearance.
     let mut groups: Vec<Group> = vec![];
     for (i, (key, group, label, action)) in entries.iter().enumerate() {
+        let display_label = if label.contains("<branch>")
+            && let Some(ref b) = ed.magit_branch_scope
+        {
+            label.replace("<branch>", b)
+        } else {
+            (*label).to_owned()
+        };
         let mut spans = vec![
             Span::styled(format!("{key:>3} "), key_style),
-            Span::raw(label.to_string()),
+            Span::raw(display_label),
         ];
         match action {
             Action::ToggleOption(o) => {
@@ -2024,7 +2031,13 @@ pub fn transient_layout(
                     },
                 );
             }
-            _ => {}
+            _ => {
+                if let Some(val) = ed.magit_config_labels.get(&(menu, *key)) {
+                    let is_set = val.contains('*') || (val != "[unset]" && !val.contains('|'));
+                    spans.push(Span::raw(" "));
+                    spans.push(Span::styled(val.clone(), if is_set { on } else { off }));
+                }
+            }
         }
         if i == selected {
             reversed(&mut spans);

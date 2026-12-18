@@ -1218,30 +1218,43 @@ pub fn magit_menu(ed: &mut Editor, menu: char) {
     picker.rows = crate::magit::shown_entries(ed, menu)
         .into_iter()
         .enumerate()
-        .map(|(index, (key, group, label, action))| Row {
-            text: format!(
-                "{group}: {key}  {label}{}",
-                match action {
-                    crate::magit::Action::CycleOption(prefix) => {
-                        crate::magit::current_choice(ed, crate::magit::arg_menu(menu), prefix)
-                            .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]"))
-                    }
-                    crate::magit::Action::ReadOption(prefix) => ed
-                        .magit_values
-                        .get(&(crate::magit::arg_menu(menu), prefix))
-                        .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]")),
-                    crate::magit::Action::ToggleOption(option)
-                        if ed.magit_options.contains(&option) =>
-                        " [on]".into(),
-                    crate::magit::Action::ToggleOption(_) => " [off]".into(),
-                    _ => String::new(),
+        .map(|(index, (key, group, label, action))| {
+            let display_label = if label.contains("<branch>")
+                && let Some(ref b) = ed.magit_branch_scope
+            {
+                label.replace("<branch>", b)
+            } else {
+                label.to_owned()
+            };
+            let suffix = match action {
+                crate::magit::Action::CycleOption(prefix) => {
+                    crate::magit::current_choice(ed, crate::magit::arg_menu(menu), prefix)
+                        .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]"))
                 }
-            ),
-            hl: vec![],
-            path: PathBuf::new(),
-            line: index,
-            col: 0,
-            code: None,
+                crate::magit::Action::ReadOption(prefix) => ed
+                    .magit_values
+                    .get(&(crate::magit::arg_menu(menu), prefix))
+                    .map_or(" [off]".into(), |v| format!(" [{prefix}{v}]")),
+                crate::magit::Action::ToggleOption(option)
+                    if ed.magit_options.contains(&option) =>
+                {
+                    " [on]".into()
+                }
+                crate::magit::Action::ToggleOption(_) => " [off]".into(),
+                _ => ed
+                    .magit_config_labels
+                    .get(&(menu, key))
+                    .map(|v| format!(" {v}"))
+                    .unwrap_or_default(),
+            };
+            Row {
+                text: format!("{group}: {key}  {display_label}{suffix}"),
+                hl: vec![],
+                path: PathBuf::new(),
+                line: index,
+                col: 0,
+                code: None,
+            }
         })
         .collect();
     picker.status = "suffix key / arrows + Enter; Esc or Ctrl-G cancels".into();

@@ -44,6 +44,10 @@ pub(super) enum Outcome {
     Shell(String),
     /// A status-line message without changing the current buffer.
     Message(String),
+    /// Open `magit-branch-configure` (`c`) scoped to this branch.
+    ConfigureBranch(Repo, String),
+    /// Install a refreshed view and show a completion notice (without re-running wip/auto-revert).
+    RefreshNotice(Box<View>, String, Option<RowAction>, usize),
 }
 /// magit-log-select: the current branch's log, in which picking a commit
 /// answers QUESTION (after ANSWERS). INITIAL is the commit to start on;
@@ -186,6 +190,17 @@ impl Session {
         {
             let am = crate::magit::arg_menu(menu);
             crate::magit::set_menu_arguments(&mut self.ed, am, &args);
+            crate::pick::magit_menu(&mut self.ed, menu);
+        }
+        if matches!(menu, 'b' | 'c')
+            && let Ok(repo) = Repo::discover(&self.magit_from())
+        {
+            if menu == 'b' || !self.ed.magit_branch_scope_ready {
+                self.ed.magit_branch_scope = repo.current_branch().ok();
+                self.ed.magit_branch_scope_ready = true;
+            }
+            self.ed.magit_config_labels =
+                repo.live_branch_config_labels(menu, self.ed.magit_branch_scope.as_deref());
             crate::pick::magit_menu(&mut self.ed, menu);
         }
     }
@@ -503,8 +518,28 @@ impl Session {
             };
         }
         if self.magit_job.is_some() || self.pending_git.is_some() || self.git_busy {
+            self.ed.magit_reopen_menu = None;
+            self.ed.magit_prefix = 0;
+            self.ed.magit_visual_branches = None;
+            self.ed.magit_visual_commits = None;
             self.ed.set_err("Git operation in progress");
             return;
+        }
+        if let Action::WithPrefix(inner) = action {
+            self.ed.magit_prefix = self.ed.magit_prefix.saturating_add(1).min(2);
+            return self.magit_action(*inner);
+        }
+        // Consume one-shot prefix and visual selections unless the action consumes them below,
+        // preventing stale `C-u` or Visual state from escalating a later unrelated command.
+        let prefix = std::mem::take(&mut self.ed.magit_prefix);
+        if !matches!(action, Action::Menu(_) | Action::Branch(_)) {
+            self.ed.magit_visual_branches = None;
+        }
+        if !matches!(
+            action,
+            Action::Menu(_) | Action::Branch(_) | Action::Sequence(_)
+        ) {
+            self.ed.magit_visual_commits = None;
         }
         if action == Action::CheckoutStage {
             let from = self.magit_from();
@@ -665,7 +700,33 @@ impl Session {
             return self.file_answered(repo, op, answers, args);
         }
         if let Action::Answered(repo, Question::Branch(op), answers, defaults) = action {
-            let (origin, args) = (self.cur, crate::magit::menu_arguments(&self.ed, 'b'));
+            if let crate::magit::branch::Op::EditPublished(commit) = op {
+                let origin = self.cur;
+                let rebase_args = crate::magit::effective_menu_arguments(&self.ed, 'r');
+                self.start_magit(move || {
+                    let merged = merge_answers(&answers, &defaults);
+                    if !matches!(merged.first().map(String::as_str), Some("y" | "yes")) {
+                        return Ok(Outcome::Saved(repo, Err("Abort".into())));
+                    }
+                    // Already confirmed under `edit-published`; skip duplicate `rebase-published` prompt.
+                    let next = repo
+                        .rebase_step(
+                            crate::magit::rebase::Op::Published(
+                                Box::new(crate::magit::rebase::Op::EditCommit),
+                                commit,
+                            ),
+                            &["y".into()],
+                            &rebase_args,
+                        )
+                        .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
+                    Ok(branch_outcome(repo, next, origin))
+                });
+                return;
+            }
+            let (origin, args) = (
+                self.cur,
+                crate::magit::effective_menu_arguments(&self.ed, 'b'),
+            );
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo.branch_step_args(op, &merged, &defaults, &args);
@@ -946,6 +1007,21 @@ impl Session {
             return;
         }
         if let Action::Menu(menu) = action {
+            if menu == 'c' {
+                let detached = Repo::discover(&self.magit_from())
+                    .ok()
+                    .and_then(|r| r.current_branch().ok())
+                    .is_none();
+                if prefix > 0 || detached {
+                    return self
+                        .magit_action(Action::Branch(crate::magit::branch::Op::ConfigureScope));
+                }
+                self.ed.magit_branch_scope = None;
+                self.ed.magit_branch_scope_ready = false;
+            } else if menu == 'b' {
+                self.ed.magit_branch_scope = None;
+                self.ed.magit_branch_scope_ready = false;
+            }
             crate::magit::open_menu(&mut self.ed, menu);
             self.ed.magit_menu_fresh = false;
             self.seed_magit_menu_args(menu);
@@ -1222,9 +1298,22 @@ impl Session {
                     .read(&["merge-base", "--is-ancestor", &commit, "HEAD"])
                     .is_ok()
                 {
+                    // Check `edit-published` against `magit-published-branches` only when rebasing.
+                    if let Some(prompt) = repo.edit_published_confirm(&commit) {
+                        return Ok(Outcome::Ask(
+                            repo,
+                            Question::Branch(crate::magit::branch::Op::EditPublished(commit)),
+                            vec![String::new()],
+                            vec![prompt],
+                        ));
+                    }
+                    // Already checked `edit-published` (or suppressed by magit-no-confirm); skip duplicate `rebase-published`.
                     repo.rebase_step(
-                        crate::magit::rebase::Op::EditCommit,
-                        &[commit],
+                        crate::magit::rebase::Op::Published(
+                            Box::new(crate::magit::rebase::Op::EditCommit),
+                            commit,
+                        ),
+                        &["y".into()],
                         &rebase_args,
                     )
                     .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)))
@@ -3492,10 +3581,15 @@ impl Session {
         }
         if let Action::Answered(repo, Question::Configure(op), answers, defaults) = action {
             let origin = self.cur;
+            let scope = self
+                .ed
+                .magit_branch_scope_ready
+                .then(|| self.ed.magit_branch_scope.clone())
+                .flatten();
             self.start_magit(move || {
                 let merged = merge_answers(&answers, &defaults);
                 let next = repo
-                    .configure_step(op, &merged)
+                    .configure_step_with(op, &merged, &defaults, scope.as_deref(), 0)
                     .unwrap_or_else(|e| crate::magit::branch::Next::Done(Err(e)));
                 Ok(branch_outcome(repo, next, origin))
             });
@@ -3503,16 +3597,65 @@ impl Session {
         }
         if let Action::Configure(op) = action {
             let (origin, from) = (self.cur, self.magit_from());
+            let scope = self
+                .ed
+                .magit_branch_scope_ready
+                .then(|| self.ed.magit_branch_scope.clone())
+                .flatten();
+            if self.ed.magit_reopen_menu.is_none()
+                && !matches!(
+                    op,
+                    crate::magit::configure::Op::Upstream
+                        | crate::magit::configure::Op::Description
+                )
+            {
+                self.ed.magit_branch_scope = None;
+                self.ed.magit_branch_scope_ready = false;
+            }
+            let at_point = self.ed.magit.as_ref().and_then(|v| match &op {
+                crate::magit::configure::Op::Orphan => v.start_point_at(self.ed.cur.line),
+                crate::magit::configure::Op::Unshelve => v.shelved_at(self.ed.cur.line),
+                crate::magit::configure::Op::Shelve | crate::magit::configure::Op::Upstream => {
+                    v.branch_at(self.ed.cur.line)
+                }
+                _ => None,
+            });
+            let op = match op {
+                crate::magit::configure::Op::Orphan if crate::magit::branch::upstream_first() => {
+                    crate::magit::configure::Op::OrphanStartFirst
+                }
+                op => op,
+            };
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
-                let (prompts, defaults) = repo.configure_prompts(&op)?;
+                let (prompts, defaults) = repo.configure_prompts_with(
+                    &op,
+                    scope.as_deref(),
+                    at_point.as_deref(),
+                    prefix,
+                )?;
                 if prompts.is_empty() {
-                    let next = repo.configure_step(op, &[])?;
+                    let next =
+                        repo.configure_step_with(op, &[], &defaults, scope.as_deref(), prefix)?;
                     return Ok(branch_outcome(repo, next, origin));
                 }
+                let ask_op = if prefix == 1
+                    && matches!(
+                        op,
+                        crate::magit::configure::Op::BranchRebase
+                            | crate::magit::configure::Op::BranchPushRemote
+                            | crate::magit::configure::Op::PullRebase
+                            | crate::magit::configure::Op::PushDefault
+                            | crate::magit::configure::Op::AutoSetupMerge
+                            | crate::magit::configure::Op::AutoSetupRebase
+                    ) {
+                    crate::magit::configure::Op::ReadVar(Box::new(op), false)
+                } else {
+                    op
+                };
                 Ok(Outcome::Ask(
                     repo,
-                    Question::Configure(op),
+                    Question::Configure(ask_op),
                     defaults,
                     prompts,
                 ))
@@ -4811,45 +4954,72 @@ impl Session {
         }
         if let Action::Branch(op) = action {
             let (origin, from) = (self.cur, self.magit_from());
-            let args = crate::magit::menu_arguments(&self.ed, 'b');
-            // magit--default-starting-point: the branch at point.
-            let at_point = self
-                .ed
-                .magit
-                .as_ref()
-                .and_then(|v| v.start_point_at(self.ed.cur.line));
+            let args = crate::magit::effective_menu_arguments(&self.ed, 'b');
+            let visual_commits = self.ed.magit_visual_commits.take();
+            let visual_branches = self.ed.magit_visual_branches.take();
+            let op = match op {
+                crate::magit::branch::Op::Reset if prefix > 0 => {
+                    crate::magit::branch::Op::ResetSetUpstream
+                }
+                crate::magit::branch::Op::Rename => {
+                    crate::magit::branch::Op::RenameAsk { force: prefix > 0 }
+                }
+                crate::magit::branch::Op::Delete => {
+                    if let Some(branches) = visual_branches {
+                        crate::magit::branch::Op::DeleteMany(branches, prefix > 0)
+                    } else if prefix > 0 {
+                        crate::magit::branch::Op::DeleteForce
+                    } else {
+                        crate::magit::branch::Op::Delete
+                    }
+                }
+                crate::magit::branch::Op::Spinoff => {
+                    if let Some(oldest) = visual_commits.as_ref().and_then(|v| v.last()).cloned() {
+                        crate::magit::branch::Op::SpinoffFrom(oldest)
+                    } else {
+                        crate::magit::branch::Op::Spinoff
+                    }
+                }
+                crate::magit::branch::Op::Spinout => {
+                    if let Some(oldest) = visual_commits.as_ref().and_then(|v| v.last()).cloned() {
+                        crate::magit::branch::Op::SpinoutFrom(oldest)
+                    } else {
+                        crate::magit::branch::Op::Spinout
+                    }
+                }
+                op => op,
+            };
+            // Contextual default: start_point_at (branch/stash/commit) for start-point ops,
+            // branch_at (local/remote branch) for branch-targeting ops.
+            let at_point = self.ed.magit.as_ref().and_then(|v| match &op {
+                crate::magit::branch::Op::Create
+                | crate::magit::branch::Op::CreateCheckout
+                | crate::magit::branch::Op::OrCheckout => v.start_point_at(self.ed.cur.line),
+                crate::magit::branch::Op::CheckoutLocal
+                | crate::magit::branch::Op::RenameAsk { .. }
+                | crate::magit::branch::Op::Reset
+                | crate::magit::branch::Op::ResetSetUpstream
+                | crate::magit::branch::Op::Delete
+                | crate::magit::branch::Op::DeleteForce
+                | crate::magit::branch::Op::ConfigureScope => v.branch_at(self.ed.cur.line),
+                _ => None,
+            });
             self.start_magit(move || {
                 let repo = Repo::discover(&from)?;
-                // magit-branch-read-upstream-first: the start point first.
+                // magit-branch-read-upstream-first: two-step start-point-first prompt.
                 let op = match op {
                     op @ (crate::magit::branch::Op::Create
                     | crate::magit::branch::Op::CreateCheckout)
                         if crate::magit::branch::upstream_first() =>
                     {
-                        crate::magit::branch::Op::StartFirst(Box::new(op))
+                        crate::magit::branch::Op::StartFirstAsk(Box::new(op))
                     }
                     op => op,
                 };
-                let (mut prompts, mut defaults) = repo.branch_prompts(&op)?;
+                let (prompts, defaults) = repo.branch_prompts_with(&op, at_point.as_deref())?;
                 if prompts.is_empty() {
                     let next = repo.branch_step_args(op, &[], &[], &args);
                     return Ok(branch_outcome(repo, next, origin));
-                }
-                let start = match op {
-                    crate::magit::branch::Op::StartFirst(_) => Some(0),
-                    crate::magit::branch::Op::Create | crate::magit::branch::Op::CreateCheckout => {
-                        Some(1)
-                    }
-                    _ => None,
-                };
-                if let (Some(i), Some(p)) = (start, at_point)
-                    && i < prompts.len()
-                {
-                    prompts[i] = prompts[i].replace(
-                        &format!("(default {})", defaults[i]),
-                        &format!("(default {p})"),
-                    );
-                    defaults[i] = p;
                 }
                 Ok(Outcome::Ask(repo, Question::Branch(op), defaults, prompts))
             });
@@ -5298,7 +5468,7 @@ impl Session {
                 // with magit-branch-arguments.
                 let mut args: Vec<OsString> = vec!["checkout".into()];
                 args.extend(
-                    crate::magit::menu_arguments(&self.ed, 'b')
+                    crate::magit::effective_menu_arguments(&self.ed, 'b')
                         .into_iter()
                         .map(OsString::from),
                 );
@@ -5988,6 +6158,14 @@ impl Session {
             Action::Net(op) => crate::magit::menu_arguments(&self.ed, op.menu()),
             _ => vec![],
         };
+        let checkout_at_point = if action == Action::Branches {
+            self.ed
+                .magit
+                .as_ref()
+                .and_then(|v| v.start_point_at(self.ed.cur.line))
+        } else {
+            None
+        };
         let from = self.magit_from();
         let origin = self.cur;
         let use_status_args =
@@ -6306,7 +6484,7 @@ impl Session {
                     Ok(Outcome::Draft(repo, mode, message, commit_args))
                 }
                 Action::Branches => {
-                    let names = repo.branch_choices();
+                    let names = repo.checkout_choices(checkout_at_point.as_deref());
                     Ok(Outcome::Branches(repo, names))
                 }
                 Action::Net(op) => {
@@ -6344,18 +6522,34 @@ impl Session {
                 Ok(Outcome::Saved(..)
                     | Outcome::ConfiguredGit(_)
                     | Outcome::NoticeView(..)
+                    | Outcome::RefreshNotice(..)
                     | Outcome::ErrorView(..))
             )
         {
+            self.ed.magit_reopen_menu = None;
             return false;
         }
         match result {
             Err(e) => {
                 self.pending_add_log = None;
+                self.ed.magit_reopen_menu = None;
+                self.ed.magit_branch_scope = None;
+                self.ed.magit_branch_scope_ready = false;
                 self.ed.set_err(e);
             }
             Ok(Outcome::View(view, selected, fallback)) => {
                 self.install_magit(*view, selected, fallback)
+            }
+            Ok(Outcome::RefreshNotice(view, message, selected, fallback)) => {
+                if same_slot {
+                    self.install_magit(*view, selected, fallback);
+                }
+                if !crate::magit::options::strings("magit-no-message", &[])
+                    .iter()
+                    .any(|p| message.starts_with(p))
+                {
+                    self.ed.set_msg(message);
+                }
             }
             Ok(Outcome::NoticeView(view, message, selected, fallback)) => {
                 let repo = view.repo.clone();
@@ -6492,6 +6686,14 @@ impl Session {
             Ok(Outcome::Message(msg)) => {
                 self.ed.set_msg(msg);
             }
+            Ok(Outcome::ConfigureBranch(repo, branch)) => {
+                self.ed.magit_branch_scope = Some(branch);
+                self.ed.magit_branch_scope_ready = true;
+                self.ed.magit_config_labels =
+                    repo.live_branch_config_labels('c', self.ed.magit_branch_scope.as_deref());
+                crate::magit::open_menu(&mut self.ed, 'c');
+                self.ed.magit_menu_fresh = false;
+            }
             Ok(Outcome::Answer(repo, question, answers, defaults)) => {
                 self.magit_action(Action::Answered(repo, question, answers, defaults));
             }
@@ -6507,7 +6709,15 @@ impl Session {
                 self.ed.set_msg(message);
             }
             Ok(Outcome::Done(repo, message)) => {
-                self.finish_git(
+                let reopen = self.ed.magit_reopen_menu.take();
+                let labels = reopen.map(|m| {
+                    repo.live_branch_config_labels(m, self.ed.magit_branch_scope.as_deref())
+                });
+                let silenced = crate::magit::options::strings("magit-no-message", &[])
+                    .iter()
+                    .any(|p| message.starts_with(p.as_str()));
+                let refresh_notice = (!silenced && reopen.is_none()).then(|| message.clone());
+                self.finish_git_with(
                     GitInvocation {
                         expected_head: None,
                         repo,
@@ -6520,12 +6730,15 @@ impl Session {
                         after: None,
                     },
                     Ok(()),
+                    refresh_notice,
+                    reopen.is_some(),
                 );
-                // magit-no-message: prefixes of messages not to show.
-                if !crate::magit::options::strings("magit-no-message", &[])
-                    .iter()
-                    .any(|p| message.starts_with(p.as_str()))
-                {
+                if let (Some(m), Some(labels)) = (reopen, labels) {
+                    self.ed.magit_config_labels = labels;
+                    crate::magit::open_menu(&mut self.ed, m);
+                    self.ed.magit_menu_fresh = false;
+                }
+                if !silenced && (self.ed.magit.is_none() || reopen.is_some()) {
                     self.ed.set_msg(message);
                 }
             }
@@ -6570,6 +6783,9 @@ impl Session {
                     || self.ed.mode != Mode::Normal
                 {
                     self.pending_add_log = None;
+                    self.ed.magit_reopen_menu = None;
+                    self.ed.magit_branch_scope = None;
+                    self.ed.magit_branch_scope_ready = false;
                     self.ed.set_msg("Git prompt cancelled");
                     return true;
                 }
@@ -6687,20 +6903,25 @@ impl Session {
                 self.pending_add_log = None;
                 self.pending_git = Some(inv);
             }
-            Ok(Outcome::Saved(repo, result)) => self.finish_git(
-                GitInvocation {
-                    expected_head: None,
-                    repo,
-                    args: vec![],
-                    input: None,
-                    draft: None,
-                    draft_stamp: None,
-                    editor: false,
-                    env: vec![],
-                    after: None,
-                },
-                result,
-            ),
+            Ok(Outcome::Saved(repo, result)) => {
+                if result.is_err() {
+                    self.ed.magit_reopen_menu = None;
+                }
+                self.finish_git(
+                    GitInvocation {
+                        expected_head: None,
+                        repo,
+                        args: vec![],
+                        input: None,
+                        draft: None,
+                        draft_stamp: None,
+                        editor: false,
+                        env: vec![],
+                        after: None,
+                    },
+                    result,
+                );
+            }
         }
         true
     }
@@ -8650,6 +8871,15 @@ impl Session {
         }
     }
     pub fn finish_git(&mut self, inv: GitInvocation, result: Result<(), String>) {
+        self.finish_git_with(inv, result, None, false);
+    }
+    fn finish_git_with(
+        &mut self,
+        inv: GitInvocation,
+        result: Result<(), String>,
+        refresh_notice: Option<String>,
+        skip_refresh: bool,
+    ) {
         self.git_busy = false;
         let line = inv
             .args
@@ -8682,6 +8912,68 @@ impl Session {
             let _ = std::fs::remove_file(path);
         }
         if let Err(raw_err) = result {
+            // magit-delete-remote-branch-sentinel: if `git push --delete` failed because
+            // the remote ref(s) are already gone on the remote, prune local tracking refs
+            // in a background worker (off the UI thread) matching exact remote refspecs.
+            if let Some(crate::magit::repo::After::DeleteRemoteFallback(remote, pairs)) = inv.after
+            {
+                let repo = inv.repo;
+                let view_opt = self.ed.magit.as_deref().cloned();
+                let selected = view_opt
+                    .as_ref()
+                    .and_then(|v| v.action_at(self.ed.cur.line));
+                let fallback = self.ed.cur.line;
+                let hint = crate::magit::options::flag("magit-show-process-buffer-hint", true);
+                let err_msg = if hint {
+                    format!("{raw_err} [Space m $ for details]")
+                } else {
+                    raw_err.clone()
+                };
+                self.start_magit(move || {
+                    if let Ok(out) = repo.read(&["ls-remote", "--", &remote]) {
+                        let on_remote: std::collections::HashSet<String> =
+                            String::from_utf8_lossy(&out)
+                                .lines()
+                                .filter_map(|l| l.split_once('\t').map(|(_, r)| r.trim().to_owned()))
+                                .collect();
+                        let mut pruned = 0usize;
+                        for (local_tracking, remote_ref) in &pairs {
+                            if !on_remote.contains(remote_ref)
+                                && repo.read(&["show-ref", "--verify", "-q", local_tracking]).is_ok()
+                                && repo.read(&["update-ref", "-d", local_tracking]).is_ok()
+                            {
+                                pruned += 1;
+                            }
+                        }
+                        if pruned > 0 {
+                            let notice = "Some remote branches no longer exist. Deleted local tracking refs instead.";
+                            if let Some(mut view) = view_opt {
+                                refresh_view(&mut view)?;
+                                return Ok(Outcome::RefreshNotice(
+                                    Box::new(view),
+                                    notice.into(),
+                                    selected,
+                                    fallback,
+                                ));
+                            }
+                            return Ok(Outcome::Message(notice.into()));
+                        }
+                    }
+                    if let Some(mut view) = view_opt {
+                        let err_for_header =
+                            (view.kind == Kind::Status && view.repo == repo).then_some(raw_err.clone());
+                        refresh_view_with_error(&mut view, err_for_header.as_deref())?;
+                        return Ok(Outcome::ErrorView(
+                            Box::new(view),
+                            err_msg,
+                            selected,
+                            fallback,
+                        ));
+                    }
+                    Err(err_msg)
+                });
+                return;
+            }
             // magit-show-process-buffer-hint.
             let e = if crate::magit::options::flag("magit-show-process-buffer-hint", true) {
                 format!("{raw_err} [Space m $ for details]")
@@ -8813,7 +9105,25 @@ impl Session {
                 }
             }
         } else if self.ed.magit.is_some() {
-            self.magit_action(Action::Refresh);
+            if !skip_refresh {
+                if let Some(msg) = refresh_notice {
+                    if let Some(mut view) = self.ed.magit.as_deref().cloned() {
+                        let selected = view.action_at(self.ed.cur.line);
+                        let fallback = self.ed.cur.line;
+                        self.start_magit(move || {
+                            refresh_view(&mut view)?;
+                            Ok(Outcome::RefreshNotice(
+                                Box::new(view),
+                                msg,
+                                selected,
+                                fallback,
+                            ))
+                        });
+                    }
+                } else {
+                    self.magit_action(Action::Refresh);
+                }
+            }
         } else {
             self.ed.set_msg("Git operation completed");
         }
@@ -8889,6 +9199,7 @@ fn branch_outcome(repo: Repo, next: crate::magit::branch::Next, origin: usize) -
         }
         Next::Visit(path) => Outcome::VisitFile(path, 0),
         Next::Shell(cmd) => Outcome::Shell(cmd),
+        Next::ConfigureBranch(branch) => Outcome::ConfigureBranch(repo, branch),
         Next::Invoke(inv) => Outcome::Git(inv),
         Next::View(kind) => {
             let mut view = View::status(repo.clone(), Default::default());

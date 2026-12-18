@@ -4163,11 +4163,13 @@ mod tests {
             .unwrap();
         repo.stage_file(Path::new("f.txt")).unwrap();
         repo.read(&["commit", "-qm", "first"]).unwrap();
-        // magit-branch-configure's "a m" is two keys.
+        // magit-branch-configure's "a m" is two keys and stays in the transient (:transient t).
         t.keys(":Magit magit-branch-configure<Enter>am");
         magit_settle(&mut t);
+        assert_eq!(t.s.ed.magit_menu, Some('c'));
         let merge = repo.read(&["config", "branch.autoSetupMerge"]).unwrap();
         assert_eq!(String::from_utf8_lossy(&merge).trim(), "always");
+        t.keys("<Esc>");
         // C-x C-s saves the log menu's arguments; a later session starts
         // from them instead of the defaults.
         t.keys(" ml-n");
@@ -5203,8 +5205,10 @@ mod tests {
         // Space in a new branch name is a dash.
         t.keys(" mbn");
         magit_settle(&mut t);
-        // magit-branch-read-upstream-first: start point, then the name.
-        t.keys("<Enter>my topic<Enter>");
+        // magit-branch-read-upstream-first: start point (validated), then the name.
+        t.keys("<Enter>");
+        magit_settle(&mut t);
+        t.keys("my topic<Enter>");
         magit_settle(&mut t);
         assert!(
             repo.read(&["rev-parse", "--verify", "my-topic"]).is_ok(),

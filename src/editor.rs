@@ -225,6 +225,19 @@ pub struct Editor {
     pub magit_visual_commits: Option<Vec<String>>,
     /// Source-file line range captured from Visual mode when invoking `Space m` (`magit-log-buffer-file`).
     pub magit_visual_lines: Option<(usize, usize)>,
+    /// Branch names captured from Visual mode in a Refs buffer for multi-branch delete (`x` / `b x`).
+    pub magit_visual_branches: Option<Vec<String>>,
+    /// Universal prefix-arg count (`C-u` inside Magit menus, or `:Magit!`): 0=none, 1=C-u, 2=C-u C-u.
+    pub magit_prefix: u8,
+    /// Active branch scope for `magit-branch` (`b`) / `magit-branch-configure` (`c`).
+    /// `None` on detached HEAD until a branch scope is chosen.
+    pub magit_branch_scope: Option<String>,
+    /// True once `magit_branch_scope` has been seeded for the currently open menu.
+    pub magit_branch_scope_ready: bool,
+    /// Live Git config display annotations for `(menu, key)` in configure menus (`b`/`c`).
+    pub magit_config_labels: std::collections::HashMap<(char, &'static str), String>,
+    /// Menu to keep open (`:transient t`) after a variable infix finishes in `Session`.
+    pub magit_reopen_menu: Option<char>,
     /// Menu levels set with C-x l (transient-set-level).
     pub magit_levels: std::collections::HashMap<char, u8>,
     /// Per-suffix levels set with C-x l <suffix> (transient-set-level).
@@ -347,6 +360,12 @@ impl Editor {
             magit_menus_init: std::collections::HashSet::new(),
             magit_visual_commits: None,
             magit_visual_lines: None,
+            magit_visual_branches: None,
+            magit_prefix: 0,
+            magit_branch_scope: None,
+            magit_branch_scope_ready: false,
+            magit_config_labels: std::collections::HashMap::new(),
+            magit_reopen_menu: None,
             magit_set: std::collections::HashMap::new(),
             magit_levels: std::collections::HashMap::new(),
             magit_suffix_levels: std::collections::HashMap::new(),
@@ -1125,6 +1144,8 @@ impl Editor {
         };
         if cl.kind == '=' && k == Key::ctrl('g') {
             self.magit_prompt = None;
+            self.magit_reopen_menu = None;
+            self.magit_prefix = 0;
             self.mode = Mode::Normal;
             return;
         }
@@ -1139,6 +1160,8 @@ impl Editor {
             || (k.code == KeyCode::Backspace && cl.text.is_empty());
         if leaving {
             self.magit_prompt = None;
+            self.magit_reopen_menu = None;
+            self.magit_prefix = 0;
             self.org_then = None;
             self.vim.pending_op = None;
         }

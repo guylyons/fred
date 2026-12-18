@@ -976,16 +976,20 @@ pub const COMMANDS: &[Command] = &[
     .about("have Claude explain the lines")
     .takes("[question]"),
     // :Magit NAME runs an upstream Magit command by name (like M-x);
-    // alone, magit-status.
-    cmd("Magit", 5, EXTRA, |_, a| {
+    // alone, magit-status. `:Magit! NAME` supplies a C-u prefix argument.
+    cmd("Magit", 5, EXTRA | BANG, |_, a| {
         let name = if a.arg.is_empty() {
             "magit-status"
         } else {
             a.arg
         };
-        crate::magit::commands::by_name(name)
-            .map(ExEffect::Magit)
-            .ok_or_else(|| format!("unknown Magit command: {}", a.arg))
+        let action = crate::magit::commands::by_name(name)
+            .ok_or_else(|| format!("unknown Magit command: {}", a.arg))?;
+        Ok(ExEffect::Magit(if a.force {
+            crate::magit::Action::WithPrefix(Box::new(action))
+        } else {
+            action
+        }))
     })
     .about("run a Magit command by name; alone, magit-status")
     .takes("[command]"),

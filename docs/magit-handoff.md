@@ -20,7 +20,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 ## Where things are
 
 - **Worktree**: `/Users/glyons/github/personal/fred.magit-parity`, branch
-  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 5, 6, 7, 8. Do
+  `magit-parity`, synced with `main` through `b1c2bd5` plus Tracks 2, 3, 4, 5, 6, 7, 8, 9. Do
   all Magit parity work here. Never touch `main` unless asked. Never push.
 - **Worktree tool**: the owner uses worktrunk (`wt list`, `wt switch --create
   <branch> -y`, `wt remove`, `wt merge`), not raw `git worktree`.
@@ -39,7 +39,7 @@ A subset of Magit, or thin wrappers around Git commands, does not count.
 
 ## Score and tracks
 
-The roadmap score is **58/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), 5 (commit/message editing), 6 (stash), 7 (sequence/rebase/merge/ediff), and 8 (log/reflog/refs/margin) are accepted. A track
+The roadmap score is **64/100**: tracks 1 (baseline), 2 (menus/sections), 3 (status/refresh), 4 (diff/apply/reset/files), 5 (commit/message editing), 6 (stash), 7 (sequence/rebase/merge/ediff), 8 (log/reflog/refs/margin), and 9 (branch/tracking) are accepted. A track
 earns its points only when **all five gates** pass:
 
 1. Source and option mapping is done.
@@ -59,8 +59,9 @@ Partial work scores 0.
 | 6 stash | magit-stash.el | **accepted (6/6)** |
 | 7 sequence/merge | magit-sequence.el, git-rebase.el, magit-merge.el, magit-ediff.el | **accepted (9/9)** |
 | 8 log/refs | magit-log.el, magit-reflog.el, magit-refs.el, magit-margin.el | **accepted (6/6)** |
-| 9 branch | magit-branch.el | next |
-| 10–16 | network, tags/notes, blame/bisect, modules, repo files, patch/bundle, config | not started |
+| 9 branch | magit-branch.el | **accepted (6/6)** |
+| 10 network | magit-remote.el, magit-fetch.el, magit-pull.el, magit-push.el | next |
+| 11–16 | tags/notes, blame/bisect, modules, repo files, patch/bundle, config | not started |
 
 The empty worktrees `fred.magit-t02-menus`, `-t03-status`, `-t04-diff`,
 `-t05-commit` and `-t07-sequence` came from an abandoned attempt to run the
@@ -129,7 +130,7 @@ them. **Work one track at a time and commit after each closed item.**
   `--tool=` isolation, root-commit `ShowCommit`, single-prompt `A..B` `Compare`,
   `EdiffDwim`), status sequence sections, `<Esc>` menu-toggle reset, Gate 5 reviewed
   (`src/session/tests/magit_t07_sequence.rs`).
-- Track 8 `feat(magit): complete Track 8 (log, reflog, refs and margins) parity`
+- `3e30c79` `feat(magit): complete Track 8 (log, reflog, refs and margins) parity`
   (accepted 6/6, roadmap 58/100): full `l`/`R`/`S`/`y`/`L` menus & infixes,
   `Kind::FileLog` full log parity (Visual `-L`, blob rev filtering, `L b` unlock,
   cleared-args persistence), `Kind::Reflog` (`reflog-limit`, `=` unlimited,
@@ -138,20 +139,33 @@ them. **Work one track at a time and commit after each closed item.**
   `Remote` heading `R`/`x`, `remote_split`, non-commit blob/tree tags), full
   margins (`committer-date`, inherited-margin reload, age rounding), 0 `gap:` rows
   left in `docs/magit-key-map.md`, Gate 5 reviewed (`src/session/tests/magit_t08_log.rs`).
+- Track 9 `feat(magit): complete Track 9 (branch and tracking workflows) parity`
+  (accepted 6/6, roadmap 64/100): full `b`/`C` direct-configure & scope prompts,
+  live single-call `--show-scope` config labels, `:transient t` variable cycling
+  with `--local`/`--worktree`, `C-u` prefix (`reset` set-upstream, `rename -M`,
+  `delete -D`/`--no-verify`, direct var read), `magit-branch-read-upstream-first`
+  (`t`/`fallback`/`false` + `Orphan`), filtered `magit-branch-name-suggestions`,
+  `magit-branch-prefer-remote-upstream` & `magit-branch-adjust-remote-upstream-alist`,
+  contextual branch/stash/commit defaults, `(yes or no)` dirty-reset confirm,
+  Visual-region `spinoff`/`spinout` & multi-branch `delete`, custom fetch-refspec
+  resolution + background `DeleteRemoteFallback` sentinel + PR-remote cleanup,
+  `magit-published-branches` + `edit-published`, hardened `--` argv, Gate 5 reviewed
+  (`src/session/tests/magit_t09_branch.rs`).
 
-## Next up: Track 9 (Branch and tracking workflows, 6 points)
+## Next up: Track 10 (Remotes, fetch, pull, push and refspecs, 7 points)
 
 Start here next — working tree on `magit-parity`:
 
-- **Upstream reference**: `/private/tmp/fred-magit-upstream/lisp/magit-branch.el`.
-- **Scenario file**: `src/session/tests/magit_t09_branch.rs`.
+- **Upstream reference**: `/private/tmp/fred-magit-upstream/lisp/` —
+  `magit-remote.el`, `magit-fetch.el`, `magit-pull.el`, `magit-push.el`.
+- **Scenario file**: `src/session/tests/magit_t10_network.rs`.
 - **Check gaps first**:
-  - `grep -E "^magit-branch\.el," docs/magit-parity.csv`
-  - `grep -E "magit-branch\.el" docs/magit-scenarios.md`
+  - `grep -E "^(magit-remote|magit-fetch|magit-pull|magit-push)\.el," docs/magit-parity.csv`
+  - `grep -E "(magit-remote|magit-fetch|magit-pull|magit-push)\.el" docs/magit-scenarios.md`
 - Follow the five gates below (including Gate 5 independent review + fixes),
-  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 64/100),
-  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 9 commit.
-- Subsequent tracks in roadmap order: Track 9 (branch, 6 pts), then 10–16.
+  then update `docs/magit-parity.csv`, `docs/magit-roadmap.md` (to 71/100),
+  `docs/magit-parity.md`, and `docs/magit-handoff.md` in the Track 10 commit.
+- Subsequent tracks in roadmap order: Track 10 (network, 7 pts), then 11–16.
 
 ## How to work a track
 
@@ -191,7 +205,7 @@ FRED_MAGIT_COVERAGE=/tmp/cov cargo test --lib write_scenario_matrix -- --ignored
 
 ### Before each commit
 
-- `cargo test --lib` (874 passed, 0 failed, 10 ignored on `magit-parity`).
+- `cargo test --lib` (878 passed, 0 failed, 10 ignored on `magit-parity`).
 - `cargo clippy --all-targets -- -D warnings -A clippy::too_many_arguments`
   (zero warnings in touched files; 3 pre-existing unrelated lints remain in
   `src/session.rs` and `src/treesitter/langs.rs`).

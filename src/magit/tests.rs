@@ -1574,9 +1574,12 @@ fn branch_suffixes_follow_magit_branch() {
     git(d.path(), &["checkout", "-q", "main"]);
     match r.branch_step(Op::Delete, &s(&["origin/feature"]), &[]) {
         Next::Ask(Q::Branch(op @ Op::DeleteRemote(_)), _, _) => {
-            assert!(
-                matches!(r.branch_step(op.clone(), &s(&["y"]), &[]), Next::Git(a) if a == ["push", "--delete", "origin", "refs/heads/feature"])
-            );
+            assert!(matches!(
+                r.branch_step(op.clone(), &s(&["y"]), &[]),
+                Next::Invoke(ref inv)
+                    if inv.args == ["push", "--delete", "--", "origin", "refs/heads/feature"]
+                    && matches!(inv.after, Some(super::repo::After::DeleteRemoteFallback(..)))
+            ));
             done(r.branch_step(op, &s(&["n"]), &[])).unwrap();
             assert!(!r.branch_choices().contains(&"origin/feature".to_string()));
         }
@@ -3889,12 +3892,9 @@ fn branch_or_checkout_remote_ref_and_default_branch() {
     else {
         panic!()
     };
-    // Uncommitted changes block it, unless --merge carries them over.
+    // Upstream magit-branch-or-checkout delegates to magit-branch-and-checkout
+    // (dirty non-conflicting working tree is allowed, and --merge is forwarded).
     fs::write(d.path().join("f"), "dirty\n").unwrap();
-    assert!(matches!(
-        r.branch_step(Op::OrCheckoutNew(new.clone()), &s(&["main"]), &[]),
-        Next::Done(Err(_))
-    ));
     let n = r.branch_step_args(Op::OrCheckoutNew(new), &s(&["main"]), &[], &s(&["--merge"]));
     assert!(matches!(n, Next::Done(Ok(_))), "{n:?}");
     assert_eq!(r.current_branch().unwrap(), "fresh");
@@ -3906,7 +3906,7 @@ fn branch_or_checkout_remote_ref_and_default_branch() {
     let Next::Invoke(inv) = r.branch_step(op, &s(&["main"]), &[]) else {
         panic!()
     };
-    assert_eq!(inv.args, ["fetch", "origin", "main"]);
+    assert_eq!(inv.args, ["fetch", "--", "origin", "main"]);
     assert!(matches!(&inv.after, Some(After::Git(a)) if a == &s(&["checkout", "FETCH_HEAD"])));
     assert!(matches!(
         r.branch_step(Op::RemoteRef, &s(&["nope"]), &[]),
@@ -4498,6 +4498,7 @@ fn rename_offers_to_rename_the_push_target() {
         s(&[
             "push",
             "-v",
+            "--",
             "origin",
             "refs/remotes/origin/old:refs/heads/new",
             ":refs/heads/old"

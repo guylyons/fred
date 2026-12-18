@@ -53,7 +53,10 @@ use std::path::PathBuf;
 pub const HELP: &str = "Magit: s status  p push  P pull  f fetch  c commit menu  l log menu  L file log  b branch menu  r revert  z stash  t tag  C commit  M merge  R rebase  x cherry-pick";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Open a Magit menu (e.g. 'b', 'c', 'd', 'l').
     Menu(char),
+    /// Run a Magit action with a C-u prefix argument (from `:Magit! NAME`).
+    WithPrefix(Box<Action>),
     ToggleOption(MenuOption),
     CycleOption(&'static str),
     /// A transient-option read from the minibuffer: its argument prefix.
@@ -992,14 +995,31 @@ impl View {
         }
         (local, remote)
     }
-    /// magit--default-starting-point's branch part, with
-    /// magit-prefer-remote-upstream.
-    pub fn start_point_at(&self, line: usize) -> Option<String> {
+    /// Local or remote branch at `line` (without falling back to bare commits or stashes).
+    pub fn branch_at(&self, line: usize) -> Option<String> {
         let (l, r) = self.branches_at(line);
         if options::flag("magit-prefer-remote-upstream", false) {
             r.or(l)
         } else {
             l.or(r)
+        }
+    }
+    /// Shelved ref at `line` (stripped of `refs/shelved/`), if any.
+    pub fn shelved_at(&self, line: usize) -> Option<String> {
+        self.refnames
+            .get(&line)
+            .and_then(|r| r.strip_prefix("refs/shelved/"))
+            .map(str::to_owned)
+    }
+    /// magit--default-starting-point: branch at point, else stash at point, else commit at point.
+    pub fn start_point_at(&self, line: usize) -> Option<String> {
+        if let Some(b) = self.branch_at(line) {
+            return Some(b);
+        }
+        match self.action_at(line) {
+            Some(RowAction::Stash(s)) => Some(s.selector),
+            Some(RowAction::Commit(id)) => Some(id),
+            _ => None,
         }
     }
     pub fn kind_is_refs(&self) -> bool {
@@ -1633,6 +1653,11 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.magit_history_pos = None;
             ed.magit_visual_commits = None;
             ed.magit_visual_lines = None;
+            ed.magit_visual_branches = None;
+            ed.magit_prefix = 0;
+            ed.magit_branch_scope = None;
+            ed.magit_branch_scope_ready = false;
+            ed.magit_reopen_menu = None;
             ed.vim.pending.clear();
             ed.msg = None;
             // Cancelling a menu discards unsaved one-shot toggles so subsequent direct
@@ -1641,6 +1666,16 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
             ed.magit_menus_init.remove(&am);
             let saved = saved_or_default_arguments(ed, am);
             set_menu_arguments(ed, am, &saved);
+            return true;
+        }
+        // Universal prefix argument inside a Magit menu (C-u / C-u C-u).
+        if ed.vim.pending.is_empty() && !ed.magit_menu_help && k == Key::ctrl('u') {
+            ed.magit_prefix = ed.magit_prefix.saturating_add(1).min(2);
+            ed.set_msg(if ed.magit_prefix >= 2 {
+                "C-u C-u"
+            } else {
+                "C-u"
+            });
             return true;
         }
         // transient-history-prev / -next: M-p / M-n (and C-x p / C-x n below).
@@ -1894,9 +1929,31 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                     blame::quit(ed);
                 } else if action == Action::BlameCycle {
                     blame::cycle(ed);
-                } else if let Action::Menu(menu) = action {
-                    open_menu(ed, menu);
+                } else if let Action::Menu('c') = action {
+                    // magit-branch-configure: prompt for branch scope when invoked from
+                    // magit-branch with magit-branch-direct-configure = true; otherwise
+                    // route through Session so C-u and detached HEAD are always checked.
+                    if menu == 'b' && options::flag("magit-branch-direct-configure", true) {
+                        ed.magit_prefix = 0;
+                        ed.pending_effect =
+                            Some(ExEffect::Magit(Action::Branch(branch::Op::ConfigureScope)));
+                    } else {
+                        ed.pending_effect = Some(ExEffect::Magit(Action::Menu('c')));
+                    }
+                } else if let Action::Menu(next_menu) = action {
+                    ed.magit_branch_scope = None;
+                    ed.magit_branch_scope_ready = false;
+                    open_menu(ed, next_menu);
                 } else {
+                    if let Action::Configure(ref op) = action
+                        && matches!(menu, 'b' | 'c')
+                        && configure::is_transient_var(op)
+                    {
+                        ed.magit_reopen_menu = Some(menu);
+                    } else if !matches!(action, Action::Configure(_)) {
+                        ed.magit_branch_scope = None;
+                        ed.magit_branch_scope_ready = false;
+                    }
                     ed.pending_effect = Some(ExEffect::Magit(action));
                 }
             } else {
@@ -1914,6 +1971,20 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
         && let Some(view) = ed.magit.as_ref().filter(|v| !v.text_mode)
     {
         if k == Key::ch('x') {
+            if matches!(view.kind, Kind::Refs(..)) {
+                let branches: Vec<String> = (lo..=hi)
+                    .filter_map(|line| view.refnames.get(&line))
+                    .filter(|r| r.starts_with("refs/heads/") || r.starts_with("refs/remotes/"))
+                    .cloned()
+                    .collect();
+                if !branches.is_empty() {
+                    ed.mode = Mode::Normal;
+                    ed.pending_effect = Some(ExEffect::Magit(Action::Branch(
+                        branch::Op::DeleteMany(branches, false),
+                    )));
+                    return true;
+                }
+            }
             let stashes: Vec<workflows::Stash> = (lo..=hi)
                 .filter_map(|line| match view.action_at(line) {
                     Some(RowAction::Stash(s)) => Some(s),
@@ -1925,6 +1996,33 @@ pub fn key(ed: &mut Editor, k: Key) -> bool {
                 ed.pending_effect = Some(ExEffect::Magit(Action::StashOp(stash::Op::DropMany(
                     stashes,
                 ))));
+                return true;
+            }
+        }
+        if k == Key::ch('b') {
+            if matches!(view.kind, Kind::Refs(..)) {
+                let branches: Vec<String> = (lo..=hi)
+                    .filter_map(|line| view.refnames.get(&line))
+                    .filter(|r| r.starts_with("refs/heads/") || r.starts_with("refs/remotes/"))
+                    .cloned()
+                    .collect();
+                if !branches.is_empty() {
+                    ed.magit_visual_branches = Some(branches);
+                    ed.mode = Mode::Normal;
+                    open_menu(ed, 'b');
+                    return true;
+                }
+            }
+            let commits: Vec<String> = (lo..=hi)
+                .filter_map(|line| match view.action_at(line) {
+                    Some(RowAction::Commit(id)) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            if !commits.is_empty() {
+                ed.magit_visual_commits = Some(commits);
+                ed.mode = Mode::Normal;
+                open_menu(ed, 'b');
                 return true;
             }
         }
@@ -3115,7 +3213,7 @@ fn menu_help(menu: char) -> Option<&'static str> {
             "Blame: b addition  m echo  q quit  c cycle style; in blame n/p chunks  N/P same commit  RET commit"
         }
         'b' => {
-            "Branch: b checkout  l local  c new  s spin-off  n create  S spin-out  m rename  x reset  k delete"
+            "Branch: b checkout  l local  c new  s spin-off  n create  S spin-out  m rename  X reset  x delete"
         }
         'd' => {
             "Diff: d dwim  r range  p paths  u unstaged  s staged  w worktree  c commit  t stash"
@@ -3273,12 +3371,20 @@ pub fn reads_branch_name(p: &Prompt) -> bool {
     };
     let i = answers.len();
     match question {
-        Question::Branch(B::Create | B::CreateCheckout | B::Spinoff | B::Spinout) => i == 0,
+        Question::Branch(
+            B::Create
+            | B::CreateCheckout
+            | B::Spinoff
+            | B::Spinout
+            | B::SpinoffFrom(_)
+            | B::SpinoutFrom(_),
+        ) => i == 0,
         Question::Branch(B::Rename | B::StartFirst(_)) => i == 1,
+        Question::Branch(B::RenameTo { .. } | B::StartFirstName(..)) => i == 0,
         Question::Sequence(sequence::Op::NewBranch(..)) => i == 0,
         Question::Sequence(sequence::Op::NewBranchStartFirst(..)) => i == 1,
         Question::Stash(stash::Op::Branch | stash::Op::BranchHere) => i == 1,
-        Question::Configure(configure::Op::Orphan) => i == 0,
+        Question::Configure(configure::Op::Orphan | configure::Op::OrphanName(_)) => i == 0,
         _ => prompts.get(i).is_some_and(|p| p.contains("branch named")),
     }
 }
@@ -3309,9 +3415,21 @@ fn confirm_action(p: &Prompt) -> Option<&'static str> {
                 Question::ReverseDiff(..) | Question::ReverseRegion(..) => "reverse",
                 Question::DiscardDiff(..) => "discard",
                 Question::Branch(
-                    branch::Op::DeleteUnmerged(_) | branch::Op::DeleteCurrentUnmerged(..),
+                    branch::Op::DeleteUnmerged(_)
+                    | branch::Op::DeleteCurrentUnmerged(..)
+                    | branch::Op::DeleteRemoteUnmerged(_),
                 ) => "delete-unmerged-branch",
-                Question::Branch(branch::Op::DeleteRemote(_)) => "delete-branch-on-remote",
+                Question::Branch(
+                    branch::Op::DeleteRemote(_) | branch::Op::DeleteRemoteForce(_),
+                ) => "delete-branch-on-remote",
+                Question::Branch(branch::Op::DeleteManyConfirm(_, _, kind)) => match kind {
+                    branch::DeleteManyKind::LocalUnmerged
+                    | branch::DeleteManyKind::RemoteUnmerged => "delete-unmerged-branch",
+                    branch::DeleteManyKind::Remote => "delete-branch-on-remote",
+                    branch::DeleteManyKind::Local => return None,
+                },
+                Question::Branch(branch::Op::DeletePrRemote(..)) => "delete-pr-remote",
+                Question::Branch(branch::Op::EditPublished(_)) => "edit-published",
                 Question::Merge(merge::Op::Abort) => "abort-merge",
                 Question::Merge(merge::Op::Dirty(..)) => "merge-dirty",
                 Question::Rebase(rebase::Op::Abort) => "abort-rebase",
@@ -3395,11 +3513,18 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
         ed.magit_prompt = Some(question);
         return answer(ed, "yes");
     }
-    // magit-slow-confirm: these need a typed "yes" (AbsorbMain always requires "yes").
+    // magit-slow-confirm: these need a typed "yes" (AbsorbMain and dirty branch reset always require "yes").
     let slow = confirm_action(&question).is_some_and(options::slow_confirm)
         || matches!(
             question,
-            Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+            Prompt::Ask(
+                _,
+                Question::Merge(merge::Op::AbsorbMain(_))
+                    | Question::Branch(
+                        branch::Op::ResetConfirmed(..) | branch::Op::ResetConfirmedUpstream(..)
+                    ),
+                ..
+            )
         );
     let text = match &question {
         Prompt::Workflow(_, operation, _) => operation.prompt().unwrap_or("").to_owned(),
@@ -3474,12 +3599,19 @@ pub fn prompt(ed: &mut Editor, question: Prompt) {
     }
 }
 pub fn answer(ed: &mut Editor, text: &str) {
-    // magit-slow-confirm: only a typed "yes" confirms (AbsorbMain always requires "yes").
+    // magit-slow-confirm: only a typed "yes" confirms (AbsorbMain and dirty branch reset always require "yes").
     let slow = ed.magit_prompt.as_ref().is_some_and(|p| {
         confirm_action(p).is_some_and(options::slow_confirm)
             || matches!(
                 p,
-                Prompt::Ask(_, Question::Merge(merge::Op::AbsorbMain(_)), ..)
+                Prompt::Ask(
+                    _,
+                    Question::Merge(merge::Op::AbsorbMain(_))
+                        | Question::Branch(
+                            branch::Op::ResetConfirmed(..) | branch::Op::ResetConfirmedUpstream(..)
+                        ),
+                    ..
+                )
             )
     });
     let text = if slow && text.trim() != "yes" {
@@ -5721,12 +5853,6 @@ fn base_entries(menu: char) -> Vec<(&'static str, &'static str, &'static str, Ac
                 "Recurse submodules when checking out an existing branch",
                 ToggleOption(MenuOption::Switch('b', "--recurse-submodules")),
             ),
-            (
-                "B",
-                "Configure repository defaults",
-                "Update default branch",
-                Branch(branch::Op::UpdateDefault),
-            ),
             ("h", "Do", "shelve", Configure(configure::Op::Shelve)),
             ("H", "Do", "unshelve", Configure(configure::Op::Unshelve)),
         ],
@@ -6768,6 +6894,13 @@ pub fn shown_entries(
                 return false;
             }
             if menu == 'R' && e.0 == "x" && !in_log {
+                return false;
+            }
+            if menu == 'b'
+                && e.1 == "Configure branch"
+                && ed.magit_branch_scope_ready
+                && ed.magit_branch_scope.is_none()
+            {
                 return false;
             }
             let l = suffix_level(ed, menu, e.0);
